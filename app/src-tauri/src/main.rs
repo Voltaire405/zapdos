@@ -357,7 +357,7 @@ mod app {
         match &report.outcome {
             Outcome::NoInput => notify(app, "No hay texto seleccionado"),
             Outcome::Protected => notify(app, PROTECTED),
-            Outcome::Copied | Outcome::CopiedFocusLost => {
+            Outcome::Copied | Outcome::CopiedFocusLost | Outcome::CopiedModifiersHeld => {
                 notify(app, "Resultado copiado al portapapeles")
             }
             Outcome::InputCopied => notify(app, "Entrada copiada al portapapeles"),

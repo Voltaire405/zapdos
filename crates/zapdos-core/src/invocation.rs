@@ -95,6 +95,9 @@ pub enum Outcome {
     Copied,
     /// El destino no recuperó el foco: el resultado se copió en vez de pegarse.
     CopiedFocusLost,
+    /// Los modificadores del atajo seguían pulsados: el resultado se copió en vez de
+    /// pegarse, para que ⌘V no saliera como otra combinación.
+    CopiedModifiersHeld,
     /// Menú de acciones: la entrada queda en el clipboard.
     InputCopied,
 }
@@ -210,9 +213,11 @@ impl Drop for RestoreGuard<'_> {
 fn read_by_copy(p: &Ports, report: &mut Report) -> Option<String> {
     let before = p.clipboard.change_token();
     let t = Instant::now();
-    report.modifiers_released = Some(p.keyboard.wait_modifiers_released(MODIFIER_TIMEOUT));
+    let released = p.keyboard.wait_modifiers_released(MODIFIER_TIMEOUT);
+    report.modifiers_released = Some(released);
     report.stages.push(("espera_mods", t.elapsed()));
-    if !p.keyboard.copy() {
+    // Con Shift aún pulsado, ⌘C saldría como ⌘⇧C: sin selección antes que otro atajo.
+    if !released || !p.keyboard.copy() {
         return None;
     }
     let start = Instant::now();
@@ -300,11 +305,15 @@ fn paste(
     restore_delay: Duration,
 ) {
     let start = Instant::now();
-    report.outcome = if !p.clipboard.write_text(text) {
+    let released = p.keyboard.wait_modifiers_released(MODIFIER_TIMEOUT);
+    report.modifiers_released = Some(released);
+    report.outcome = if !released {
+        // ⌘V con otro modificador sería otro atajo: se copia y se avisa, sin restaurar.
+        restore.snapshot = None;
+        copy(p, text, Outcome::CopiedModifiersHeld)
+    } else if !p.clipboard.write_text(text) {
         Outcome::ClipboardWriteFailed
     } else {
-        // Si vence el timeout se pega igual: el evento lleva flags explícitas.
-        report.modifiers_released = Some(p.keyboard.wait_modifiers_released(MODIFIER_TIMEOUT));
         restore.delay = restore_delay;
         if p.keyboard.paste() {
             Outcome::Pasted
@@ -591,6 +600,8 @@ mod tests {
         bundle_id: RefCell<&'static str>,
         /// Entrada segura del SO activa (campo de contraseña, diálogo de credenciales).
         secure_input: RefCell<bool>,
+        /// Si el usuario suelta los modificadores antes del timeout.
+        modifiers_released: bool,
     }
 
     impl Fakes {
@@ -610,6 +621,7 @@ mod tests {
                 cache: StrategyCache::default(),
                 bundle_id: RefCell::new("com.apple.TextEdit"),
                 secure_input: RefCell::new(false),
+                modifiers_released: true,
             }
         }
     }
@@ -675,7 +687,7 @@ mod tests {
     }
     impl KeyboardSimulator for Fakes {
         fn wait_modifiers_released(&self, _: Duration) -> bool {
-            true
+            self.modifiers_released
         }
         fn paste(&self) -> bool {
             self.pasted.borrow_mut().push(self.read_text());
@@ -1409,5 +1421,32 @@ mod tests {
         assert_eq!(e.outcome, Outcome::Protected);
         assert!(f.pasted.borrow().is_empty());
         assert_eq!(*f.clipboard.borrow(), original());
+    }
+
+    #[test]
+    fn con_los_modificadores_pulsados_no_se_simula_la_copia() {
+        let mut f = Fakes::with_selection(None);
+        f.copied = Some("hola".into());
+        f.modifiers_released = false;
+        let e = run(&f);
+        assert_eq!(*f.copies.borrow(), 0);
+        assert_eq!(e.outcome, Outcome::NoSelection);
+        assert_eq!(e.modifiers_released, Some(false));
+        assert!(e.to_string().contains("modificadores_sueltos=false"));
+        assert_eq!(*f.clipboard.borrow(), original());
+    }
+
+    #[test]
+    fn con_los_modificadores_pulsados_al_pegar_se_copia_y_no_se_pega() {
+        let mut f = Fakes::with_selection(Some("ola"));
+        f.modifiers_released = false;
+        let llm = FakeLlm::replying(Ok("Hola"));
+        let (e, _) = invoke_with(&f, &llm, "", Action::Primary);
+        assert!(f.pasted.borrow().is_empty());
+        assert_eq!(
+            *f.clipboard.borrow(),
+            [vec![(TEXT.to_string(), b"Hola".to_vec())]]
+        );
+        assert_eq!(e.outcome, Outcome::CopiedModifiersHeld);
     }
 }
