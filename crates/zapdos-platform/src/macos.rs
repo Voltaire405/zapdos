@@ -123,13 +123,24 @@ const KEY_V: u16 = 9;
 /// Tecla virtual de «C» (kVK_ANSI_C).
 const KEY_C: u16 = 8;
 
+/// Tecla virtual de ⌘ izquierda (kVK_Command).
+const KEY_COMMAND: u16 = 55;
+
 /// Pulsa y suelta `key` solo con ⌘, aunque el usuario aún tenga otro modificador pulsado.
+/// Envía también ⌘↓ y ⌘↑ como un teclado real: sin el ⌘↑, el sistema da ⌘ por pulsada
+/// (queda en `HIDSystemState`) y las siguientes teclas del usuario llegan como atajos.
 fn post_cmd(key: u16) -> bool {
-    for key_down in [true, false] {
-        let Some(event) = CGEvent::new_keyboard_event(None, key, key_down) else {
+    let sequence = [
+        (KEY_COMMAND, true, CGEventFlags::MaskCommand),
+        (key, true, CGEventFlags::MaskCommand),
+        (key, false, CGEventFlags::MaskCommand),
+        (KEY_COMMAND, false, CGEventFlags(0)),
+    ];
+    for (code, key_down, flags) in sequence {
+        let Some(event) = CGEvent::new_keyboard_event(None, code, key_down) else {
             return false;
         };
-        CGEvent::set_flags(Some(&event), CGEventFlags::MaskCommand);
+        CGEvent::set_flags(Some(&event), flags);
         CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&event));
     }
     true
