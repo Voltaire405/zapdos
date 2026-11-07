@@ -12,4 +12,4 @@ Parent: `.scratch/zapdos-v1/spec.md`
 - [x] `{{input}}` resuelve a la primera fuente no vacía y `{{selection}}`, `{{clipboard}}` y `{{argument}}` son explícitas; sin entrada se avisa y no se llama al LLM
 - [x] El adapter `openai_compat` hace `POST {base_url}/chat/completions` con `stream: true` y parsea el SSE hasta `[DONE]` sin asumir campos opcionales
 - [ ] Con Ollama, el spike reemplaza una selección de TextEdit por la respuesta del modelo
-- [x] Tests: config desde string (válida e inválida), render de plantillas, parseo SSE desde fixtures grabados y la Invocación con fakes (selección vacía → clipboard; sin entrada → no se llama al LLM)
+- [x] Tests: config desde string (válida e inválida), render de plantillas, parseo SSE desde fixtures grabados y la Invocación con fakes (selección vacía → clipboard; sin entrada → no se llama al LLM). Fixtures SSE escritos a mano según el formato documentado de Ollama/OpenAI; regrabar `ollama.sse` con `curl -N` contra Ollama real
