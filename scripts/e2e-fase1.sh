@@ -17,6 +17,7 @@ case "$PROVIDER" in
   *) echo "Proveedor desconocido: $PROVIDER"; exit 2 ;;
 esac
 require_key "$PROVIDER"
+KEYS="$PWD/target/e2e/keys"; make_test_keys "$KEYS"
 
 OUT=target/e2e; mkdir -p "$OUT"
 LOG="$PWD/$OUT/spike.log"     # absoluta: launchd resuelve rutas relativas desde /
@@ -50,7 +51,8 @@ EOF
 
 start_command() { # id
   stop_spike; : > "$LOG"
-  launchctl submit -l "$LABEL" -o "$LOG" -e "$LOG" -- "$BIN" "$TOML" "$1"
+  # `launchctl submit` no pasa variables de entorno: /usr/bin/env las pone y hace exec del spike.
+  launchctl submit -l "$LABEL" -o "$LOG" -e "$LOG" -- /usr/bin/env "ZAPDOS_TEST_KEYS_DIR=$KEYS" "$BIN" "$TOML" "$1"
   # Hasta 60 s: la primera lectura de la key espera al diálogo del llavero (Always Allow).
   wait_until 60 grep -q "residente" "$LOG" 2>/dev/null \
     || { echo "El spike no arrancó. Log:"; cat "$LOG"; exit 1; }
@@ -61,7 +63,7 @@ say "Compilando y firmando el spike"
 cargo build -q
 codesign --force --sign "Zapdos Dev" "$BIN" 2>/dev/null
 printf '# E2E Fase 1 (%s, %s) — %s\n\n| Prueba | Resultado | Detalle |\n|---|---|---|\n' "$PROVIDER" "$MODEL" "$(date '+%F %T')" > "$REPORT"
-trap stop_spike EXIT
+trap 'stop_spike; forget_test_keys "$KEYS"' EXIT
 say "Si macOS pregunta por el llavero («zapdos-spike wants to use… zapdos»), pulsa Always Allow."
 
 # 1. Invocación real: la respuesta del LLM reemplaza la selección y el clipboard se restaura.
