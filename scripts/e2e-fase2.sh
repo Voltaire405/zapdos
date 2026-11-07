@@ -282,7 +282,7 @@ if wait_count "resultado listo" $((ready + 1)) 60 && wait_key 2; then
   if [[ "$(printf '%s' "$got" | tr -d '[:space:][:punct:]')" == "HOLAZAPDOS" && "$rep" == *resultado=Pasted* ]]; then
     row "Return pega" "✅" "$rep"
   else
-    row "Return pega" "❌ («$got»)" "$rep"
+    row "Return pega" "❌ («${got}»)" "$rep"
   fi
 else
   row "Return pega" "❌" "la vista de resultado no apareció con foco (frente: $(frontmost)); $(tail -1 "$LOG")"
@@ -302,7 +302,7 @@ if wait_count "resultado listo" $((ready + 1)) 60 && wait_key 2; then
   if [[ "$got" == "hola zapdos" && "$(printf '%s' "$clip" | tr -d '[:space:][:punct:]')" == "HOLAZAPDOS" && "$rep" == *resultado=Copied* ]]; then
     row "Return copia" "✅" "$rep"
   else
-    row "Return copia" "❌ (doc «$got», clipboard «${clip:0:40}»)" "$rep"
+    row "Return copia" "❌ (doc «${got}», clipboard «${clip:0:40}»)" "$rep"
   fi
 else
   row "Return copia" "❌" "la vista de resultado no apareció con foco (frente: $(frontmost)); $(tail -1 "$LOG")"
@@ -350,7 +350,7 @@ if wait_count "launcher visible_ms" $((opened + 1)) 5 && wait_key 3; then
   if [[ "$(printf '%s' "$got" | tr -d '[:space:][:punct:]')" == "HOLAZAPDOS" && "$rep" == *resultado=Pasted* ]]; then
     row "Launcher pega" "✅" "$rep"
   else
-    row "Launcher pega" "❌ («$got»)" "$rep"
+    row "Launcher pega" "❌ («${got}»)" "$rep"
   fi
 else
   row "Launcher pega" "❌" "el launcher no apareció con foco (frente: $(frontmost)); $(tail -1 "$LOG")"
@@ -378,7 +378,7 @@ if wait_key 5; then
   if [[ "$(printf '%s' "$got" | tr -d '[:space:][:punct:]')" == "HOLAZAPDOS" && "$rep" == *fuente=Argument* ]]; then
     row "Argumento tras Tab" "✅" "$rep"
   else
-    row "Argumento tras Tab" "❌ («$got»)" "$rep"
+    row "Argumento tras Tab" "❌ («${got}»)" "$rep"
   fi
 else
   row "Argumento tras Tab" "❌" "el launcher no tomó el foco; $(tail -1 "$LOG")"
@@ -416,7 +416,7 @@ if wait_count "resultado listo" $((ready + 1)) 60 && wait_key 2; then
   if [[ "$got" == "hola zapdos" && "$(printf '%s' "$clip" | tr -d '[:space:][:punct:]')" == "HOLAZAPDOS" && "$rep" == *resultado=Copied* ]]; then
     row "⌘K Copy Response" "✅" "$rep"
   else
-    row "⌘K Copy Response" "❌ (doc «$got», clipboard «${clip:0:40}»)" "$rep"
+    row "⌘K Copy Response" "❌ (doc «${got}», clipboard «${clip:0:40}»)" "$rep"
   fi
 else
   row "⌘K Copy Response" "❌" "la vista de resultado no apareció con foco (frente: $(frontmost)); $(tail -1 "$LOG")"

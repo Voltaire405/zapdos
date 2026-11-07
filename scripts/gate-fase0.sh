@@ -62,7 +62,7 @@ stop_spike() {
 check() { # nombre, texto_final, esperado, lineas_antes
   local name="$1" got="$2" want="$3" before="$4" rep="-"
   [[ "$(log_lines)" -gt "$before" ]] && rep=$(last_report)
-  if [[ "$got" == "$want" ]]; then row "$name" "✅" "$rep"; else row "$name" "❌ («$got»)" "$rep"; fi
+  if [[ "$got" == "$want" ]]; then row "$name" "✅" "$rep"; else row "$name" "❌ («${got}»)" "$rep"; fi
 }
 
 # ── TextEdit: AX, lectura directa del documento ─────────────────────────────

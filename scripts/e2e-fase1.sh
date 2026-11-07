@@ -89,7 +89,7 @@ rep=$(last_report)
 if [[ "$(printf '%s' "$got" | tr -d '[:space:][:punct:]')" == "HOLAZAPDOS" && "$rep" == *resultado=Pasted* ]]; then
   row "Invocación real" "✅" "$rep"
 else
-  row "Invocación real" "❌ («$got»)" "$rep"
+  row "Invocación real" "❌ («${got}»)" "$rep"
 fi
 clip_fingerprint > "$OUT/clip-despues.txt"
 lost=$(grep -v ' nil$' "$OUT/clip-antes.txt" | grep -vxF -f "$OUT/clip-despues.txt" || true)
