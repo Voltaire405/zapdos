@@ -190,7 +190,6 @@ Antes de mostrarse, Zapdos captura la selección y el clipboard del destino. El 
 
 - **Fase 0 (spike CLI sin Tauri ni LLM):** atajo con `global-hotkey`, captura, `to_uppercase()` y pegado automático. Valida la mecánica, no la UX de ADR-0001. Registra la app, la estrategia de lectura, las latencias y el éxito de cada ejecución.
   - **Gate solo en macOS:** la matriz de §8 completa, p95 de captura dentro del límite y clipboard idéntico tras 20 ejecuciones con texto enriquecido e imágenes.
-  - Los adapters de Windows se compilan en CI; su matriz manual queda como ticket `ready-for-human`.
 - **Fase 1:** `core` completo (config, plantillas, Invocación y los dos adapters con streaming y cancelación) con tests. El spike llama al LLM real.
 - **Fase 2:** app Tauri (icono de estado, instancia única, autostart, atajos desde la config, ventana launcher/resultado, menú ⌘K, grabador, Ajustes, keyring y onboarding).
 - **Fase 3:** endurecimiento (caché de estrategia, argumento con restauración de foco, UIPI, clipboard bloqueado, recarga en caliente y logs rotativos).
@@ -213,10 +212,11 @@ Antes de mostrarse, Zapdos captura la selección y el clipboard del destino. El 
 - **Seam secundaria (b), configuración:** carga y validación de `commands.toml` desde un string, con errores por línea, resolución de `{{input}}` y render de plantillas.
 - **Sin tests automatizados en `platform` ni en la UI.** Se cubren con la matriz manual de TESTING.md (apps de §8, latencias, 20 ejecuciones sobre el clipboard y los criterios de §7.1.4 y §7.2.6 adaptados a ADR-0001).
 - **Prior art:** ninguno, el repo está vacío. Estos tests fijan el patrón.
-- **CI:** `cargo clippy -D warnings` y `cargo test` en `macos-latest` y `windows-latest`.
+- **CI:** `cargo clippy -D warnings` y `cargo test` en `macos-latest`. `windows-latest` se añade en la segunda entrega.
 
 ## Out of Scope
 
+- **Windows en esta primera entrega.** Ver «Segunda entrega» en Further Notes. Las decisiones de Windows de este documento siguen vigentes para entonces.
 - Linux (X11/Wayland). El diseño de puertos no lo impide.
 - OCR, imágenes y archivos como entrada.
 - Chat multi-turno e historial persistente. Más allá del único resultado pendiente en memoria, no hay historial.
@@ -234,6 +234,14 @@ Antes de mostrarse, Zapdos captura la selección y el clipboard del destino. El 
   - `confirm`: eliminado;
   - LLM: adapters propios;
   - caché de estrategia: solo en memoria.
+- **Primera entrega solo en macOS** (decisión del 2026-11-06). Los tickets de `issues/` cubren macOS y CI en `macos-latest`.
+- **Segunda entrega (Windows),** con su propio desglose de tickets cuando haya una máquina Windows. Incluye:
+  - adapters de `platform` para Windows (UIA en MTA, SendInput, clipboard Win32 con reintentos, transitorio);
+  - foco con AttachThreadInput;
+  - UIPI;
+  - bandeja (clics y tema claro/oscuro);
+  - CI en `windows-latest`;
+  - la matriz manual de §8 en Windows.
 - **Limitaciones del SO a documentar en el README:** el desbordamiento de la bandeja en Windows 11 y el icono oculto bajo el notch en macOS.
 - **Entorno verificado:** Rust 1.96, Node 26, pnpm 11 y macOS 27.2 arm64. No había identidades de firma y `xcodebuild` falló, lo que sugiere que solo están las Command Line Tools: compruébalo antes de la Fase 2.
 - **Supuestos sin confirmar:**
