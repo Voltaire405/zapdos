@@ -8,7 +8,7 @@ use crate::tray::symbols;
 use serde::Serialize;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use tauri::{AppHandle, Manager, WindowEvent};
+use tauri::{AppHandle, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 use tauri_plugin_opener::OpenerExt;
 use zapdos_core::config::{Config, ConfigHandle, set_hotkey};
@@ -18,8 +18,6 @@ use zapdos_core::config::{Config, ConfigHandle, set_hotkey};
 static RECORDING: AtomicBool = AtomicBool::new(false);
 /// La primera comprobación ya se hizo (el arranque abre Ajustes si falla el launcher).
 static STARTED: AtomicBool = AtomicBool::new(false);
-/// La ventana de Ajustes ya suelta el grabador al cerrarse o perder el foco.
-static HOOKED: AtomicBool = AtomicBool::new(false);
 /// Solo en depuración: JSON de `com.apple.symbolichotkeys` en vez del real (e2e).
 const SYMBOLIC_ENV: &str = "ZAPDOS_SYMBOLIC_HOTKEYS";
 const LAUNCHER: &str = "launcher";
@@ -221,24 +219,17 @@ pub async fn record(app: AppHandle, on: bool) {
     set_recording(&app, on);
 }
 
+/// Ajustes se ocultó o perdió el foco mientras grababa (el blur del DOM no siempre llega):
+/// vuelven los atajos. Desde otro hilo: el evento llega en el principal.
+pub fn release(app: &AppHandle) {
+    if recording() {
+        let app = app.clone();
+        std::thread::spawn(move || set_recording(&app, false));
+    }
+}
+
 fn set_recording(app: &AppHandle, on: bool) {
     eprintln!("zapdos: grabador {}", if on { "on" } else { "off" });
-    // Cerrar o dejar Ajustes mientras graba no debe dejar los atajos sueltos (el blur del
-    // DOM no siempre llega). Se engancha una vez, la primera vez que se graba.
-    if let (true, Some(window)) = (on, app.get_webview_window("settings"))
-        && !HOOKED.swap(true, Ordering::Relaxed)
-    {
-        let app = app.clone();
-        window.on_window_event(move |e| {
-            if let WindowEvent::Destroyed = e {
-                HOOKED.store(false, Ordering::Relaxed);
-            }
-            if matches!(e, WindowEvent::Destroyed | WindowEvent::Focused(false)) && recording() {
-                let app = app.clone();
-                std::thread::spawn(move || set_recording(&app, false));
-            }
-        });
-    }
     RECORDING.store(on, Ordering::Relaxed);
     rearm_shortcuts(app);
 }

@@ -8,7 +8,9 @@ use serde::Serialize;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::window::{Effect, EffectState, EffectsBuilder};
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{
+    AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+};
 use tauri_plugin_opener::OpenerExt;
 use zapdos_core::config::{Config, ProviderKind};
 use zapdos_core::debug_env;
@@ -194,6 +196,8 @@ pub fn open_accessibility(app: AppHandle) {
 }
 
 /// Muestra Ajustes en `section` (`permisos`, `atajos`, …). Seguro desde cualquier hilo.
+/// La ventana se crea la primera vez (con la sección en la URL, antes de que su WebView
+/// escuche eventos) y después solo se oculta y se vuelve a mostrar.
 pub fn open(app: &AppHandle, section: Option<&str>) {
     super::recorder::refresh_system();
     let section = section.unwrap_or("").to_string();
@@ -222,23 +226,40 @@ pub fn open(app: &AppHandle, section: Option<&str>) {
                     .decorations(false)
                     .build()
                 {
-                    // Como el launcher: recibe el teclado sin activar Zapdos (ticket 17).
-                    // ponytail: la TaoWindow cambiada no libera sus ivars al cerrarse; una
-                    // pequeña fuga por apertura, volver a la clase original si importa.
-                    // SAFETY: hilo principal y ventana recién creada.
-                    Ok(w) => match w.ns_window() {
-                        Ok(ns) => {
+                    Ok(w) => {
+                        // Como el launcher: recibe el teclado sin activar Zapdos (ticket 17).
+                        // SAFETY: hilo principal y ventana recién creada.
+                        if let Ok(ns) = w.ns_window() {
                             unsafe { zapdos_platform::macos::into_panel(ns) };
-                            w
                         }
-                        Err(_) => w,
-                    },
+                        keep_alive(&handle, &w);
+                        eprintln!("zapdos: ajustes creados");
+                        w
+                    }
                     Err(e) => return eprintln!("zapdos: no se pudo abrir Ajustes: {e}"),
                 }
             }
         };
         super::present(&window);
         eprintln!("zapdos: ajustes abiertos sección={section}");
+    });
+}
+
+/// Cerrar (Esc, ⌘W) solo oculta la ventana; cerrarla o dejarla suelta el grabador.
+fn keep_alive(app: &AppHandle, window: &WebviewWindow) {
+    let (app, hidden) = (app.clone(), window.clone());
+    window.on_window_event(move |e| {
+        if let WindowEvent::CloseRequested { api, .. } = e {
+            api.prevent_close();
+            let _ = hidden.hide();
+            eprintln!("zapdos: ajustes ocultos");
+        }
+        if matches!(
+            e,
+            WindowEvent::CloseRequested { .. } | WindowEvent::Focused(false)
+        ) {
+            super::recorder::release(&app);
+        }
     });
 }
 
@@ -288,7 +309,8 @@ fn permission_changed(app: &AppHandle, last: Option<bool>) -> bool {
 
 /// Solo en depuración (`zapdos --settings=<orden>`, reenviado por single-instance): el e2e
 /// conduce Ajustes sin teclado. Órdenes: `open[:sección]`, `save_key:<id>:<key>`,
-/// `test_key:<id>`, `timings:<ms>:<connect_s>:<idle_s>`, `open_accessibility`.
+/// `test_key:<id>`, `timings:<ms>:<connect_s>:<idle_s>`, `open_accessibility` y `close`
+/// (como Esc o ⌘W).
 pub fn debug(app: &AppHandle, order: &str) {
     let mut parts = order.splitn(3, ':');
     let (cmd, a, b) = (parts.next(), parts.next(), parts.next());
@@ -315,6 +337,11 @@ pub fn debug(app: &AppHandle, order: &str) {
             let _ = save_settings(app, s);
         }
         (Some("open_accessibility"), _, _) => open_accessibility(app),
+        (Some("close"), _, _) => {
+            if let Some(w) = app.get_webview_window(WINDOW) {
+                let _ = w.close();
+            }
+        }
         _ => eprintln!("zapdos: orden de ajustes desconocida: {order}"),
     }
 }

@@ -208,6 +208,15 @@ if [[ -n "$ONLY_PANEL" ]]; then
   else
     row "Ajustes recibe el teclado" "❌" "frente $(frontmost); $(grep 'ajustes key=' "$LOG" | tail -1)"
   fi
+  # Cerrar (como Esc/⌘W) oculta; reabrir reutiliza la misma ventana y sigue siendo clave.
+  "$APP/Contents/MacOS/zapdos" --settings=close
+  wait_count "ajustes ocultos" 1 5 || true
+  "$APP/Contents/MacOS/zapdos" --tray=settings
+  if wait_count "ajustes key=true" 2 5 && [[ "$(count 'ajustes creados')" == 1 ]]; then
+    row "Cerrar Ajustes oculta y reabre" "✅" "$(count 'ajustes ocultos') ocultos, $(count 'ajustes creados') creada"
+  else
+    row "Cerrar Ajustes oculta y reabre" "❌" "$(grep -E 'ajustes (key|ocultos|creados)' "$LOG" | tail -3 | tr '\n' ' ')"
+  fi
   cat "$REPORT"; ! grep -q '❌' "$REPORT"; exit
 fi
 if grep -q "falta el permiso de Accesibilidad" "$LOG"; then
