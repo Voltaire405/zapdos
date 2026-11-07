@@ -37,7 +37,6 @@ input = ["selection"]
 output = "paste"
 provider = "$PROVIDER"
 model = "$MODEL"
-temperature = 0
 system = "Devuelve exactamente el texto del usuario en mayúsculas. Sin comillas, sin puntuación añadida, sin nada más."
 prompt = "{{input}}"
 
@@ -54,7 +53,8 @@ EOF
 start_command() { # id
   stop_spike; : > "$LOG"
   launchctl submit -l "$LABEL" -o "$LOG" -e "$LOG" -- "$BIN" "$TOML" "$1"
-  local i; for ((i = 0; i < 50; i++)); do grep -q "residente" "$LOG" 2>/dev/null && break; sleep 0.1; done
+  # Hasta 60 s: la primera lectura de la key espera al diálogo del llavero (Always Allow).
+  local i; for ((i = 0; i < 600; i++)); do grep -q "residente" "$LOG" 2>/dev/null && break; sleep 0.1; done
   grep -q "residente" "$LOG" || { echo "El spike no arrancó. Log:"; cat "$LOG"; exit 1; }
 }
 new_doc() { # texto
