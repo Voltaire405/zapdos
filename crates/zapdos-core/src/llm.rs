@@ -1,7 +1,9 @@
 //! LLM: el puerto `LlmProvider` y el adapter `openai_compat` (HTTP con reqwest + rustls).
 
 use serde_json::{Value, json};
-use std::io::BufRead;
+use std::io::{self, BufRead};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 #[derive(Debug, Clone, Copy)]
 pub struct ChatRequest<'a> {
@@ -13,12 +15,101 @@ pub struct ChatRequest<'a> {
 
 pub trait LlmProvider {
     /// Llama al modelo en streaming: entrega cada delta a `on_delta` y devuelve el texto completo.
-    /// El error es un mensaje corto (el mapeo fino llega con el ticket 08).
+    /// El error es un mensaje corto para el usuario.
     fn stream(
         &self,
         request: &ChatRequest,
         on_delta: &mut dyn FnMut(&str),
     ) -> Result<String, String>;
+
+    /// Como `stream`, pero corta con `CANCELLED` en cuanto `cancel` se activa.
+    /// Por defecto no corta: la Invocación descarta igual el resultado de una cancelada.
+    fn stream_cancellable(
+        &self,
+        request: &ChatRequest,
+        cancel: &AtomicBool,
+        on_delta: &mut dyn FnMut(&str),
+    ) -> Result<String, String> {
+        let _ = cancel;
+        self.stream(request, on_delta)
+    }
+}
+
+/// Error de una Invocación cancelada.
+pub const CANCELLED: &str = "cancelado";
+
+/// Timeouts HTTP de los adapters.
+#[derive(Debug, Clone, Copy)]
+pub struct Timeouts {
+    pub connect: Duration,
+    /// Máximo sin recibir datos (espera de cabeceras o entre trozos del stream).
+    pub idle: Duration,
+}
+
+impl Default for Timeouts {
+    fn default() -> Self {
+        Timeouts {
+            connect: Duration::from_secs(10),
+            idle: Duration::from_secs(60),
+        }
+    }
+}
+
+/// Cliente HTTP común a los adapters. En reqwest blocking, `timeout` vale para la espera
+/// de la respuesta y para cada lectura del cuerpo: es un timeout de inactividad, no total.
+pub fn http_client(timeouts: Timeouts) -> reqwest::blocking::Client {
+    reqwest::blocking::Client::builder()
+        .connect_timeout(timeouts.connect)
+        .timeout(timeouts.idle)
+        .build()
+        .expect("cliente HTTP")
+}
+
+/// Envía la petición y traduce los fallos de red y los estados HTTP a mensajes cortos.
+pub fn send(
+    http: reqwest::blocking::RequestBuilder,
+) -> Result<reqwest::blocking::Response, String> {
+    let response = http.send().map_err(|e| {
+        if e.is_timeout() {
+            "tiempo agotado".to_string()
+        } else {
+            "sin conexión".to_string()
+        }
+    })?;
+    match response.status().as_u16() {
+        200..=299 => Ok(response),
+        401 => Err("key inválida".into()),
+        429 => Err("rate limit".into()),
+        500..=599 => Err("proveedor caído".into()),
+        // El cuerpo no se muestra: puede ser largo o llevar detalles del proveedor.
+        status => Err(format!("HTTP {status}")),
+    }
+}
+
+/// Líneas del stream con los errores de lectura ya traducidos. Antes de cada línea
+/// comprueba `cancel`: al soltar la respuesta se cierra la conexión.
+pub fn lines<'a>(
+    reader: impl BufRead + 'a,
+    cancel: &'a AtomicBool,
+) -> impl Iterator<Item = Result<String, String>> + 'a {
+    reader.lines().map(move |line| {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(CANCELLED.to_string());
+        }
+        line.map_err(|e| read_error(&e))
+    })
+}
+
+fn read_error(e: &io::Error) -> String {
+    let reqwest_timeout = e
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<reqwest::Error>())
+        .is_some_and(reqwest::Error::is_timeout);
+    if reqwest_timeout || e.kind() == io::ErrorKind::TimedOut {
+        "tiempo agotado".into()
+    } else {
+        format!("stream interrumpido: {e}")
+    }
 }
 
 /// Proveedor compatible con OpenAI (OpenAI, Ollama, LM Studio, OpenRouter, vLLM).
@@ -30,16 +121,14 @@ pub struct OpenAiCompat {
 
 impl OpenAiCompat {
     pub fn new(base_url: &str, api_key: Option<String>) -> Self {
-        // ponytail: sin timeout total (reqwest blocking trae 30 s y cortaría streams largos);
-        // los timeouts de conexión e inactividad llegan con el ticket 08.
-        let client = reqwest::blocking::Client::builder()
-            .timeout(None)
-            .build()
-            .expect("cliente HTTP");
+        Self::with_timeouts(base_url, api_key, Timeouts::default())
+    }
+
+    pub fn with_timeouts(base_url: &str, api_key: Option<String>, timeouts: Timeouts) -> Self {
         OpenAiCompat {
             base_url: base_url.trim_end_matches('/').to_string(),
             api_key,
-            client,
+            client: http_client(timeouts),
         }
     }
 }
@@ -48,6 +137,15 @@ impl LlmProvider for OpenAiCompat {
     fn stream(
         &self,
         request: &ChatRequest,
+        on_delta: &mut dyn FnMut(&str),
+    ) -> Result<String, String> {
+        self.stream_cancellable(request, &AtomicBool::new(false), on_delta)
+    }
+
+    fn stream_cancellable(
+        &self,
+        request: &ChatRequest,
+        cancel: &AtomicBool,
         on_delta: &mut dyn FnMut(&str),
     ) -> Result<String, String> {
         let mut messages = Vec::new();
@@ -67,22 +165,26 @@ impl LlmProvider for OpenAiCompat {
         if let Some(key) = &self.api_key {
             http = http.bearer_auth(key);
         }
-        let response = http.send().map_err(|e| format!("sin conexión: {e}"))?;
-        let status = response.status();
-        if !status.is_success() {
-            let text = response.text().unwrap_or_default();
-            return Err(format!("HTTP {}: {}", status.as_u16(), text.trim()));
-        }
-        parse_sse(std::io::BufReader::new(response), on_delta)
+        let response = send(http)?;
+        // ponytail: la cancelación se nota en la siguiente línea del stream (como mucho, el idle);
+        // abortarla al instante pide mover la lectura a otro hilo.
+        parse_sse_lines(lines(io::BufReader::new(response), cancel), on_delta)
     }
 }
 
 /// Lee eventos SSE de chat completions hasta `[DONE]`. No asume campos opcionales:
 /// ignora chunks sin `choices`, sin `delta` o con `content` nulo.
 pub fn parse_sse(reader: impl BufRead, on_delta: &mut dyn FnMut(&str)) -> Result<String, String> {
+    parse_sse_lines(lines(reader, &AtomicBool::new(false)), on_delta)
+}
+
+fn parse_sse_lines(
+    lines: impl Iterator<Item = Result<String, String>>,
+    on_delta: &mut dyn FnMut(&str),
+) -> Result<String, String> {
     let mut text = String::new();
-    for line in reader.lines() {
-        let line = line.map_err(|e| format!("stream interrumpido: {e}"))?;
+    for line in lines {
+        let line = line?;
         // `lines()` quita `\n`; con CRLF queda el `\r`.
         let Some(data) = line.trim_end_matches('\r').strip_prefix("data:") else {
             continue; // comentarios `:`, `event:`, `id:` y separadores
@@ -118,6 +220,7 @@ pub(crate) mod fake_server {
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
     use std::thread::{self, JoinHandle};
+    use std::time::Duration;
 
     /// Petición recibida: línea de petición, cabeceras y cuerpo.
     pub struct Received {
@@ -128,6 +231,14 @@ pub(crate) mod fake_server {
 
     /// Atiende una petición con `status` y `body` (SSE). Devuelve la base_url y la petición.
     pub fn serve_once(status: &'static str, body: &'static str) -> (String, JoinHandle<Received>) {
+        serve_chunks(status, vec![(Duration::ZERO, body)])
+    }
+
+    /// Como `serve_once`, pero escribe cada trozo tras su pausa: simula un stream lento o colgado.
+    pub fn serve_chunks(
+        status: &'static str,
+        chunks: Vec<(Duration, &'static str)>,
+    ) -> (String, JoinHandle<Received>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let base_url = format!("http://{}/v1/", listener.local_addr().unwrap());
         let handle = thread::spawn(move || {
@@ -153,9 +264,16 @@ pub(crate) mod fake_server {
             let mut stream = reader.into_inner();
             write!(
                 stream,
-                "HTTP/1.1 {status}\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n{body}"
+                "HTTP/1.1 {status}\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
             )
             .unwrap();
+            for (pause, chunk) in chunks {
+                thread::sleep(pause);
+                // El cliente puede haber cortado (cancelación o timeout): no es un fallo del servidor.
+                if stream.write_all(chunk.as_bytes()).is_err() || stream.flush().is_err() {
+                    break;
+                }
+            }
             Received {
                 request_line: request_line.trim().to_string(),
                 headers,
@@ -261,5 +379,101 @@ mod tests {
             json!([{"role": "user", "content": "hola"}])
         );
         assert!(body.get("temperature").is_none());
+    }
+
+    fn hola() -> ChatRequest<'static> {
+        ChatRequest {
+            model: "x",
+            system: None,
+            prompt: "hola",
+            temperature: None,
+        }
+    }
+
+    #[test]
+    fn los_estados_http_se_traducen_a_mensajes_cortos() {
+        for (status, message) in [
+            ("401 Unauthorized", "key inválida"),
+            ("429 Too Many Requests", "rate limit"),
+            ("500 Internal Server Error", "proveedor caído"),
+            ("503 Service Unavailable", "proveedor caído"),
+        ] {
+            let (base_url, _server) =
+                fake_server::serve_once(status, "{\"error\": \"detalle largo\"}");
+            let err = OpenAiCompat::new(&base_url, None)
+                .stream(&hola(), &mut |_| {})
+                .unwrap_err();
+            assert_eq!(err, message, "{status}");
+        }
+    }
+
+    #[test]
+    fn sin_servidor_es_sin_conexion() {
+        // Puerto recién liberado: la conexión se rechaza sin salir de la máquina.
+        let addr = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        let err = OpenAiCompat::new(&format!("http://{addr}/v1"), None)
+            .stream(&hola(), &mut |_| {})
+            .unwrap_err();
+        assert_eq!(err, "sin conexión");
+    }
+
+    const IDLE: Duration = Duration::from_millis(300);
+
+    fn split_ollama() -> Vec<&'static str> {
+        OLLAMA.split_inclusive("\n\n").collect()
+    }
+
+    fn short_idle(base_url: &str) -> OpenAiCompat {
+        OpenAiCompat::with_timeouts(
+            base_url,
+            None,
+            Timeouts {
+                connect: Duration::from_secs(1),
+                idle: IDLE,
+            },
+        )
+    }
+
+    #[test]
+    fn el_timeout_es_de_inactividad_no_total() {
+        // Cada trozo llega antes del idle, pero el total lo supera.
+        let gap = Duration::from_millis(150);
+        let chunks = split_ollama().into_iter().map(|c| (gap, c)).collect();
+        let (base_url, _server) = fake_server::serve_chunks("200 OK", chunks);
+        let text = short_idle(&base_url).stream(&hola(), &mut |_| {}).unwrap();
+        assert_eq!(text, "Hola, ñandú");
+    }
+
+    #[test]
+    fn un_stream_colgado_vence_por_inactividad() {
+        let parts = split_ollama();
+        let chunks = vec![(Duration::ZERO, parts[0]), (IDLE * 3, parts[1])];
+        let (base_url, _server) = fake_server::serve_chunks("200 OK", chunks);
+        let mut deltas = vec![];
+        let err = short_idle(&base_url)
+            .stream(&hola(), &mut |d| deltas.push(d.to_string()))
+            .unwrap_err();
+        assert_eq!(err, "tiempo agotado");
+        assert_eq!(deltas, ["Hola"]);
+    }
+
+    #[test]
+    fn cancelar_corta_el_stream_en_el_siguiente_trozo() {
+        let gap = Duration::from_millis(50);
+        let chunks = split_ollama().into_iter().map(|c| (gap, c)).collect();
+        let (base_url, _server) = fake_server::serve_chunks("200 OK", chunks);
+        let cancel = AtomicBool::new(false);
+        let mut deltas = vec![];
+        let err = OpenAiCompat::new(&base_url, None)
+            .stream_cancellable(&hola(), &cancel, &mut |d| {
+                deltas.push(d.to_string());
+                cancel.store(true, Ordering::Relaxed);
+            })
+            .unwrap_err();
+        assert_eq!(err, CANCELLED);
+        assert_eq!(deltas, ["Hola"]);
     }
 }
