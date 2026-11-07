@@ -12,7 +12,7 @@ fn main() {
     use zapdos_core::config::Config;
     use zapdos_core::llm::OpenAiCompat;
     use zapdos_core::ports::Permissions;
-    use zapdos_core::spike::{Ports, RESTORE_DELAY, run_command, run_uppercase};
+    use zapdos_core::spike::{Outcome, Ports, RESTORE_DELAY, run_command, run_uppercase};
     use zapdos_platform::macos::{MacOs, run_event_loop};
 
     // Con ruta a commands.toml se ejecuta un comando; sin ella, la Fase 0 (mayúsculas).
@@ -100,6 +100,9 @@ fn main() {
                 report
             }
         };
+        if report.outcome == Outcome::NoInput {
+            eprintln!("zapdos-spike: No hay texto seleccionado");
+        }
         eprintln!("zapdos-spike: {report}");
     }));
 
