@@ -1,5 +1,5 @@
-//! La Invocación: captura → transformación (mayúsculas o LLM) → acción del usuario → pegar.
-//! El spike pega sin preguntar (`run_command`); la app pregunta a su vista de resultado (`invoke`).
+//! La Invocación: captura → LLM → acción del usuario en la vista de resultado → pegar.
+//! El spike de la Fase 0 pega sin preguntar con `Launch::replace_selection`.
 
 use crate::config::{Command, Inputs, Output, Source};
 use crate::llm::{ChatRequest, LlmProvider};
@@ -106,7 +106,7 @@ pub trait Ui {
     fn delta(&mut self, text: &str);
     /// El resultado está completo: espera la acción del usuario.
     /// Si es `Primary` con pegado, la ventana ya debe estar oculta al volver.
-    fn decide(&mut self, result: &str) -> Action;
+    fn decide(&mut self) -> Action;
 }
 
 /// Registro de una ejecución del spike. Nunca contiene el texto.
@@ -289,57 +289,6 @@ fn paste(
     report.paste = Some(start.elapsed());
 }
 
-/// Captura la selección y la reemplaza por su versión en mayúsculas (Fase 0).
-/// Tras pegar, espera `restore_delay` y deja el clipboard como estaba.
-pub fn run_uppercase(p: &Ports, restore_delay: Duration) -> Report {
-    let mut report = Report::default();
-    let Some(mut c) = capture(p, &mut report) else {
-        return report;
-    };
-    match c.selection.take() {
-        Some(text) => paste(
-            p,
-            &mut report,
-            &mut c.restore,
-            &text.to_uppercase(),
-            restore_delay,
-        ),
-        None => report.outcome = Outcome::NoSelection,
-    }
-    report
-}
-
-/// Spike: la Invocación de un comando con pegado automático (sin vista de resultado).
-/// Sin entrada no se llama al LLM; ante un error o si `cancel` se activa no se pega
-/// y el clipboard se restaura.
-pub fn run_command(
-    p: &Ports,
-    command: &Command,
-    llm: &dyn LlmProvider,
-    cancel: &AtomicBool,
-    restore_delay: Duration,
-    on_delta: &mut dyn FnMut(&str),
-) -> Report {
-    struct AutoPaste<'a>(&'a mut dyn FnMut(&str));
-    impl Ui for AutoPaste<'_> {
-        fn show(&mut self) {}
-        fn delta(&mut self, text: &str) {
-            (self.0)(text)
-        }
-        fn decide(&mut self, _: &str) -> Action {
-            Action::Primary
-        }
-    }
-    invoke(
-        p,
-        command,
-        llm,
-        cancel,
-        restore_delay,
-        &mut AutoPaste(on_delta),
-    )
-}
-
 /// La Invocación de un comando: captura → `ui.show` → LLM (deltas a `ui`) → `ui.decide`
 /// → acción (primaria o del menú; Retry vuelve a `ui.show`). El clipboard se restaura tras
 /// capturar, así que un resultado pendiente no retiene el del usuario. Sin entrada no se
@@ -392,6 +341,32 @@ impl<'a> Launch<'a> {
         &self.captured.destination
     }
 
+    /// Fase 0: pega `transform(selección)` sin vista de resultado y restaura el clipboard
+    /// capturado tras `restore_delay`. Sin selección, `NoSelection`.
+    pub fn replace_selection(
+        self,
+        transform: impl FnOnce(String) -> String,
+        restore_delay: Duration,
+    ) -> Report {
+        let Launch {
+            ports: p,
+            mut report,
+            mut captured,
+            inputs,
+        } = self;
+        match inputs.selection {
+            Some(text) => paste(
+                p,
+                &mut report,
+                &mut captured.restore,
+                &transform(text),
+                restore_delay,
+            ),
+            None => report.outcome = Outcome::NoSelection,
+        }
+        report
+    }
+
     /// Ejecuta `command` sobre lo capturado y, si lo hay, el argumento del launcher.
     pub fn run(
         self,
@@ -404,81 +379,42 @@ impl<'a> Launch<'a> {
     ) -> Report {
         let Launch {
             ports: p,
-            report,
+            mut report,
             captured,
             mut inputs,
         } = self;
         inputs.argument = argument;
-        run(
-            p,
-            report,
-            captured,
-            command,
-            &inputs,
-            llm,
-            cancel,
-            restore_delay,
-            ui,
-        )
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn run(
-    p: &Ports,
-    mut report: Report,
-    c: Captured,
-    command: &Command,
-    inputs: &Inputs,
-    llm: &dyn LlmProvider,
-    cancel: &AtomicBool,
-    restore_delay: Duration,
-    ui: &mut dyn Ui,
-) -> Report {
-    let Captured {
-        mut destination,
-        restore,
-        ..
-    } = c;
-    // La entrada ya está en memoria: el clipboard vuelve a ser del usuario mientras el
-    // resultado espera (puede quedar pendiente minutos).
-    drop(restore);
-    let resolved = command.resolve(inputs);
-    report.source = resolved.map(|(s, _)| s);
-    let input = resolved.map(|(_, t)| t.to_string());
-    let (Some(prompt), Some(input)) = (command.render_prompt(inputs), input) else {
-        report.outcome = Outcome::NoInput;
-        return report;
-    };
-    let request = ChatRequest {
-        model: &command.model,
-        system: command.system.as_deref(),
-        prompt: &prompt,
-        temperature: command.temperature,
-    };
-    'stream: loop {
-        ui.show();
-        let start = Instant::now();
-        let result = llm.stream_cancellable(&request, cancel, &mut |d| ui.delta(d));
-        report.llm = Some(start.elapsed());
-        // La cancelación manda aunque el adapter haya terminado: no depende de que la respete.
-        if cancel.load(Ordering::Relaxed) {
-            report.outcome = Outcome::Cancelled;
+        let Captured {
+            mut destination,
+            restore,
+            ..
+        } = captured;
+        // La entrada ya está en memoria: el clipboard vuelve a ser del usuario mientras el
+        // resultado espera (puede quedar pendiente minutos).
+        drop(restore);
+        let resolved = command.resolve(&inputs);
+        report.source = resolved.map(|(s, _)| s);
+        let input = resolved.map(|(_, t)| t.to_string());
+        let (Some(prompt), Some(input)) = (command.render_prompt(&inputs), input) else {
+            report.outcome = Outcome::NoInput;
             return report;
-        }
-        let text = match result.map(|text| post_process(&text, command.strip_code_fence)) {
-            Ok(text) if !text.is_empty() => text,
-            Ok(_) => {
-                report.outcome = Outcome::LlmFailed("respuesta vacía".into());
-                return report;
-            }
-            Err(e) => {
-                report.outcome = Outcome::LlmFailed(e);
-                return report;
-            }
         };
+        let request = ChatRequest {
+            model: &command.model,
+            system: command.system.as_deref(),
+            prompt: &prompt,
+            temperature: command.temperature,
+        };
+        let mut text = stream(command, &request, llm, cancel, ui, &mut report);
         loop {
-            let action = ui.decide(&text);
+            let text_ok = match &text {
+                Ok(t) => t,
+                Err(outcome) => {
+                    report.outcome = outcome.clone();
+                    return report;
+                }
+            };
+            let action = ui.decide();
             if cancel.load(Ordering::Relaxed) {
                 report.outcome = Outcome::Cancelled;
                 return report;
@@ -489,11 +425,14 @@ fn run(
                     destination = d;
                     continue;
                 }
-                Action::Retry => continue 'stream,
+                Action::Retry => {
+                    text = stream(command, &request, llm, cancel, ui, &mut report);
+                    continue;
+                }
                 Action::CopyInput => copy(p, &input, Outcome::InputCopied),
-                Action::CopyResponse => copy(p, &text, Outcome::Copied),
+                Action::CopyResponse => copy(p, text_ok, Outcome::Copied),
                 Action::Primary if command.output == Output::Copy => {
-                    copy(p, &text, Outcome::Copied)
+                    copy(p, text_ok, Outcome::Copied)
                 }
                 Action::Primary | Action::Paste => {
                     if return_focus(p, &destination) {
@@ -502,15 +441,39 @@ fn run(
                             snapshot: Some(p.clipboard.snapshot()),
                             delay: Duration::ZERO,
                         };
-                        paste(p, &mut report, &mut restore, &text, restore_delay);
+                        paste(p, &mut report, &mut restore, text_ok, restore_delay);
                         return report;
                     }
                     // Nunca se pega en otra ventana.
-                    copy(p, &text, Outcome::CopiedFocusLost)
+                    copy(p, text_ok, Outcome::CopiedFocusLost)
                 }
             };
             return report;
         }
+    }
+}
+
+/// Un stream: `ui.show`, los deltas a `ui` y el post-proceso. `Err` con el desenlace si
+/// falla, llega vacío o se canceló (la cancelación manda aunque el adapter haya terminado).
+fn stream(
+    command: &Command,
+    request: &ChatRequest,
+    llm: &dyn LlmProvider,
+    cancel: &AtomicBool,
+    ui: &mut dyn Ui,
+    report: &mut Report,
+) -> Result<String, Outcome> {
+    ui.show();
+    let start = Instant::now();
+    let result = llm.stream(request, cancel, &mut |d| ui.delta(d));
+    report.llm = Some(start.elapsed());
+    if cancel.load(Ordering::Relaxed) {
+        return Err(Outcome::Cancelled);
+    }
+    match result.map(|text| post_process(&text, command.strip_code_fence)) {
+        Ok(text) if !text.is_empty() => Ok(text),
+        Ok(_) => Err(Outcome::LlmFailed("respuesta vacía".into())),
+        Err(e) => Err(Outcome::LlmFailed(e)),
     }
 }
 
@@ -691,17 +654,12 @@ mod tests {
         }
     }
 
+    /// La Fase 0: la selección en mayúsculas, pegada sin vista de resultado.
     fn run(f: &Fakes) -> Report {
-        run_uppercase(
-            &Ports {
-                focus: f,
-                selection: f,
-                clipboard: f,
-                keyboard: f,
-                cache: &f.cache,
-            },
-            Duration::ZERO,
-        )
+        match Launch::begin(&ports(f)) {
+            Ok(launch) => launch.replace_selection(|s| s.to_uppercase(), Duration::ZERO),
+            Err(report) => *report,
+        }
     }
 
     #[test]
@@ -815,11 +773,7 @@ mod tests {
     }
 
     impl LlmProvider for FakeLlm {
-        fn stream(&self, _: &ChatRequest, _: &mut dyn FnMut(&str)) -> Result<String, String> {
-            unreachable!("la Invocación usa stream_cancellable")
-        }
-
-        fn stream_cancellable(
+        fn stream(
             &self,
             request: &ChatRequest,
             cancel: &AtomicBool,
@@ -861,22 +815,15 @@ mod tests {
         llm: &dyn LlmProvider,
         config: &crate::config::Config,
     ) -> (Report, Vec<String>) {
-        let mut deltas = vec![];
-        let report = run_command(
-            &Ports {
-                focus: f,
-                selection: f,
-                clipboard: f,
-                keyboard: f,
-                cache: &f.cache,
-            },
-            config.command("fix").unwrap(),
-            llm,
-            &AtomicBool::new(false),
-            Duration::ZERO,
-            &mut |d| deltas.push(d.to_string()),
-        );
-        (report, deltas)
+        let (report, events) = invoke_ui(f, llm, config, vec![Action::Primary]);
+        (report, deltas(&events))
+    }
+
+    fn deltas(events: &[String]) -> Vec<String> {
+        events
+            .iter()
+            .filter_map(|e| e.strip_prefix("delta ").map(String::from))
+            .collect()
     }
 
     const SOURCES: &str = r#"["selection", "clipboard"]"#;
@@ -950,24 +897,10 @@ mod tests {
             crate::llm::fake_server::serve_once("200 OK", include_str!("../fixtures/ollama.sse"));
         let config = command(&base_url, SOURCES);
         let provider = config.provider("local").unwrap();
-        let llm = crate::llm::OpenAiCompat::new(provider.base_url(), None);
+        let llm = crate::llm::OpenAiCompat::new(provider.base_url(), None, Default::default());
         let f = Fakes::with_selection(Some("hola nandu"));
-        let mut deltas = vec![];
-        let e = run_command(
-            &Ports {
-                focus: &f,
-                selection: &f,
-                clipboard: &f,
-                keyboard: &f,
-                cache: &f.cache,
-            },
-            config.command("fix").unwrap(),
-            &llm,
-            &AtomicBool::new(false),
-            Duration::ZERO,
-            &mut |d| deltas.push(d.to_string()),
-        );
-        assert_eq!(deltas, ["Hola", ", ñandú"]);
+        let (e, events) = invoke_ui(&f, &llm, &config, vec![Action::Primary]);
+        assert_eq!(deltas(&events), ["Hola", ", ñandú"]);
         assert_eq!(*f.pasted.borrow(), [Some("Hola, ñandú".to_string())]);
         assert_eq!(*f.clipboard.borrow(), original());
         assert_eq!(e.outcome, Outcome::Pasted);
@@ -1086,8 +1019,8 @@ mod tests {
         fn delta(&mut self, text: &str) {
             self.events.push(format!("delta {text}"));
         }
-        fn decide(&mut self, result: &str) -> Action {
-            self.events.push(format!("decide {result}"));
+        fn decide(&mut self) -> Action {
+            self.events.push("decide".into());
             match self.actions.is_empty() {
                 true => Action::Cancel,
                 false => self.actions.remove(0),
@@ -1105,20 +1038,22 @@ mod tests {
         extra: &str,
         actions: Vec<Action>,
     ) -> (Report, Vec<String>) {
-        let config = command_with("http://x", SOURCES, extra);
+        invoke_ui(f, llm, &command_with("http://x", SOURCES, extra), actions)
+    }
+
+    fn invoke_ui(
+        f: &Fakes,
+        llm: &dyn LlmProvider,
+        config: &crate::config::Config,
+        actions: Vec<Action>,
+    ) -> (Report, Vec<String>) {
         let mut ui = FakeUi {
             fakes: f,
             actions,
             events: vec![],
         };
         let report = invoke(
-            &Ports {
-                focus: f,
-                selection: f,
-                clipboard: f,
-                keyboard: f,
-                cache: &f.cache,
-            },
+            &ports(f),
             config.command("fix").unwrap(),
             llm,
             &AtomicBool::new(false),
@@ -1133,7 +1068,7 @@ mod tests {
         let f = Fakes::with_selection(Some("ola"));
         let llm = FakeLlm::replying(Ok("Hola"));
         let (e, events) = invoke_with(&f, &llm, "", Action::Primary);
-        assert_eq!(events, ["show", "delta Ho", "delta la", "decide Hola"]);
+        assert_eq!(events, ["show", "delta Ho", "delta la", "decide"]);
         assert_eq!(*f.frontmost.borrow(), DESTINATION);
         assert_eq!(*f.pasted.borrow(), [Some("Hola".to_string())]);
         assert_eq!(*f.clipboard.borrow(), original());
@@ -1302,10 +1237,7 @@ mod tests {
         };
         let (e, events) =
             invoke_actions(&f, &llm, "", vec![Action::Retarget(other), Action::Primary]);
-        assert_eq!(
-            events,
-            ["show", "delta Ho", "delta la", "decide Hola", "decide Hola"]
-        );
+        assert_eq!(events, ["show", "delta Ho", "delta la", "decide", "decide"]);
         assert_eq!(*f.frontmost.borrow(), 7);
         assert_eq!(*f.pasted.borrow(), [Some("Hola".to_string())]);
         assert_eq!(e.outcome, Outcome::Pasted);
@@ -1321,7 +1253,7 @@ mod tests {
         impl Ui for CopiesWhilePending<'_> {
             fn show(&mut self) {}
             fn delta(&mut self, _: &str) {}
-            fn decide(&mut self, _: &str) -> Action {
+            fn decide(&mut self) -> Action {
                 // Mientras el resultado espera, el clipboard ya es el del usuario.
                 assert_eq!(*self.0.clipboard.borrow(), original());
                 self.0.copy_text("nuevo");
@@ -1329,13 +1261,7 @@ mod tests {
             }
         }
         let e = invoke(
-            &Ports {
-                focus: &f,
-                selection: &f,
-                clipboard: &f,
-                keyboard: &f,
-                cache: &f.cache,
-            },
+            &ports(&f),
             config.command("fix").unwrap(),
             &llm,
             &AtomicBool::new(false),

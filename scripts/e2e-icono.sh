@@ -11,9 +11,8 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-source scripts/gate-fase0.sh --source   # say, row, stop_spike
-# El menú volcado lleva `|`: se escapa para no romper la tabla Markdown.
-row() { printf '| %s | %s | %s |\n' "$1" "$2" "${3//|/\\|}" >> "$REPORT"; printf '  %-28s %-10s %s\n' "$1" "$2" "$3"; }
+PREFIX=zapdos
+source scripts/lib.sh
 
 APP="$PWD/target/debug/bundle/macos/Zapdos.app"
 OUT=target/e2e-icono; mkdir -p "$OUT"
@@ -71,7 +70,6 @@ EOF
 }
 broken() { printf '[launcher]\nhotkey = "Alt+Space"\nvisible = sí\n' > "$TOML"; }   # línea 3
 
-count() { grep -c "$1" "$LOG" 2>/dev/null || true; }
 last_tray() { grep '^zapdos: tray ' "$LOG" | tail -1; }
 click() { "$APP/Contents/MacOS/zapdos" "--tray=$1" >/dev/null 2>&1 || true; }
 # Pulsa un ítem y espera la siguiente línea de tray que contenga el patrón.
@@ -85,7 +83,6 @@ expect() { # nombre, ítem, patrón
   done
   row "$1" "$([[ -n "$line" ]] && echo ✅ || echo ❌)" "${line:-$(last_tray)}"
 }
-stop_app() { pkill -x zapdos 2>/dev/null || true; local i; for ((i = 0; i < 50; i++)); do pgrep -xq zapdos || return 0; sleep 0.1; done; }
 
 if [[ -z "${SKIP_BUILD:-}" ]]; then
   say "Compilando Zapdos.app (debug)"

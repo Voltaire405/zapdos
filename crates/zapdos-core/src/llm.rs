@@ -9,16 +9,9 @@ pub mod anthropic;
 
 use crate::config::{Provider, ProviderKind};
 
-/// Crea el adapter de un proveedor. Si requiere key y no la hay, falla sin tocar la red.
+/// Crea el adapter de un proveedor con los timeouts dados. Si requiere key y no la hay,
+/// falla sin tocar la red.
 pub fn connect(
-    provider: &Provider,
-    key: Option<String>,
-) -> Result<Box<dyn LlmProvider + Send + Sync>, String> {
-    connect_with(provider, key, Timeouts::default())
-}
-
-/// Como `connect`, con los timeouts de Ajustes.
-pub fn connect_with(
     provider: &Provider,
     key: Option<String>,
     timeouts: Timeouts,
@@ -26,8 +19,8 @@ pub fn connect_with(
     let key = required_key(provider, key)?;
     let base = provider.base_url();
     Ok(match provider.kind {
-        ProviderKind::OpenaiCompat => Box::new(OpenAiCompat::with_timeouts(base, key, timeouts)),
-        ProviderKind::Anthropic => Box::new(anthropic::Anthropic::with_timeouts(
+        ProviderKind::OpenaiCompat => Box::new(OpenAiCompat::new(base, key, timeouts)),
+        ProviderKind::Anthropic => Box::new(anthropic::Anthropic::new(
             base,
             key.unwrap_or_default(),
             timeouts,
@@ -73,25 +66,15 @@ pub struct ChatRequest<'a> {
 }
 
 pub trait LlmProvider {
-    /// Llama al modelo en streaming: entrega cada delta a `on_delta` y devuelve el texto completo.
-    /// El error es un mensaje corto para el usuario.
+    /// Llama al modelo en streaming: entrega cada delta a `on_delta` y devuelve el texto
+    /// completo; corta con `CANCELLED` en cuanto `cancel` se activa. El error es un mensaje
+    /// corto para el usuario.
     fn stream(
-        &self,
-        request: &ChatRequest,
-        on_delta: &mut dyn FnMut(&str),
-    ) -> Result<String, String>;
-
-    /// Como `stream`, pero corta con `CANCELLED` en cuanto `cancel` se activa.
-    /// Por defecto no corta: la Invocación descarta igual el resultado de una cancelada.
-    fn stream_cancellable(
         &self,
         request: &ChatRequest,
         cancel: &AtomicBool,
         on_delta: &mut dyn FnMut(&str),
-    ) -> Result<String, String> {
-        let _ = cancel;
-        self.stream(request, on_delta)
-    }
+    ) -> Result<String, String>;
 }
 
 /// Error de una Invocación cancelada.
@@ -187,18 +170,43 @@ fn looks_like_key(word: &str) -> bool {
             && word.chars().any(|c| c.is_ascii_alphabetic()))
 }
 
-/// Líneas del stream con los errores de lectura ya traducidos. Antes de cada línea
-/// comprueba `cancel`: al soltar la respuesta se cierra la conexión.
-pub fn lines<'a>(
-    reader: impl BufRead + 'a,
-    cancel: &'a AtomicBool,
-) -> impl Iterator<Item = Result<String, String>> + 'a {
-    reader.lines().map(move |line| {
+/// Lee el stream SSE hasta que `event` dice que terminó. Antes de cada línea comprueba
+/// `cancel`: al soltar la respuesta se cierra la conexión. `event` recibe el `data:` de
+/// cada evento y los deltas no vacíos que emita van a `on_delta` y al texto completo.
+pub(crate) fn read_sse(
+    reader: impl BufRead,
+    cancel: &AtomicBool,
+    on_delta: &mut dyn FnMut(&str),
+    unterminated: &str,
+    mut event: impl FnMut(&str, &mut dyn FnMut(&str)) -> Result<bool, String>,
+) -> Result<String, String> {
+    let mut text = String::new();
+    for line in reader.lines() {
         if cancel.load(Ordering::Relaxed) {
             return Err(CANCELLED.to_string());
         }
-        line.map_err(|e| read_error(&e))
-    })
+        let line = line.map_err(|e| read_error(&e))?;
+        // `lines()` quita `\n`; con CRLF queda el `\r`. Sin `data:`: comentarios `:`,
+        // `event:`, `id:` y separadores.
+        let Some(data) = line.trim_end_matches('\r').strip_prefix("data:") else {
+            continue;
+        };
+        let mut emit = |delta: &str| {
+            if !delta.is_empty() {
+                on_delta(delta);
+                text.push_str(delta);
+            }
+        };
+        if event(data, &mut emit)? {
+            return Ok(text);
+        }
+    }
+    Err(unterminated.into())
+}
+
+/// El JSON de un evento.
+pub(crate) fn parse_event(data: &str) -> Result<Value, String> {
+    serde_json::from_str(data).map_err(|e| format!("respuesta inválida: {e}"))
 }
 
 /// Mensaje de un evento de error del stream: solo su `type`, nunca `message` (puede llevar la key).
@@ -234,11 +242,7 @@ pub struct OpenAiCompat {
 }
 
 impl OpenAiCompat {
-    pub fn new(base_url: &str, api_key: Option<String>) -> Self {
-        Self::with_timeouts(base_url, api_key, Timeouts::default())
-    }
-
-    pub fn with_timeouts(base_url: &str, api_key: Option<String>, timeouts: Timeouts) -> Self {
+    pub fn new(base_url: &str, api_key: Option<String>, timeouts: Timeouts) -> Self {
         OpenAiCompat {
             base_url: base_url.trim_end_matches('/').to_string(),
             api_key,
@@ -249,14 +253,6 @@ impl OpenAiCompat {
 
 impl LlmProvider for OpenAiCompat {
     fn stream(
-        &self,
-        request: &ChatRequest,
-        on_delta: &mut dyn FnMut(&str),
-    ) -> Result<String, String> {
-        self.stream_cancellable(request, &AtomicBool::new(false), on_delta)
-    }
-
-    fn stream_cancellable(
         &self,
         request: &ChatRequest,
         cancel: &AtomicBool,
@@ -282,49 +278,43 @@ impl LlmProvider for OpenAiCompat {
         let response = send(http)?;
         // ponytail: la cancelación se nota en la siguiente línea del stream (como mucho, el idle);
         // abortarla al instante pide mover la lectura a otro hilo.
-        parse_sse_lines(lines(io::BufReader::new(response), cancel), on_delta)
+        parse_sse(io::BufReader::new(response), cancel, on_delta)
     }
 }
 
 /// Lee eventos SSE de chat completions hasta `[DONE]`. No asume campos opcionales:
 /// ignora chunks sin `choices`, sin `delta` o con `content` nulo.
-pub fn parse_sse(reader: impl BufRead, on_delta: &mut dyn FnMut(&str)) -> Result<String, String> {
-    parse_sse_lines(lines(reader, &AtomicBool::new(false)), on_delta)
-}
-
-fn parse_sse_lines(
-    lines: impl Iterator<Item = Result<String, String>>,
+pub fn parse_sse(
+    reader: impl BufRead,
+    cancel: &AtomicBool,
     on_delta: &mut dyn FnMut(&str),
 ) -> Result<String, String> {
-    let mut text = String::new();
-    for line in lines {
-        let line = line?;
-        // `lines()` quita `\n`; con CRLF queda el `\r`.
-        let Some(data) = line.trim_end_matches('\r').strip_prefix("data:") else {
-            continue; // comentarios `:`, `event:`, `id:` y separadores
-        };
-        let data = data.strip_prefix(' ').unwrap_or(data);
-        if data == "[DONE]" {
-            return Ok(text);
-        }
-        let chunk: Value =
-            serde_json::from_str(data).map_err(|e| format!("respuesta inválida: {e}"))?;
-        if let Some(error) = chunk.get("error") {
-            return Err(provider_error(error));
-        }
-        let delta = chunk
-            .get("choices")
-            .and_then(|c| c.get(0))
-            .and_then(|c| c.get("delta"))
-            .and_then(|d| d.get("content"))
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        if !delta.is_empty() {
-            on_delta(delta);
-            text.push_str(delta);
-        }
-    }
-    Err("el stream terminó sin [DONE]".into())
+    read_sse(
+        reader,
+        cancel,
+        on_delta,
+        "el stream terminó sin [DONE]",
+        |data, emit| {
+            let data = data.strip_prefix(' ').unwrap_or(data);
+            if data == "[DONE]" {
+                return Ok(true);
+            }
+            let chunk = parse_event(data)?;
+            if let Some(error) = chunk.get("error") {
+                return Err(provider_error(error));
+            }
+            emit(
+                chunk
+                    .get("choices")
+                    .and_then(|c| c.get(0))
+                    .and_then(|c| c.get("delta"))
+                    .and_then(|d| d.get("content"))
+                    .and_then(Value::as_str)
+                    .unwrap_or(""),
+            );
+            Ok(false)
+        },
+    )
 }
 
 /// Servidor HTTP mínimo de una sola petición para probar el adapter sin red.
@@ -407,7 +397,9 @@ mod tests {
 
     fn parse(sse: &str) -> (Result<String, String>, Vec<String>) {
         let mut deltas = Vec::new();
-        let r = parse_sse(sse.as_bytes(), &mut |d| deltas.push(d.to_string()));
+        let r = parse_sse(sse.as_bytes(), &AtomicBool::new(false), &mut |d| {
+            deltas.push(d.to_string())
+        });
         (r, deltas)
     }
 
@@ -441,7 +433,7 @@ mod tests {
     #[test]
     fn el_adapter_hace_post_a_chat_completions_con_stream_y_entrega_los_deltas() {
         let (base_url, server) = fake_server::serve_once("200 OK", OLLAMA);
-        let llm = OpenAiCompat::new(&base_url, None);
+        let llm = OpenAiCompat::new(&base_url, None, Timeouts::default());
         let mut deltas = Vec::new();
         let text = llm
             .stream(
@@ -451,6 +443,7 @@ mod tests {
                     prompt: "hola",
                     temperature: Some(0.2),
                 },
+                &AtomicBool::new(false),
                 &mut |d| deltas.push(d.to_string()),
             )
             .unwrap();
@@ -477,14 +470,16 @@ mod tests {
     #[test]
     fn respuesta_http_no_exitosa_es_error_con_el_estado() {
         let (base_url, server) = fake_server::serve_once("404 Not Found", "model not found");
-        let llm = OpenAiCompat::new(&base_url, None);
+        let llm = OpenAiCompat::new(&base_url, None, Timeouts::default());
         let request = ChatRequest {
             model: "x",
             system: None,
             prompt: "hola",
             temperature: None,
         };
-        let err = llm.stream(&request, &mut |_| {}).unwrap_err();
+        let err = llm
+            .stream(&request, &AtomicBool::new(false), &mut |_| {})
+            .unwrap_err();
         assert!(err.starts_with("HTTP 404"), "{err}");
         let body: Value = serde_json::from_str(&server.join().unwrap().body).unwrap();
         assert_eq!(
@@ -513,8 +508,8 @@ mod tests {
         ] {
             let (base_url, _server) =
                 fake_server::serve_once(status, "{\"error\": \"detalle largo\"}");
-            let err = OpenAiCompat::new(&base_url, None)
-                .stream(&hola(), &mut |_| {})
+            let err = OpenAiCompat::new(&base_url, None, Timeouts::default())
+                .stream(&hola(), &AtomicBool::new(false), &mut |_| {})
                 .unwrap_err();
             assert_eq!(err, message, "{status}");
         }
@@ -526,8 +521,8 @@ mod tests {
     #[test]
     fn un_401_nunca_muestra_el_cuerpo() {
         let (base_url, _server) = fake_server::serve_once("401 Unauthorized", KEY_ECHO);
-        let err = OpenAiCompat::new(&base_url, None)
-            .stream(&hola(), &mut |_| {})
+        let err = OpenAiCompat::new(&base_url, None, Timeouts::default())
+            .stream(&hola(), &AtomicBool::new(false), &mut |_| {})
             .unwrap_err();
         assert_eq!(err, "key inválida (401)");
     }
@@ -549,8 +544,8 @@ mod tests {
             ("404 Not Found", "model not found", "HTTP 404"),
         ] {
             let (base_url, _server) = fake_server::serve_once(status, body);
-            let err = OpenAiCompat::new(&base_url, None)
-                .stream(&hola(), &mut |_| {})
+            let err = OpenAiCompat::new(&base_url, None, Timeouts::default())
+                .stream(&hola(), &AtomicBool::new(false), &mut |_| {})
                 .unwrap_err();
             assert_eq!(err, message, "{status}");
             assert!(!err.contains("sk-") && !err.contains("9xQz"), "{err}");
@@ -595,8 +590,8 @@ mod tests {
             .unwrap()
             .local_addr()
             .unwrap();
-        let err = OpenAiCompat::new(&format!("http://{addr}/v1"), None)
-            .stream(&hola(), &mut |_| {})
+        let err = OpenAiCompat::new(&format!("http://{addr}/v1"), None, Timeouts::default())
+            .stream(&hola(), &AtomicBool::new(false), &mut |_| {})
             .unwrap_err();
         assert_eq!(err, "sin conexión");
     }
@@ -608,7 +603,7 @@ mod tests {
     }
 
     fn short_idle(base_url: &str) -> OpenAiCompat {
-        OpenAiCompat::with_timeouts(
+        OpenAiCompat::new(
             base_url,
             None,
             Timeouts {
@@ -624,7 +619,9 @@ mod tests {
         let gap = Duration::from_millis(150);
         let chunks = split_ollama().into_iter().map(|c| (gap, c)).collect();
         let (base_url, _server) = fake_server::serve_chunks("200 OK", chunks);
-        let text = short_idle(&base_url).stream(&hola(), &mut |_| {}).unwrap();
+        let text = short_idle(&base_url)
+            .stream(&hola(), &AtomicBool::new(false), &mut |_| {})
+            .unwrap();
         assert_eq!(text, "Hola, ñandú");
     }
 
@@ -635,7 +632,9 @@ mod tests {
         let (base_url, _server) = fake_server::serve_chunks("200 OK", chunks);
         let mut deltas = vec![];
         let err = short_idle(&base_url)
-            .stream(&hola(), &mut |d| deltas.push(d.to_string()))
+            .stream(&hola(), &AtomicBool::new(false), &mut |d| {
+                deltas.push(d.to_string())
+            })
             .unwrap_err();
         assert_eq!(err, "tiempo agotado");
         assert_eq!(deltas, ["Hola"]);
@@ -648,8 +647,8 @@ mod tests {
         let (base_url, _server) = fake_server::serve_chunks("200 OK", chunks);
         let cancel = AtomicBool::new(false);
         let mut deltas = vec![];
-        let err = OpenAiCompat::new(&base_url, None)
-            .stream_cancellable(&hola(), &cancel, &mut |d| {
+        let err = OpenAiCompat::new(&base_url, None, Timeouts::default())
+            .stream(&hola(), &cancel, &mut |d| {
                 deltas.push(d.to_string());
                 cancel.store(true, Ordering::Relaxed);
             })
@@ -721,7 +720,7 @@ mod tests {
     }
 
     #[test]
-    fn connect_with_aplica_los_timeouts_dados() {
+    fn connect_aplica_los_timeouts_dados() {
         let parts = split_ollama();
         let chunks = vec![(Duration::ZERO, parts[0]), (IDLE * 3, parts[1])];
         let (base_url, _server) = fake_server::serve_chunks("200 OK", chunks);
@@ -730,9 +729,10 @@ mod tests {
             connect: Duration::from_secs(1),
             idle: IDLE,
         };
-        let llm = connect_with(&p, Some("k".into()), short).unwrap();
+        let llm = connect(&p, Some("k".into()), short).unwrap();
         assert_eq!(
-            llm.stream(&hola(), &mut |_| {}).unwrap_err(),
+            llm.stream(&hola(), &AtomicBool::new(false), &mut |_| {})
+                .unwrap_err(),
             "tiempo agotado"
         );
     }

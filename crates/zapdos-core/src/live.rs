@@ -1,7 +1,7 @@
 //! La única Invocación viva: en vuelo (stream activo) o con su resultado pendiente.
 //! Un atajo de comando en vuelo se ignora; con un resultado pendiente, lo descarta.
 
-use crate::spike::Action;
+use crate::invocation::Action;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 

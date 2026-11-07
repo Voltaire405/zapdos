@@ -14,3 +14,6 @@ objc2-core-graphics = { version = "0.3.2", default-features = false, features = 
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSWorkspace", "NSRunningApplication", "NSPasteboard", "NSPasteboardItem", "NSApplication", "NSResponder", "NSWindow", "NSPanel", "libc"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSArray", "NSData", "NSEnumerator"] }
 objc2 = { version = "0.6.5", default-features = false, features = ["std"] }
+keyring = "4.2.0"
+# `Entry::search`: saber si hay key sin leerla (keyring 4 no la reexporta).
+keyring-core = "1.0.1"

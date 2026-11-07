@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { symbols } from "./Launcher";
 import { accelerator } from "./recorder";
 
-type Entry = { target: string; title: string; hotkey: string | null };
+/** `label`: el atajo con los símbolos de macOS, ya formateado en Rust. */
+type Entry = { target: string; title: string; hotkey: string | null; label: string | null };
 type Applied = { status: "ok" | "unchanged" | "spotlight" | "rejected"; message: string };
 
 /** Sección «Atajos» de Ajustes: un grabador por atajo. Rust valida, guarda y aplica. */
@@ -63,7 +63,7 @@ export function Shortcuts() {
               onBlur={stop}
               onKeyDown={(k) => keyDown(e.target, k)}
             >
-              {recording === e.target ? "Pulsa la combinación…" : e.hotkey ? symbols(e.hotkey) : "Sin atajo"}
+              {recording === e.target ? "Pulsa la combinación…" : e.label ?? "Sin atajo"}
             </button>
             {/* Con Spotlight activo, ⌘Space nunca llega al WebView: se elige con un botón. */}
             {e.target === "launcher" && (

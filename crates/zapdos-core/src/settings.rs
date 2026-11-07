@@ -1,8 +1,8 @@
 //! Ajustes de la app que no son de `commands.toml`: los tiempos de la Invocación.
 //! Viven en `settings.json` junto a `commands.toml`; se leen en cada Invocación.
 
+use crate::invocation::RESTORE_DELAY;
 use crate::llm::Timeouts;
-use crate::spike::RESTORE_DELAY;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 

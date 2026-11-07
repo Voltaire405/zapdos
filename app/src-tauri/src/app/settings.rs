@@ -5,19 +5,18 @@
 use super::status_icon::{self, Tray};
 use super::{config_path, hide};
 use serde::Serialize;
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_opener::OpenerExt;
-use zapdos_core::config::{Config, Provider, ProviderKind};
+use zapdos_core::config::{Config, ProviderKind};
+use zapdos_core::debug_env;
 use zapdos_core::llm::probe;
 use zapdos_core::ports::Permissions;
 use zapdos_core::settings::Settings;
+use zapdos_platform::keychain::{has_key, read_key};
 use zapdos_platform::macos::MacOs;
 
-/// Llavero: service `zapdos`, account = id del proveedor.
-pub const SERVICE: &str = "zapdos";
 const WINDOW: &str = "settings";
 /// Cada cuánto se comprueba el permiso (el icono pasa a `attention` en ≤ 5 s).
 const AX_POLL: Duration = Duration::from_secs(2);
@@ -65,16 +64,6 @@ struct ProviderRow {
     has_key: bool,
 }
 
-/// Si hay key en el llavero, sin leer su valor: la búsqueda solo carga atributos, así no
-/// abre el diálogo del llavero para las keys guardadas con `security`.
-fn has_key(id: &str) -> bool {
-    if keyring::Entry::store_status().is_err() {
-        return false;
-    }
-    let spec = HashMap::from([("service", SERVICE), ("user", id)]);
-    keyring_core::Entry::search(&spec).is_ok_and(|found| !found.is_empty())
-}
-
 /// La última configuración válida, si tiene el proveedor `id`.
 fn with_provider(app: &AppHandle, id: &str) -> Result<Arc<Config>, String> {
     let config = app.state::<Tray>().config.lock().unwrap().clone();
@@ -83,60 +72,10 @@ fn with_provider(app: &AppHandle, id: &str) -> Result<Arc<Config>, String> {
         .ok_or_else(|| format!("no hay ningún proveedor `{id}` en commands.toml"))
 }
 
-/// La key del proveedor si la requiere (`None` si no hay). Leerla puede abrir el diálogo
-/// del llavero.
-pub fn read_key(p: &Provider) -> Result<Option<String>, String> {
-    let id = p.id.get_ref();
-    if !p.requires_key {
-        return Ok(None);
-    }
-    // Solo en depuración: los e2e pasan la key en un archivo 0600 (`<dir>/<id>`) porque cada
-    // compilación cambia el cdhash y el llavero volvería a pedir la contraseña.
-    // Si el proveedor no tiene archivo, se sigue con el llavero.
-    if let (true, Ok(dir)) = (cfg!(debug_assertions), std::env::var(TEST_KEYS_ENV))
-        && let Some(key) = key_from_test_dir(std::path::Path::new(&dir), id)
-    {
-        return Ok(Some(key));
-    }
-    match keyring::Entry::new(SERVICE, id).and_then(|e| e.get_password()) {
-        Ok(key) => Ok(Some(key)),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(e) => Err(format!("no se pudo leer la key de `{id}`: {e}")),
-    }
-}
-
-/// Directorio con una key de prueba por proveedor (solo builds de depuración).
-const TEST_KEYS_ENV: &str = "ZAPDOS_TEST_KEYS_DIR";
-
-fn key_from_test_dir(dir: &std::path::Path, id: &str) -> Option<String> {
-    let key = std::fs::read_to_string(dir.join(id)).ok()?;
-    Some(key.trim().to_string()).filter(|k| !k.is_empty())
-}
-
-#[cfg(test)]
-mod test_keys {
-    #[test]
-    fn la_key_de_prueba_se_lee_de_un_archivo_por_proveedor() {
-        let dir = std::env::temp_dir().join(format!("zapdos-keys-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("anthropic"), "sk-ant-FAKE\n").unwrap();
-        std::fs::write(dir.join("vacia"), "\n").unwrap();
-        assert_eq!(
-            super::key_from_test_dir(&dir, "anthropic").as_deref(),
-            Some("sk-ant-FAKE")
-        );
-        assert_eq!(super::key_from_test_dir(&dir, "vacia"), None);
-        assert_eq!(super::key_from_test_dir(&dir, "openai"), None);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-}
-
 fn trusted() -> bool {
-    match std::env::var(AX_FILE_ENV) {
-        Ok(file) if cfg!(debug_assertions) => {
-            std::fs::read_to_string(file).is_ok_and(|s| s.trim() == "1")
-        }
-        _ => MacOs.accessibility_trusted(false),
+    match debug_env(AX_FILE_ENV) {
+        Some(file) => std::fs::read_to_string(file).is_ok_and(|s| s.trim() == "1"),
+        None => MacOs.accessibility_trusted(false),
     }
 }
 
@@ -165,7 +104,28 @@ pub fn settings_state(app: AppHandle) -> View {
         trusted: trusted(),
     };
     if cfg!(debug_assertions) {
-        let json = serde_json::to_string(&view).unwrap_or_default();
+        // Resumen para el e2e (qué proveedores tienen key y el permiso), en el orden de
+        // los campos: `json!` los ordenaría.
+        #[derive(Serialize)]
+        struct Key<'a> {
+            id: &'a str,
+            has_key: bool,
+        }
+        #[derive(Serialize)]
+        struct Summary<'a> {
+            providers: Vec<Key<'a>>,
+            trusted: bool,
+        }
+        let summary = Summary {
+            providers: (view.providers.iter())
+                .map(|p| Key {
+                    id: &p.id,
+                    has_key: p.has_key,
+                })
+                .collect(),
+            trusted: view.trusted,
+        };
+        let json = serde_json::to_string(&summary).unwrap_or_default();
         eprintln!("zapdos: ajustes payload={json}");
     }
     view
@@ -179,9 +139,7 @@ pub fn save_key(app: AppHandle, id: String, key: String) -> Result<(), String> {
     if key.is_empty() {
         return Err("la key está vacía".into());
     }
-    keyring::Entry::new(SERVICE, &id)
-        .and_then(|e| e.set_password(key))
-        .map_err(|e| format!("no se pudo guardar en el llavero: {e}"))?;
+    zapdos_platform::keychain::save_key(&id, key)?;
     eprintln!("zapdos: key guardada para {id}");
     Ok(())
 }
@@ -227,7 +185,7 @@ pub fn open_config(app: AppHandle) {
 #[tauri::command]
 pub fn open_accessibility(app: AppHandle) {
     // Con prompt, macOS añade Zapdos a la lista (y muestra su propio aviso).
-    if std::env::var_os(AX_FILE_ENV).is_none() {
+    if debug_env(AX_FILE_ENV).is_none() {
         MacOs.accessibility_trusted(true);
     }
     eprintln!("zapdos: abriendo {AX_PANE}");
@@ -238,6 +196,7 @@ pub fn open_accessibility(app: AppHandle) {
 
 /// Muestra Ajustes en `section` (`permisos`, `atajos`, …). Seguro desde cualquier hilo.
 pub fn open(app: &AppHandle, section: Option<&str>) {
+    super::recorder::refresh_system();
     let section = section.unwrap_or("").to_string();
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
@@ -268,12 +227,8 @@ pub fn open(app: &AppHandle, section: Option<&str>) {
                 }
             }
         };
-        let _ = window.show(); // sin `handle.show()` ni `set_focus()`: piden activar la app
+        super::present(&window);
         eprintln!("zapdos: ajustes abiertos sección={section}");
-        if cfg!(debug_assertions) {
-            let key = window.is_focused().unwrap_or(false);
-            eprintln!("zapdos: ajustes key={key}");
-        }
     });
 }
 
@@ -340,11 +295,12 @@ pub fn debug(app: &AppHandle, order: &str) {
             std::thread::spawn(move || probe_key(&app, &id));
         }
         (Some("timings"), Some(ms), Some(rest)) => {
-            let (c, i) = rest.split_once(':').unwrap_or((rest, "60"));
+            let (c, i) = rest.split_once(':').unwrap_or((rest, ""));
+            let d = Settings::default();
             let s = Settings {
-                restore_delay_ms: ms.parse().unwrap_or(300),
-                connect_s: c.parse().unwrap_or(10),
-                idle_s: i.parse().unwrap_or(60),
+                restore_delay_ms: ms.parse().unwrap_or(d.restore_delay_ms),
+                connect_s: c.parse().unwrap_or(d.connect_s),
+                idle_s: i.parse().unwrap_or(d.idle_s),
             };
             let _ = save_settings(app, s);
         }

@@ -32,7 +32,22 @@ pub fn recording() -> bool {
 pub struct Entry {
     target: String,
     title: String,
+    /// Tal como está en `commands.toml` (`Ctrl+Alt+U`).
     hotkey: Option<String>,
+    /// El atajo con los símbolos de macOS (`⌃⌥U`), para mostrarlo.
+    label: Option<String>,
+}
+
+impl Entry {
+    fn new(target: String, title: String, hotkey: Option<String>) -> Entry {
+        let label = hotkey.as_deref().map(symbols);
+        Entry {
+            target,
+            title,
+            hotkey,
+            label,
+        }
+    }
 }
 
 /// Resultado de guardar: `ok`, `unchanged`, `spotlight` (mostrar la guía) o `rejected`.
@@ -42,33 +57,40 @@ pub struct Applied {
     message: String,
 }
 
-fn launcher_hotkey(config: &Config) -> String {
-    let l = &config.launcher;
-    (l.hotkey_macos.as_deref())
-        .or(l.hotkey.as_deref())
-        .unwrap_or(super::launcher::DEFAULT_HOTKEY)
-        .to_string()
-}
-
 /// El launcher y cada comando, con su atajo actual.
 fn entries(config: &Config) -> Vec<Entry> {
-    let launcher = Entry {
-        target: LAUNCHER.into(),
-        title: "Launcher".into(),
-        hotkey: Some(launcher_hotkey(config)),
-    };
-    let commands = config.commands.iter().map(|c| Entry {
-        target: c.id.get_ref().clone(),
-        title: c.title.clone(),
-        hotkey: c.hotkey.clone(),
-    });
+    let launcher = Entry::new(
+        LAUNCHER.into(),
+        "Launcher".into(),
+        Some(config.launcher.effective_hotkey().to_string()),
+    );
+    let commands = config
+        .commands
+        .iter()
+        .map(|c| Entry::new(c.id.get_ref().clone(), c.title.clone(), c.hotkey.clone()));
     std::iter::once(launcher).chain(commands).collect()
 }
 
-/// Los atajos del sistema activos ahora (Spotlight, fuente de entrada).
+/// Los atajos del sistema (Spotlight, fuente de entrada), leídos la primera vez y tras
+/// `refresh_system`: lanzar `defaults` en cada recarga de la config sobra.
 fn system() -> Vec<(Shortcut, &'static str)> {
-    let fixture = std::env::var_os(SYMBOLIC_ENV).filter(|_| cfg!(debug_assertions));
-    let json = match fixture {
+    SYSTEM
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(read_system)
+        .clone()
+}
+
+/// Olvida los atajos del sistema leídos: al abrir Ajustes o antes de aplicar un atajo, el
+/// usuario puede haber cambiado los de macOS.
+pub fn refresh_system() {
+    *SYSTEM.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+static SYSTEM: Mutex<Option<Vec<(Shortcut, &'static str)>>> = Mutex::new(None);
+
+fn read_system() -> Vec<(Shortcut, &'static str)> {
+    let json = match zapdos_core::debug_env(SYMBOLIC_ENV) {
         Some(path) => std::fs::read_to_string(path).unwrap_or_default(),
         // `defaults` pasa por cfprefsd: el archivo en disco puede ir por detrás.
         None => std::process::Command::new("sh")
@@ -105,7 +127,7 @@ pub fn apply(app: &AppHandle, target: &str, hotkey: &str) -> Applied {
     };
     let command = (target != LAUNCHER).then_some(target);
     let current = match command {
-        None => Some(launcher_hotkey(&config)),
+        None => Some(config.launcher.effective_hotkey().to_string()),
         Some(id) => match config.command(id) {
             Some(c) => c.hotkey.clone(),
             None => return result("rejected", format!("El comando `{id}` no existe")),
@@ -120,6 +142,7 @@ pub fn apply(app: &AppHandle, target: &str, hotkey: &str) -> Applied {
         .filter(|e| e.target != target)
         .filter_map(|e| Some((e.title, e.hotkey?)))
         .collect();
+    refresh_system();
     let shortcut = match check(hotkey, &others, &system()) {
         Verdict::Valid(s) => s,
         Verdict::Spotlight => return result("spotlight", "Spotlight usa ⌘Space".into()),

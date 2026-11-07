@@ -12,9 +12,9 @@ fn main() {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
     use zapdos_core::config::Config;
-    use zapdos_core::llm::connect;
+    use zapdos_core::invocation::RESTORE_DELAY;
+    use zapdos_core::llm::{Timeouts, connect};
     use zapdos_core::ports::Permissions;
-    use zapdos_core::spike::RESTORE_DELAY;
     use zapdos_platform::macos::{MacOs, run_event_loop};
 
     // Con ruta a commands.toml se ejecuta un comando; sin ella, la Fase 0 (mayúsculas).
@@ -42,16 +42,8 @@ fn main() {
             .provider(command.provider.get_ref())
             .expect("validado al cargar");
         let id = provider.id.get_ref();
-        // Solo «no existe» cuenta como falta de key; otro error (diálogo denegado…) se informa tal cual.
-        let key = match provider.requires_key {
-            false => None,
-            true => match keyring::Entry::new("zapdos", id).and_then(|e| e.get_password()) {
-                Ok(key) => Some(key),
-                Err(keyring::Error::NoEntry) => None,
-                Err(e) => fail(format!("no se pudo leer la key de `{id}` del llavero: {e}")),
-            },
-        };
-        let llm = connect(provider, key)
+        let key = zapdos_platform::keychain::read_key(provider).unwrap_or_else(|e| fail(e));
+        let llm = connect(provider, key, Timeouts::default())
             .unwrap_or_else(|e| fail(format!("{e}; guárdala con `zapdos-spike key {id}`")));
         eprintln!(
             "zapdos-spike: comando `{}` con {} en {}",
@@ -121,22 +113,14 @@ fn invoke(
     restore_delay: std::time::Duration,
 ) {
     use std::io::Write;
+    use zapdos_core::invocation::Outcome;
     use zapdos_core::ports::Permissions;
-    use zapdos_core::spike::{Outcome, Ports, StrategyCache, run_command, run_uppercase};
-    use zapdos_platform::macos::MacOs;
+    use zapdos_platform::macos::{MacOs, ports};
 
     if !MacOs.accessibility_trusted(false) {
         eprintln!("zapdos-spike: sin permiso de Accesibilidad");
     }
-    static CACHE: StrategyCache = StrategyCache::new();
-    let p = &MacOs;
-    let ports = Ports {
-        focus: p,
-        selection: p,
-        clipboard: p,
-        keyboard: p,
-        cache: &CACHE,
-    };
+    let ports = ports();
     let report = match command {
         None => run_uppercase(&ports, restore_delay),
         Some((command, llm)) => {
@@ -185,10 +169,10 @@ fn save_key(id: Option<String>) -> ! {
         eprintln!("zapdos-spike: no se leyó ninguna key");
         exit(2)
     }
-    match keyring::Entry::new("zapdos", &id).and_then(|e| e.set_password(key)) {
+    match zapdos_platform::keychain::save_key(&id, key) {
         Ok(()) => eprintln!("zapdos-spike: key de `{id}` guardada en el llavero"),
         Err(e) => {
-            eprintln!("zapdos-spike: no se pudo guardar la key: {e}");
+            eprintln!("zapdos-spike: {e}");
             exit(1)
         }
     }
@@ -198,4 +182,49 @@ fn save_key(id: Option<String>) -> ! {
 #[cfg(not(target_os = "macos"))]
 fn main() {
     eprintln!("zapdos-spike: solo macOS en esta entrega");
+}
+
+/// Fase 0: captura la selección y la reemplaza por su versión en mayúsculas. Tras pegar,
+/// espera `restore_delay` y deja el clipboard como estaba.
+#[cfg(target_os = "macos")]
+fn run_uppercase(
+    p: &zapdos_core::invocation::Ports,
+    restore_delay: std::time::Duration,
+) -> zapdos_core::invocation::Report {
+    match zapdos_core::invocation::Launch::begin(p) {
+        Ok(launch) => launch.replace_selection(|s| s.to_uppercase(), restore_delay),
+        Err(report) => *report,
+    }
+}
+
+/// La Invocación de un comando con pegado automático (sin vista de resultado). Sin entrada
+/// no se llama al LLM; ante un error o si `cancel` se activa no se pega.
+#[cfg(target_os = "macos")]
+fn run_command(
+    p: &zapdos_core::invocation::Ports,
+    command: &zapdos_core::config::Command,
+    llm: &dyn zapdos_core::llm::LlmProvider,
+    cancel: &std::sync::atomic::AtomicBool,
+    restore_delay: std::time::Duration,
+    on_delta: &mut dyn FnMut(&str),
+) -> zapdos_core::invocation::Report {
+    use zapdos_core::invocation::{Action, Ui, invoke};
+    struct AutoPaste<'a>(&'a mut dyn FnMut(&str));
+    impl Ui for AutoPaste<'_> {
+        fn show(&mut self) {}
+        fn delta(&mut self, text: &str) {
+            (self.0)(text)
+        }
+        fn decide(&mut self) -> Action {
+            Action::Primary
+        }
+    }
+    invoke(
+        p,
+        command,
+        llm,
+        cancel,
+        restore_delay,
+        &mut AutoPaste(on_delta),
+    )
 }

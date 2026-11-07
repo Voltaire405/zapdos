@@ -116,7 +116,7 @@ Con el spike en modo comando (`target/debug/zapdos-spike commands.toml <id>`):
 - **Errores:** el resultado es `LlmFailed("…")` con un mensaje corto y el código: `key inválida (401)`, `rate limit (429)`, `proveedor caído (5xx)`, `tiempo agotado`, `sin conexión` u `HTTP <código>` en otro caso. Un evento de error dentro del stream muestra solo su `type` (`error del proveedor: api_error`). El cuerpo de la respuesta nunca llega al mensaje ni al log: el 401 de OpenAI repite parte de la key. Para ver `sin conexión`, para Ollama y pulsa ⌃⌥U.
 - **Post-proceso:** el resultado se pega sin espacios sobrantes. Con `strip_code_fence = true` en el comando, se quita un bloque ```` ``` ```` que envuelva toda la respuesta.
 
-Timeouts: 10 s de conexión y 60 s de inactividad del stream (`llm::Timeouts`, configurables con `OpenAiCompat::with_timeouts`). En reqwest blocking, el `timeout` del cliente vale para cada lectura, así que actúa como timeout de inactividad, no total.
+Timeouts: 10 s de conexión y 60 s de inactividad del stream (`llm::Timeouts`, configurables en Ajustes y en `llm::connect`). En reqwest blocking, el `timeout` del cliente vale para cada lectura, así que actúa como timeout de inactividad, no total.
 
 Verificación automática (`cargo test -p zapdos-core`): mensajes por estado HTTP, conexión rechazada, timeout de inactividad (no total), cancelación del adapter contra un servidor falso en `127.0.0.1`, y en la Invocación con fakes: cancelación sin pegar, restauración del clipboard ante cualquier fallo, trim y `strip_code_fence`.
 

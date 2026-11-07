@@ -1,7 +1,40 @@
 //! Reglas del grabador de atajos, sin Tauri: qué combinación se acepta y por qué no.
 
 use crate::tray::symbols;
-use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut};
+use std::sync::Mutex;
+use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut, ShortcutState};
+
+/// Deja pasar un solo `Pressed` por pulsación: los siguientes del mismo atajo se ignoran
+/// hasta que llega su `Released` (el plugin a veces entrega dos `Pressed` por pulsación).
+/// Lo usan todos los atajos globales; `reset` al registrarlos de nuevo, por si un
+/// `Released` se perdió mientras estaban desregistrados.
+pub struct PressGate(Mutex<Vec<u32>>);
+
+impl PressGate {
+    pub const fn new() -> Self {
+        PressGate(Mutex::new(Vec::new()))
+    }
+
+    /// `true` si es un `Pressed` que hay que atender.
+    pub fn pass(&self, id: u32, state: ShortcutState) -> bool {
+        let mut down = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        match state {
+            ShortcutState::Pressed if down.contains(&id) => false,
+            ShortcutState::Pressed => {
+                down.push(id);
+                true
+            }
+            ShortcutState::Released => {
+                down.retain(|&d| d != id);
+                false
+            }
+        }
+    }
+
+    pub fn reset(&self) {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+}
 
 /// Lo que el grabador hace con una combinación.
 #[derive(Debug)]
@@ -134,6 +167,20 @@ mod tests {
         }
     }
     const NO_SYSTEM: &[(Shortcut, &str)] = &[];
+
+    #[test]
+    fn un_pressed_repetido_antes_del_released_se_ignora() {
+        use ShortcutState::{Pressed, Released};
+        let gate = PressGate::new();
+        assert!(gate.pass(1, Pressed));
+        assert!(!gate.pass(1, Pressed)); // el eco de la misma pulsación
+        assert!(gate.pass(2, Pressed)); // otro atajo no se bloquea
+        assert!(!gate.pass(1, Released));
+        assert!(gate.pass(1, Pressed)); // la siguiente pulsación
+        // Un `Released` perdido no deja el atajo muerto tras volver a registrarlo.
+        gate.reset();
+        assert!(gate.pass(1, Pressed));
+    }
 
     #[test]
     fn exige_un_modificador_salvo_f13_a_f24() {

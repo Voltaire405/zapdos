@@ -5724,8 +5724,6 @@ dependencies = [
 name = "zapdos"
 version = "0.1.0"
 dependencies = [
- "keyring",
- "keyring-core",
  "serde",
  "serde_json",
  "tauri",
@@ -5755,6 +5753,8 @@ dependencies = [
 name = "zapdos-platform"
 version = "0.1.0"
 dependencies = [
+ "keyring",
+ "keyring-core",
  "objc2",
  "objc2-app-kit",
  "objc2-application-services",
@@ -5769,7 +5769,6 @@ name = "zapdos-spike"
 version = "0.1.0"
 dependencies = [
  "global-hotkey 0.9.0",
- "keyring",
  "zapdos-core",
  "zapdos-platform",
 ]

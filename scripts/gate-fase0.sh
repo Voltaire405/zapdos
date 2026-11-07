@@ -9,25 +9,15 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+source scripts/lib.sh
 OUT=target/gate
 LOG="$PWD/$OUT/spike.log"  # absoluta: launchd resuelve rutas relativas desde /
 REPORT="$OUT/resultado.md"
-BIN="$PWD/target/debug/zapdos-spike"
-LABEL=dev.zapdos.spike
 RUNS="${RUNS:-20}"
 mkdir -p "$OUT"
 
-say()  { printf '\n\033[1;34m▸ %s\033[0m\n' "$1"; }
-row()  { printf '| %s | %s | %s |\n' "$1" "$2" "$3" >> "$REPORT"; printf '  %-28s %-10s %s\n' "$1" "$2" "$3"; }
-osa()  { osascript -e "$1"; }
-jxa()  { osascript -l JavaScript -e "$1"; }
-# ⌃⌥U (key code 32 = U), el atajo del spike.
-hotkey() { osa 'tell application "System Events" to key code 32 using {control down, option down}'; }
-select_all() { osa 'tell application "System Events" to keystroke "a" using command down'; }
 # Lee el texto de la app enfocada con ⌘A ⌘C (usa el clipboard: solo fuera de la prueba de clipboard).
 read_focused() { select_all; sleep 0.2; osa 'tell application "System Events" to keystroke "c" using command down'; sleep 0.3; pbpaste; }
-log_lines() { grep -c '^zapdos-spike: app=' "$LOG" 2>/dev/null || true; }
-last_report() { grep '^zapdos-spike: app=' "$LOG" | tail -1 | sed 's/^zapdos-spike: //'; }
 
 start_spike() {
   say "Compilando, firmando y arrancando el spike con launchd"
@@ -36,26 +26,9 @@ start_spike() {
   stop_spike
   : > "$LOG"
   launchctl submit -l "$LABEL" -o "$LOG" -e "$LOG" -- "$BIN"
-  local i
-  for ((i = 0; i < 50; i++)); do grep -q "residente" "$LOG" 2>/dev/null && break; sleep 0.1; done
+  wait_until 5 grep -q "residente" "$LOG" 2>/dev/null || true
   grep -q "permiso de Accesibilidad concedido" "$LOG" \
     || { echo "El spike no arrancó con permiso de Accesibilidad. Log:"; cat "$LOG"; exit 1; }
-}
-# Quita el job y espera a que launchd lo dé de baja (remove es asíncrono).
-# Copia las keys reales del llavero a archivos 0600 en `dir` para la app de depuración
-# (ZAPDOS_TEST_KEYS_DIR): cada compilación cambia el cdhash y el llavero volvería a pedir la
-# contraseña. `security` ya está autorizado en el ítem, así que no abre diálogos.
-make_test_keys() { # dir
-  local dir="${1:?}" id
-  (umask 077; mkdir -p "$dir")
-  for id in anthropic openai; do
-    (umask 077; security find-generic-password -s zapdos -a "$id" -w > "$dir/$id" 2>/dev/null) || rm -f "$dir/$id"
-  done
-}
-forget_test_keys() { rm -f "${1:?}/anthropic" "${1:?}/openai"; rmdir "${1:?}" 2>/dev/null || true; }
-stop_spike() {
-  launchctl remove "$LABEL" 2>/dev/null || true
-  local i; for ((i = 0; i < 50; i++)); do launchctl list "$LABEL" >/dev/null 2>&1 || return 0; sleep 0.1; done
 }
 
 # Comprueba una ejecución: compara el texto final con el esperado y anota el reporte del log.
@@ -133,32 +106,6 @@ guided() { # nombre, instrucción
 }
 
 # ── Clipboard: RTF + PNG + tipo propio, idéntico tras N ejecuciones ─────────
-clip_set() {
-  local png="$PWD/$OUT/img.png"
-  sips -s format png /System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/GenericDocumentIcon.icns \
-    --out "$png" >/dev/null
-  jxa "ObjC.import('AppKit');
-    var pb = \$.NSPasteboard.generalPasteboard; pb.clearContents;
-    var it = \$.NSPasteboardItem.alloc.init;
-    it.setStringForType(\$('{\\\\rtf1\\\\ansi {\\\\b negrita} zapdos}'), \$('public.rtf'));
-    it.setStringForType(\$('texto plano zapdos'), \$('public.utf8-plain-text'));
-    it.setDataForType(\$.NSData.dataWithContentsOfFile(\$('$png')), \$('public.png'));
-    it.setStringForType(\$('propio'), \$('dev.zapdos.custom'));
-    pb.writeObjects(\$([it]));" >/dev/null
-}
-# Huella del clipboard: una línea por ítem y tipo con el sha256 de sus datos,
-# o «nil» si el tipo se anuncia pero no tiene datos (macOS lo deriva al pedirlo).
-clip_fingerprint() {
-  jxa "ObjC.import('AppKit');
-    var items = \$.NSPasteboard.generalPasteboard.pasteboardItems, out = [];
-    for (var i = 0; i < items.count; i++) { var it = items.objectAtIndex(i), ts = it.types;
-      for (var j = 0; j < ts.count; j++) { var t = ts.objectAtIndex(j), d = it.dataForType(t);
-        out.push(i + ' ' + t.js + ' ' + (d.isNil() ? 'NIL' : d.base64EncodedStringWithOptions(0).js)); } }
-    out.join('\n');" | while read -r i t b64; do
-      if [[ "$b64" == NIL ]]; then printf '%s %s nil\n' "$i" "$t"
-      else printf '%s %s %s\n' "$i" "$t" "$(printf '%s' "$b64" | shasum -a 256 | cut -c1-16)"; fi
-    done
-}
 run_clipboard() {
   say "Clipboard: $RUNS ejecuciones seguidas en TextEdit con RTF, imagen y tipo propio"
   clip_set; clip_fingerprint > "$OUT/clip-antes.txt"
@@ -194,7 +141,6 @@ latencies() {
   row "Modificadores liberados" "$([[ $stuck -eq 0 ]] && echo ✅ || echo ❌)" "$((total - stuck))/$total esperas sin agotar el timeout"
 }
 
-[[ "${1:-}" == --source ]] && return 0
 CASES=("$@"); [[ ${#CASES[@]} -eq 0 ]] && CASES=(textedit chrome vscode slack terminal clipboard)
 printf '# Gate Fase 0 — %s\n\n| Prueba | Resultado | Detalle |\n|---|---|---|\n' "$(date '+%F %T')" > "$REPORT"
 trap stop_spike EXIT

@@ -25,23 +25,22 @@ mod app {
     mod settings;
     mod status_icon;
 
+    use crate::hotkey::PressGate;
     use std::path::PathBuf;
     use std::sync::OnceLock;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex, mpsc};
     use std::time::Duration;
     use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewWindow, WindowEvent};
-    use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+    use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
     use tauri_plugin_notification::NotificationExt;
     use zapdos_core::config::{Command, Config, LiveConfig};
-    use zapdos_core::live::Live;
-    use zapdos_core::llm::{LlmProvider, connect_with};
+    use zapdos_core::invocation::{Action, FOCUS_POLL, FOCUS_TIMEOUT, Outcome, Report, Ui, invoke};
+    use zapdos_core::live::{Live, Ticket};
+    use zapdos_core::llm::{LlmProvider, connect};
     use zapdos_core::log::{MAX_LOG_BYTES, RotatingLog};
     use zapdos_core::ports::{Destination, FocusTracker};
-    use zapdos_core::spike::{
-        Action, FOCUS_POLL, FOCUS_TIMEOUT, Outcome, Ports, Report, StrategyCache, Ui, invoke,
-    };
-    use zapdos_platform::macos::{MacOs, float_over_fullscreen, into_panel};
+    use zapdos_platform::macos::{MacOs, float_over_fullscreen, into_panel, ports};
 
     /// Variable de entorno con la ruta de `commands.toml` (pruebas); si no, `app_config_dir`.
     const CONFIG_ENV: &str = "ZAPDOS_CONFIG";
@@ -53,40 +52,14 @@ mod app {
     pub const CONFIG_RELOADED: &str = "config://reloaded";
 
     static LOG: OnceLock<RotatingLog> = OnceLock::new();
-    /// Caché de estrategia de lectura de la sesión.
-    static CACHE: StrategyCache = StrategyCache::new();
 
     pub fn run() {
         tauri::Builder::default()
             // Primero: una segunda instancia termina sin crear otro icono.
             .plugin(tauri_plugin_single_instance::init(|app, argv, _| {
-                // Solo en depuración: `zapdos --tray=<id>` pulsa ese ítem del menú (e2e).
-                let item = argv.iter().find_map(|a| a.strip_prefix("--tray="));
-                if let (true, Some(id)) = (cfg!(debug_assertions), item) {
-                    let (app, id) = (app.clone(), id.to_string());
-                    let _ = app
-                        .clone()
-                        .run_on_main_thread(move || status_icon::on_menu(&app, &id));
-                    return;
+                if !debug_argv(app, &argv) {
+                    eprintln!("zapdos: ya hay una instancia en marcha");
                 }
-                // `zapdos --settings=<orden>` conduce Ajustes (ver `settings::debug`).
-                let order = argv.iter().find_map(|a| a.strip_prefix("--settings="));
-                if let (true, Some(order)) = (cfg!(debug_assertions), order) {
-                    return settings::debug(app, order);
-                }
-                // Solo en depuración: `zapdos --hotkey=<launcher|id>:<atajo>` guarda un atajo
-                // como el grabador (e2e).
-                let hotkey = argv.iter().find_map(|a| a.strip_prefix("--hotkey="));
-                if let (true, Some((target, hotkey))) = (
-                    cfg!(debug_assertions),
-                    hotkey.and_then(|h| h.split_once(':')),
-                ) {
-                    let (app, target, hotkey) =
-                        (app.clone(), target.to_string(), hotkey.to_string());
-                    std::thread::spawn(move || recorder::apply(&app, &target, &hotkey));
-                    return;
-                }
-                eprintln!("zapdos: ya hay una instancia en marcha");
             }))
             .plugin(tauri_plugin_global_shortcut::Builder::new().build())
             .plugin(tauri_plugin_notification::init())
@@ -150,6 +123,32 @@ mod app {
             .expect("no se pudo arrancar Zapdos");
     }
 
+    /// Solo en depuración: una segunda instancia conduce la app por argv (e2e). `false` si
+    /// no trae ninguna orden.
+    /// - `--tray=<id>` pulsa ese ítem del menú.
+    /// - `--settings=<orden>` conduce Ajustes (ver `settings::debug`).
+    /// - `--hotkey=<launcher|id>:<atajo>` guarda un atajo como el grabador.
+    fn debug_argv(app: &AppHandle, argv: &[String]) -> bool {
+        if !cfg!(debug_assertions) {
+            return false;
+        }
+        let flag = |name: &str| argv.iter().find_map(|a| a.strip_prefix(name));
+        if let Some(id) = flag("--tray=") {
+            let (app, id) = (app.clone(), id.to_string());
+            let _ = app
+                .clone()
+                .run_on_main_thread(move || status_icon::on_menu(&app, &id));
+        } else if let Some(order) = flag("--settings=") {
+            settings::debug(app, order);
+        } else if let Some((target, hotkey)) = flag("--hotkey=").and_then(|h| h.split_once(':')) {
+            let (app, target, hotkey) = (app.clone(), target.to_string(), hotkey.to_string());
+            std::thread::spawn(move || recorder::apply(&app, &target, &hotkey));
+        } else {
+            return false;
+        }
+        true
+    }
+
     fn config_path(app: &AppHandle) -> Option<PathBuf> {
         match std::env::var_os(CONFIG_ENV) {
             Some(path) => Some(path.into()),
@@ -204,8 +203,26 @@ mod app {
         }
     }
 
-    /// Registra el atajo de cada comando de `config`.
+    /// Una pulsación por atajo, para todos los atajos globales.
+    static GATE: PressGate = PressGate::new();
+
+    /// Registra `shortcut`: `on_press` corre una vez por pulsación (ver `PressGate`).
+    pub fn on_press(
+        app: &AppHandle,
+        shortcut: Shortcut,
+        on_press: impl Fn(&AppHandle) + Send + Sync + 'static,
+    ) -> Result<(), tauri_plugin_global_shortcut::Error> {
+        app.global_shortcut()
+            .on_shortcut(shortcut, move |app, _, e| {
+                if GATE.pass(e.id, e.state) {
+                    on_press(app);
+                }
+            })
+    }
+
+    /// Registra el atajo del launcher y el de cada comando de `config`.
     fn register_commands(app: &AppHandle, config: Arc<Config>) {
+        GATE.reset();
         launcher::register(app, config.clone());
         for (i, command) in config.commands.iter().enumerate() {
             let Some(hotkey) = &command.hotkey else {
@@ -220,13 +237,7 @@ mod app {
                 }
             };
             let config = config.clone();
-            let registered = app
-                .global_shortcut()
-                .on_shortcut(shortcut, move |app, _, e| {
-                    if e.state == ShortcutState::Pressed {
-                        start(app, config.clone(), i);
-                    }
-                });
+            let registered = on_press(app, shortcut, move |app| start(app, config.clone(), i));
             match registered {
                 Ok(()) => eprintln!("zapdos: atajo {hotkey} → {id}"),
                 Err(e) => eprintln!("zapdos: no se pudo registrar `{hotkey}` de `{id}`: {e}"),
@@ -271,45 +282,46 @@ mod app {
         }
     }
 
-    /// Arranca una Invocación en otro hilo: el guard del clipboard duerme y el stream
-    /// bloquea, y el hilo principal debe seguir atendiendo la ventana. En vuelo, el atajo
-    /// se ignora con aviso; con un resultado pendiente, lo descarta.
-    fn start(app: &AppHandle, config: Arc<Config>, index: usize) {
+    /// Arranca una Invocación (atajo de comando o launcher) en otro hilo: el guard del
+    /// clipboard duerme y el stream bloquea, y el hilo principal debe seguir atendiendo la
+    /// ventana. En vuelo, el atajo se ignora con aviso; con un resultado pendiente, lo descarta.
+    pub fn spawn_invocation(
+        app: &AppHandle,
+        run: impl FnOnce(&AppHandle, Ticket) + Send + 'static,
+    ) -> bool {
         let Some(ticket) = app.state::<Live>().begin() else {
             eprintln!("zapdos: atajo ignorado: hay un stream en vuelo");
-            return notify(app, "Ya hay una invocación en curso");
+            notify(app, "Ya hay una invocación en curso");
+            return false;
         };
         REOPENED.store(false, Ordering::Relaxed);
-        let command = &config.commands[index];
-        let title = command.title.clone();
-        status_icon::update(app, |m| m.used(command.id.get_ref(), &title));
         let app = app.clone();
         std::thread::spawn(move || {
             let live = app.state::<Live>();
             // La anterior termina de restaurar el clipboard antes de capturar.
             let _turn = live.turn();
             yield_focus(&app);
-            run_invocation(
-                &app,
-                &config.commands[index],
-                &config,
-                ticket.cancel.clone(),
-                ticket.streaming.clone(),
-                ticket.actions,
-            );
-            live.end(ticket.id);
+            let id = ticket.id;
+            run(&app, ticket);
+            live.end(id);
             status_icon::update(&app, |m| m.running = None);
         });
+        true
     }
 
-    fn run_invocation(
-        app: &AppHandle,
-        command: &Command,
-        config: &Config,
-        cancel: Arc<AtomicBool>,
-        streaming: Arc<AtomicBool>,
-        actions: mpsc::Receiver<Action>,
-    ) {
+    /// El atajo de un comando (o un reciente del menú).
+    fn start(app: &AppHandle, config: Arc<Config>, index: usize) {
+        let command = &config.commands[index];
+        let (id, title) = (command.id.get_ref().clone(), command.title.clone());
+        let config = config.clone();
+        if spawn_invocation(app, move |app, ticket| {
+            run_invocation(app, &config.commands[index], &config, ticket)
+        }) {
+            status_icon::update(app, |m| m.used(&id, &title));
+        }
+    }
+
+    fn run_invocation(app: &AppHandle, command: &Command, config: &Config, ticket: Ticket) {
         // La key se lee antes de capturar: el diálogo del llavero robaría el foco al destino.
         let llm = match llm_for(app, command, config) {
             Ok(llm) => llm,
@@ -323,18 +335,11 @@ mod app {
             app: app.clone(),
             window: window.clone(),
             title: command.title.clone(),
-            streaming,
-            actions,
-        };
-        let ports = Ports {
-            focus: &MacOs,
-            selection: &MacOs,
-            clipboard: &MacOs,
-            keyboard: &MacOs,
-            cache: &CACHE,
+            streaming: ticket.streaming,
+            actions: ticket.actions,
         };
         let delay = settings::get(app).restore_delay();
-        let r = invoke(&ports, command, &*llm, &cancel, delay, &mut ui);
+        let r = invoke(&ports(), command, &*llm, &ticket.cancel, delay, &mut ui);
         report(app, &window, &r);
     }
 
@@ -369,8 +374,8 @@ mod app {
             .provider(command.provider.get_ref())
             .expect("validado al cargar");
         let id = provider.id.get_ref();
-        let key = settings::read_key(provider)?;
-        connect_with(provider, key, settings::get(app).timeouts())
+        let key = zapdos_platform::keychain::read_key(provider)?;
+        connect(provider, key, settings::get(app).timeouts())
             .map_err(|e| format!("{e} (llavero: service zapdos, account {id})"))
     }
 
@@ -396,7 +401,7 @@ mod app {
             let _ = self.window.emit("invocation://delta", text);
         }
 
-        fn decide(&mut self, _: &str) -> Action {
+        fn decide(&mut self) -> Action {
             // Ya no está en vuelo: un atajo de comando descarta este resultado pendiente.
             self.streaming.store(false, Ordering::Relaxed);
             let title = self.title.clone();
@@ -408,15 +413,20 @@ mod app {
         }
     }
 
-    /// Muestra el panel como ventana clave en el tercio superior sin activar Zapdos: sin
-    /// `app.show()` ni `set_focus()`, que piden activar la app (ADR-0001).
-    fn present(window: &WebviewWindow) {
-        place_in_upper_third(window);
+    /// Muestra un panel (la ventana main o Ajustes) como ventana clave sin activar Zapdos:
+    /// sin `app.show()` ni `set_focus()`, que piden activar la app (ADR-0001). La main va al
+    /// tercio superior; Ajustes, donde la deje macOS.
+    pub fn present(window: &WebviewWindow) {
+        let main = window.label() == "main";
+        if main {
+            place_in_upper_third(window);
+        }
         let _ = window.show();
         if cfg!(debug_assertions) {
+            let name = if main { "ventana" } else { "ajustes" };
             let active = MacOs.capture().is_some_and(|d| is_own(&d));
             let key = window.is_focused().unwrap_or(false);
-            eprintln!("zapdos: ventana key={key} app_activa={active}");
+            eprintln!("zapdos: {name} key={key} app_activa={active}");
         }
     }
 
