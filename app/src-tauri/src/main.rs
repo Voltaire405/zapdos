@@ -16,11 +16,13 @@ mod app {
     use zapdos_core::config::{Command, Config};
     use zapdos_core::llm::{LlmProvider, connect};
     use zapdos_core::ports::Permissions;
-    use zapdos_core::spike::{Action, Outcome, Ports, RESTORE_DELAY, Ui, invoke};
+    use zapdos_core::spike::{Action, Outcome, Ports, RESTORE_DELAY, StrategyCache, Ui, invoke};
     use zapdos_platform::macos::{MacOs, float_over_fullscreen};
 
     /// Variable de entorno con la ruta de `commands.toml` (pruebas); si no, `app_config_dir`.
     const CONFIG_ENV: &str = "ZAPDOS_CONFIG";
+    /// Caché de estrategia de lectura de la sesión.
+    static CACHE: StrategyCache = StrategyCache::new();
 
     /// La Invocación actual: su cancelación y el canal por el que llega la acción del usuario.
     #[derive(Default)]
@@ -160,6 +162,7 @@ mod app {
             selection: &MacOs,
             clipboard: &MacOs,
             keyboard: &MacOs,
+            cache: &CACHE,
         };
         let report = invoke(&ports, command, &*llm, cancel, RESTORE_DELAY, &mut ui);
         eprintln!("zapdos: {report}");
