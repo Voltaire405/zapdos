@@ -22,6 +22,24 @@ pub const FOCUS_TIMEOUT: Duration = Duration::from_millis(300);
 /// Cada cuánto se comprueba la app activa mientras se espera el foco.
 pub const FOCUS_POLL: Duration = Duration::from_millis(20);
 
+/// Procesos del sistema que piden credenciales o confirman algo sensible: Zapdos nunca
+/// captura ni pega sobre ellos.
+pub const PROTECTED_APPS: [&str; 4] = [
+    "com.apple.SecurityAgent",
+    "com.apple.coreservices.uiagent",
+    "com.apple.loginwindow",
+    "com.apple.UserNotificationCenter",
+];
+
+/// Destino protegido: entrada segura activa o un diálogo del sistema al frente.
+fn protected(p: &Ports, destination: &Destination) -> bool {
+    p.focus.secure_input()
+        || destination
+            .bundle_id
+            .as_deref()
+            .is_some_and(|b| PROTECTED_APPS.contains(&b))
+}
+
 pub struct Ports<'a> {
     pub focus: &'a dyn FocusTracker,
     pub selection: &'a dyn SelectionReader,
@@ -63,6 +81,8 @@ pub enum Outcome {
     Pasted,
     #[default]
     NoDestination,
+    /// Destino protegido (entrada segura o diálogo del sistema): ni se capturó ni se pegó.
+    Protected,
     NoSelection,
     /// Ninguna fuente del comando dio texto: no se llamó al LLM.
     NoInput,
@@ -225,6 +245,12 @@ fn capture<'a>(p: &Ports<'a>, report: &mut Report) -> Option<Captured<'a>> {
         report.capture = start.elapsed();
         return None;
     };
+    // Antes del snapshot y del ⌘C: sobre un destino protegido no se lee ni se escribe nada.
+    if protected(p, &destination) {
+        report.outcome = Outcome::Protected;
+        report.capture = start.elapsed();
+        return None;
+    }
     // Antes de la captura: la copia simulada pisa el clipboard. El guard cubre todas las salidas.
     let t = Instant::now();
     let restore = RestoreGuard {
@@ -435,7 +461,10 @@ impl<'a> Launch<'a> {
                     copy(p, text_ok, Outcome::Copied)
                 }
                 Action::Primary | Action::Paste => {
-                    if return_focus(p, &destination) {
+                    // El reabierto pudo apuntar a un diálogo, o el foco cayó en una contraseña.
+                    if protected(p, &destination) {
+                        Outcome::Protected
+                    } else if return_focus(p, &destination) {
                         let mut restore = RestoreGuard {
                             clipboard: p.clipboard,
                             snapshot: Some(p.clipboard.snapshot()),
@@ -443,9 +472,10 @@ impl<'a> Launch<'a> {
                         };
                         paste(p, &mut report, &mut restore, text_ok, restore_delay);
                         return report;
+                    } else {
+                        // Nunca se pega en otra ventana.
+                        copy(p, text_ok, Outcome::CopiedFocusLost)
                     }
-                    // Nunca se pega en otra ventana.
-                    copy(p, text_ok, Outcome::CopiedFocusLost)
                 }
             };
             return report;
@@ -559,6 +589,8 @@ mod tests {
         ax_reads: RefCell<u32>,
         cache: StrategyCache,
         bundle_id: RefCell<&'static str>,
+        /// Entrada segura del SO activa (campo de contraseña, diálogo de credenciales).
+        secure_input: RefCell<bool>,
     }
 
     impl Fakes {
@@ -577,6 +609,7 @@ mod tests {
                 ax_reads: RefCell::new(0),
                 cache: StrategyCache::default(),
                 bundle_id: RefCell::new("com.apple.TextEdit"),
+                secure_input: RefCell::new(false),
             }
         }
     }
@@ -601,6 +634,9 @@ mod tests {
                 *self.frontmost.borrow_mut() = destination.pid;
             }
             true
+        }
+        fn secure_input(&self) -> bool {
+            *self.secure_input.borrow()
         }
     }
     impl SelectionReader for Fakes {
@@ -1304,6 +1340,73 @@ mod tests {
         let mut f = Fakes::with_selection(None);
         f.copied = Some("ola".into());
         drop(Launch::begin(&ports(&f)).unwrap());
+        assert!(f.pasted.borrow().is_empty());
+        assert_eq!(*f.clipboard.borrow(), original());
+    }
+
+    #[test]
+    fn un_dialogo_protegido_al_frente_no_se_captura_ni_se_toca_el_clipboard() {
+        for bundle in PROTECTED_APPS {
+            let mut f = Fakes::with_selection(Some("secreto"));
+            f.copied = Some("secreto".into());
+            *f.bundle_id.borrow_mut() = bundle;
+            let llm = FakeLlm::replying(Ok("nunca"));
+            let (e, events) = invoke_with(&f, &llm, "", Action::Primary);
+            assert_eq!(e.outcome, Outcome::Protected, "{bundle}");
+            assert!(events.is_empty());
+            assert_eq!(*f.ax_reads.borrow(), 0);
+            assert_eq!(*f.copies.borrow(), 0);
+            assert!(llm.prompts.borrow().is_empty());
+            assert_eq!(*f.clipboard.borrow(), original());
+        }
+    }
+
+    #[test]
+    fn con_entrada_segura_activa_no_se_captura() {
+        let f = Fakes::with_selection(Some("secreto"));
+        *f.secure_input.borrow_mut() = true;
+        let e = run(&f);
+        assert_eq!(e.outcome, Outcome::Protected);
+        assert_eq!(*f.ax_reads.borrow(), 0);
+        assert!(f.pasted.borrow().is_empty());
+        assert_eq!(*f.clipboard.borrow(), original());
+    }
+
+    /// La vista que, al pedir la acción, deja el foco en un campo de contraseña.
+    struct SecureOnDecide<'a>(FakeUi<'a>);
+
+    impl Ui for SecureOnDecide<'_> {
+        fn show(&mut self) {
+            self.0.show()
+        }
+        fn delta(&mut self, text: &str) {
+            self.0.delta(text)
+        }
+        fn decide(&mut self) -> Action {
+            *self.0.fakes.secure_input.borrow_mut() = true;
+            self.0.decide()
+        }
+    }
+
+    #[test]
+    fn si_al_pegar_el_destino_esta_protegido_no_se_pega_ni_se_copia() {
+        let f = Fakes::with_selection(Some("ola"));
+        let llm = FakeLlm::replying(Ok("Hola"));
+        let config = command_with("http://x", SOURCES, "");
+        let mut ui = SecureOnDecide(FakeUi {
+            fakes: &f,
+            actions: vec![Action::Primary],
+            events: vec![],
+        });
+        let e = invoke(
+            &ports(&f),
+            config.command("fix").unwrap(),
+            &llm,
+            &AtomicBool::new(false),
+            Duration::ZERO,
+            &mut ui,
+        );
+        assert_eq!(e.outcome, Outcome::Protected);
         assert!(f.pasted.borrow().is_empty());
         assert_eq!(*f.clipboard.borrow(), original());
     }

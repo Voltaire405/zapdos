@@ -35,7 +35,7 @@ mod app {
     use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
     use tauri_plugin_notification::NotificationExt;
     use zapdos_core::config::{Command, Config, LiveConfig};
-    use zapdos_core::invocation::{Action, FOCUS_POLL, FOCUS_TIMEOUT, Outcome, Report, Ui, invoke};
+    use zapdos_core::invocation::{Action, FOCUS_POLL, FOCUS_TIMEOUT, Launch, Outcome, Report, Ui};
     use zapdos_core::live::{Live, Ticket};
     use zapdos_core::llm::{LlmProvider, connect};
     use zapdos_core::log::{MAX_LOG_BYTES, RotatingLog};
@@ -50,6 +50,9 @@ mod app {
     /// `config://reloaded`.
     pub const CONFIG_INVALID: &str = "config://invalid";
     pub const CONFIG_RELOADED: &str = "config://reloaded";
+
+    /// El aviso de un destino protegido (entrada segura o diálogo del sistema).
+    pub const PROTECTED: &str = "Zapdos no actúa sobre diálogos protegidos";
 
     static LOG: OnceLock<RotatingLog> = OnceLock::new();
 
@@ -322,15 +325,20 @@ mod app {
     }
 
     fn run_invocation(app: &AppHandle, command: &Command, config: &Config, ticket: Ticket) {
-        // La key se lee antes de capturar: el diálogo del llavero robaría el foco al destino.
+        let window = app.get_webview_window("main").expect("ventana main");
+        // Se captura antes de leer la key: el diálogo del llavero nunca es el destino.
+        let ports = ports();
+        let launch = match Launch::begin(&ports) {
+            Ok(launch) => launch,
+            Err(r) => return report(app, &window, &r),
+        };
         let llm = match llm_for(app, command, config) {
             Ok(llm) => llm,
             Err(e) => {
                 eprintln!("zapdos: {e}");
-                return notify(app, &e);
+                return notify(app, &e); // soltar `launch` restaura el clipboard
             }
         };
-        let window = app.get_webview_window("main").expect("ventana main");
         let mut ui = WindowUi {
             app: app.clone(),
             window: window.clone(),
@@ -339,7 +347,7 @@ mod app {
             actions: ticket.actions,
         };
         let delay = settings::get(app).restore_delay();
-        let r = invoke(&ports(), command, &*llm, &ticket.cancel, delay, &mut ui);
+        let r = launch.run(command, None, &*llm, &ticket.cancel, delay, &mut ui);
         report(app, &window, &r);
     }
 
@@ -348,6 +356,7 @@ mod app {
         eprintln!("zapdos: {report}");
         match &report.outcome {
             Outcome::NoInput => notify(app, "No hay texto seleccionado"),
+            Outcome::Protected => notify(app, PROTECTED),
             Outcome::Copied | Outcome::CopiedFocusLost => {
                 notify(app, "Resultado copiado al portapapeles")
             }

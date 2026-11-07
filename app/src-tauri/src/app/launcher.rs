@@ -103,7 +103,13 @@ fn pick_and_run(app: &AppHandle, config: Arc<Config>, ticket: Ticket, pressed: I
     let ports = ports();
     let launch = match Launch::begin(&ports) {
         Ok(launch) => launch,
-        Err(r) => return eprintln!("zapdos: launcher sin destino: {r}"),
+        Err(r) => {
+            eprintln!("zapdos: launcher sin destino: {r}");
+            if r.outcome == Outcome::Protected {
+                notify(app, super::PROTECTED);
+            }
+            return;
+        }
     };
     let window = app.get_webview_window("main").expect("ventana main");
     let recents = recents_path(app)
