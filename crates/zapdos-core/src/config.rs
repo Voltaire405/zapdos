@@ -242,6 +242,46 @@ impl LiveConfig {
     }
 }
 
+/// Escribe el atajo del launcher (`command = None`) o de un comando en el texto de
+/// `commands.toml`, sin tocar comentarios ni formato: solo cambia el valor (conserva su
+/// comentario de línea) o añade la clave al final de su tabla. El launcher escribe en
+/// `hotkey_macos` si existe, porque manda sobre `hotkey`.
+pub fn set_hotkey(src: &str, command: Option<&str>, hotkey: &str) -> Result<String, String> {
+    use toml_edit::{DocumentMut, Item, Table, Value};
+    let mut doc: DocumentMut = src.parse().map_err(|e| format!("{e}"))?;
+    let table = match command {
+        None => doc
+            .entry("launcher")
+            .or_insert(Item::Table(Table::new()))
+            .as_table_like_mut()
+            .ok_or("`launcher` no es una tabla")?,
+        Some(id) => doc
+            .get_mut("command")
+            .and_then(Item::as_array_of_tables_mut)
+            .and_then(|a| {
+                a.iter_mut()
+                    .find(|t| t.get("id").and_then(Item::as_str) == Some(id))
+            })
+            .map(|t| t as &mut dyn toml_edit::TableLike)
+            .ok_or_else(|| format!("el comando `{id}` no existe"))?,
+    };
+    let key = match (command, table.contains_key("hotkey_macos")) {
+        (None, true) => "hotkey_macos",
+        _ => "hotkey",
+    };
+    match table.get_mut(key).and_then(Item::as_value_mut) {
+        Some(value) => {
+            let decor = value.decor().clone();
+            *value = Value::from(hotkey);
+            *value.decor_mut() = decor;
+        }
+        None => {
+            table.insert(key, toml_edit::value(hotkey));
+        }
+    }
+    Ok(doc.to_string())
+}
+
 /// Textos de cada fuente capturados para una Invocación.
 #[derive(Debug, Default, Clone)]
 pub struct Inputs {
@@ -332,6 +372,58 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         assert!(live.poll().is_err());
         assert_eq!(commands(&live), before + 1);
+    }
+
+    const COMMENTED: &str = r#"# Mis atajos
+[launcher]
+hotkey = "Alt+Space"   # el de siempre
+
+[[command]]
+id = "fix"    # corrige
+hotkey = "Ctrl+Alt+U"  # mío
+title = "Corregir"
+
+[[command]]
+id = "eco"
+title = "Eco"
+"#;
+
+    #[test]
+    fn guardar_un_atajo_solo_cambia_su_valor_y_conserva_comentarios_y_formato() {
+        let out = set_hotkey(COMMENTED, None, "Ctrl+Alt+K").unwrap();
+        assert_eq!(
+            out,
+            COMMENTED.replace(r#""Alt+Space"   #"#, r#""Ctrl+Alt+K"   #"#)
+        );
+        let out = set_hotkey(COMMENTED, Some("fix"), "Cmd+Shift+F13").unwrap();
+        assert_eq!(
+            out,
+            COMMENTED.replace(r#""Ctrl+Alt+U"  # mío"#, r#""Cmd+Shift+F13"  # mío"#)
+        );
+    }
+
+    #[test]
+    fn un_comando_sin_atajo_lo_recibe_y_el_launcher_prefiere_hotkey_macos() {
+        let out = set_hotkey(COMMENTED, Some("eco"), "Ctrl+Alt+E").unwrap();
+        assert!(
+            out.ends_with("title = \"Eco\"\nhotkey = \"Ctrl+Alt+E\"\n"),
+            "{out}"
+        );
+        let both = "[launcher]\nhotkey = \"Alt+Space\"\nhotkey_macos = \"Alt+K\"\n";
+        assert_eq!(
+            set_hotkey(both, None, "Ctrl+Alt+K").unwrap(),
+            "[launcher]\nhotkey = \"Alt+Space\"\nhotkey_macos = \"Ctrl+Alt+K\"\n"
+        );
+        let none = set_hotkey("[tray]\nvisible = true\n", None, "Ctrl+Alt+K").unwrap();
+        assert!(
+            none.contains("[launcher]\nhotkey = \"Ctrl+Alt+K\""),
+            "{none}"
+        );
+    }
+
+    #[test]
+    fn guardar_el_atajo_de_un_comando_inexistente_falla() {
+        assert!(set_hotkey(COMMENTED, Some("nada"), "Ctrl+Alt+K").is_err());
     }
 
     const VALID: &str = r#"

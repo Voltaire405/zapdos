@@ -180,3 +180,14 @@ pre {
 .settings label input {
   width: 90px;
 }
+.recorder {
+  min-width: 140px;
+}
+.recorder.recording {
+  outline: 2px solid var(--muted);
+}
+.settings .guide {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}

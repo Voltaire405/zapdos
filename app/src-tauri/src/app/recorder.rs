@@ -1,0 +1,241 @@
+//! Grabador de atajos (ticket 14): comandos para la sección «Atajos» de Ajustes y la
+//! comprobación de conflictos tras cada carga de `commands.toml`. Las reglas viven en
+//! `crate::hotkey`; la escritura que conserva el formato, en `zapdos_core::config`.
+
+use super::{config_path, reload, status_icon};
+use crate::hotkey::{Verdict, check, system_hotkeys};
+use crate::tray::symbols;
+use serde::Serialize;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use tauri::{AppHandle, Manager, WindowEvent};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
+use tauri_plugin_opener::OpenerExt;
+use zapdos_core::config::{Config, LiveConfig, set_hotkey};
+
+/// El grabador tiene el foco: los atajos globales están desregistrados para que la
+/// combinación llegue al WebView (y la recarga no los vuelve a registrar).
+static RECORDING: AtomicBool = AtomicBool::new(false);
+/// La primera comprobación ya se hizo (el arranque abre Ajustes si falla el launcher).
+static STARTED: AtomicBool = AtomicBool::new(false);
+/// La ventana de Ajustes ya suelta el grabador al cerrarse o perder el foco.
+static HOOKED: AtomicBool = AtomicBool::new(false);
+/// Solo en depuración: JSON de `com.apple.symbolichotkeys` en vez del real (e2e).
+const SYMBOLIC_ENV: &str = "ZAPDOS_SYMBOLIC_HOTKEYS";
+const LAUNCHER: &str = "launcher";
+
+pub fn recording() -> bool {
+    RECORDING.load(Ordering::Relaxed)
+}
+
+#[derive(Serialize)]
+pub struct Entry {
+    target: String,
+    title: String,
+    hotkey: Option<String>,
+}
+
+/// Resultado de guardar: `ok`, `unchanged`, `spotlight` (mostrar la guía) o `rejected`.
+#[derive(Serialize)]
+pub struct Applied {
+    status: &'static str,
+    message: String,
+}
+
+fn launcher_hotkey(config: &Config) -> String {
+    let l = &config.launcher;
+    (l.hotkey_macos.as_deref())
+        .or(l.hotkey.as_deref())
+        .unwrap_or(super::launcher::DEFAULT_HOTKEY)
+        .to_string()
+}
+
+/// El launcher y cada comando, con su atajo actual.
+fn entries(config: &Config) -> Vec<Entry> {
+    let launcher = Entry {
+        target: LAUNCHER.into(),
+        title: "Launcher".into(),
+        hotkey: Some(launcher_hotkey(config)),
+    };
+    let commands = config.commands.iter().map(|c| Entry {
+        target: c.id.get_ref().clone(),
+        title: c.title.clone(),
+        hotkey: c.hotkey.clone(),
+    });
+    std::iter::once(launcher).chain(commands).collect()
+}
+
+/// Los atajos del sistema activos ahora (Spotlight, fuente de entrada).
+fn system() -> Vec<(Shortcut, &'static str)> {
+    let fixture = std::env::var_os(SYMBOLIC_ENV).filter(|_| cfg!(debug_assertions));
+    let json = match fixture {
+        Some(path) => std::fs::read_to_string(path).unwrap_or_default(),
+        // `defaults` pasa por cfprefsd: el archivo en disco puede ir por detrás.
+        None => std::process::Command::new("sh")
+            .args([
+                "-c",
+                "defaults export com.apple.symbolichotkeys - | plutil -convert json -o - -",
+            ])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default(),
+    };
+    system_hotkeys(&json)
+}
+
+fn conflict(app: &AppHandle, hotkey: &str) -> String {
+    let reason = format!("Atajo {} en uso por otra app", symbols(hotkey));
+    status_icon::update(app, |m| m.alert("atajo", Some(reason.clone())));
+    reason
+}
+
+/// Valida, escribe `commands.toml` y recarga al instante. Si no vale o macOS no lo deja
+/// registrar, el archivo no se toca y sigue el atajo anterior.
+pub fn apply(app: &AppHandle, target: &str, hotkey: &str) -> Applied {
+    let result = |status, message: String| {
+        eprintln!("zapdos: atajo {target} = {hotkey}: {status} {message}");
+        Applied { status, message }
+    };
+    let state = app.state::<Arc<Mutex<LiveConfig>>>();
+    // Bajo el lock del sondeo: el watcher no ve el archivo a medias y, tras `reload`, su
+    // siguiente lectura no encuentra cambios (no registra dos veces).
+    let mut live = state.lock().unwrap();
+    let (Some(config), Some(path)) = (live.current.clone(), config_path(app)) else {
+        return result("rejected", "No hay una configuración válida".into());
+    };
+    let command = (target != LAUNCHER).then_some(target);
+    let current = match command {
+        None => Some(launcher_hotkey(&config)),
+        Some(id) => match config.command(id) {
+            Some(c) => c.hotkey.clone(),
+            None => return result("rejected", format!("El comando `{id}` no existe")),
+        },
+    };
+    let same = |a: &str, b: &str| matches!((a.parse::<Shortcut>(), b.parse::<Shortcut>()), (Ok(a), Ok(b)) if a.id() == b.id());
+    if current.as_deref().is_some_and(|c| same(c, hotkey)) {
+        return result("unchanged", format!("{} sin cambios", symbols(hotkey)));
+    }
+    let others: Vec<(String, String)> = entries(&config)
+        .into_iter()
+        .filter(|e| e.target != target)
+        .filter_map(|e| Some((e.title, e.hotkey?)))
+        .collect();
+    let shortcut = match check(hotkey, &others, &system()) {
+        Verdict::Valid(s) => s,
+        Verdict::Spotlight => return result("spotlight", "Spotlight usa ⌘Space".into()),
+        Verdict::Rejected {
+            reason,
+            conflict: c,
+        } => {
+            if c {
+                conflict(app, hotkey);
+            }
+            return result("rejected", reason);
+        }
+    };
+    // ponytail: macOS acepta un atajo que ya tiene otra app (RegisterEventHotKey no falla),
+    // así que esto solo atrapa los fallos que sí informa; los conocidos van por `system()`.
+    let shortcuts = app.global_shortcut();
+    if shortcuts.register(shortcut).is_err() {
+        conflict(app, hotkey);
+        return result(
+            "rejected",
+            format!("{} en uso por otra aplicación", symbols(hotkey)),
+        );
+    }
+    let _ = shortcuts.unregister(shortcut);
+    let written = std::fs::read_to_string(&path)
+        .map_err(|e| e.to_string())
+        .and_then(|src| set_hotkey(&src, command, hotkey))
+        .and_then(|out| std::fs::write(&path, out).map_err(|e| e.to_string()));
+    if let Err(e) = written {
+        return result("rejected", format!("No se pudo guardar commands.toml: {e}"));
+    }
+    status_icon::update(app, |m| m.alert("atajo", None));
+    reload(app, &mut live);
+    result("ok", format!("{} guardado", symbols(hotkey)))
+}
+
+/// Tras registrar los atajos de `config`: avisa en el icono del primero que choca con el
+/// sistema o que no quedó registrado. En el arranque, si es el del launcher, abre Ajustes con
+/// su grabador enfocado.
+pub fn audit(app: &AppHandle, config: &Config) {
+    let first = !STARTED.swap(true, Ordering::Relaxed);
+    let system = system();
+    let registered = !status_icon::paused(app) && !recording();
+    let failing = entries(config).into_iter().find(|e| {
+        let Some(Ok(s)) = e.hotkey.as_deref().map(str::parse::<Shortcut>) else {
+            return false;
+        };
+        system.iter().any(|(sys, _)| sys.id() == s.id())
+            || (registered && !app.global_shortcut().is_registered(s))
+    });
+    let Some(entry) = failing else {
+        return status_icon::update(app, |m| m.alert("atajo", None));
+    };
+    let hotkey = entry.hotkey.unwrap_or_default();
+    eprintln!("zapdos: {} ({})", conflict(app, &hotkey), entry.target);
+    if first && entry.target == LAUNCHER {
+        // La sección enfoca el grabador del launcher (el primero).
+        super::settings::open(app, Some("atajos"));
+    }
+}
+
+#[tauri::command]
+pub async fn hotkeys(app: AppHandle) -> Vec<Entry> {
+    let state = app.state::<Arc<Mutex<LiveConfig>>>();
+    let config = state.lock().unwrap().current.clone();
+    config.map_or_else(Vec::new, |c| entries(&c))
+}
+
+#[tauri::command]
+pub async fn save_hotkey(app: AppHandle, target: String, hotkey: String) -> Applied {
+    apply(&app, &target, &hotkey)
+}
+
+/// El grabador toma o suelta el foco. Al soltarlo vuelven los atajos de la config vigente.
+/// `async`: fuera del hilo principal, que el plugin de atajos necesita libre.
+#[tauri::command]
+pub async fn record(app: AppHandle, on: bool) {
+    set_recording(&app, on);
+}
+
+fn set_recording(app: &AppHandle, on: bool) {
+    eprintln!("zapdos: grabador {}", if on { "on" } else { "off" });
+    // Cerrar o dejar Ajustes mientras graba no debe dejar los atajos sueltos (el blur del
+    // DOM no siempre llega). Se engancha una vez, la primera vez que se graba.
+    if let (true, Some(window)) = (on, app.get_webview_window("settings"))
+        && !HOOKED.swap(true, Ordering::Relaxed)
+    {
+        let app = app.clone();
+        window.on_window_event(move |e| {
+            if let WindowEvent::Destroyed = e {
+                HOOKED.store(false, Ordering::Relaxed);
+            }
+            if matches!(e, WindowEvent::Destroyed | WindowEvent::Focused(false)) && recording() {
+                let app = app.clone();
+                std::thread::spawn(move || set_recording(&app, false));
+            }
+        });
+    }
+    RECORDING.store(on, Ordering::Relaxed);
+    let _ = app.global_shortcut().unregister_all();
+    let config = app
+        .state::<Arc<Mutex<LiveConfig>>>()
+        .lock()
+        .unwrap()
+        .current
+        .clone();
+    if let (false, false, Some(config)) = (on, status_icon::paused(app), config) {
+        super::register_commands(app, config);
+    }
+}
+
+/// System Settings → Keyboard (ahí está «Keyboard Shortcuts… → Spotlight»).
+#[tauri::command]
+pub fn open_keyboard_settings(app: AppHandle) {
+    let url = "x-apple.systempreferences:com.apple.Keyboard-Settings.extension";
+    if let Err(e) = app.opener().open_url(url, None::<&str>) {
+        eprintln!("zapdos: no se pudo abrir los ajustes de Teclado: {e}");
+    }
+}
