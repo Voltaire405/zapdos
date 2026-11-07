@@ -154,3 +154,22 @@ Pasos manuales, una sola vez:
 - **Notificaciones:** la primera notificación («Resultado copiado al portapapeles») puede pedir permiso.
 
 Manual (sin script): la vista sobre una app en pantalla completa y en el tercio superior del monitor del cursor, Chrome como destino y el aviso cuando el destino no recupera el foco (cubierto con fakes en `cargo test -p zapdos-core`).
+
+## Fase 2 — icono de estado (ticket 12)
+
+E2E automático, sin red ni teclado ni permisos:
+
+```sh
+./scripts/e2e-icono.sh            # SKIP_BUILD=1 reutiliza el .app compilado
+```
+
+En depuración, cada cambio del icono escribe en el log `zapdos: tray estado=… visible=… tooltip=«…» menu=…`, y `Zapdos.app/Contents/MacOS/zapdos --tray=<id>` pulsa un ítem del menú en la instancia en marcha (`pause`, `reload`, `recent:<id>`, `cancel`, `quit`…). El script comprueba: los template images (18/36 px, un dibujo por estado), el icono en ≤ 1 s, el atajo real en tooltip y menú, pausar y reanudar los atajos, `attention` con «Error en commands.toml (línea N)» sin perder los atajos válidos, `[tray] visible = false` salvo en `attention`, un comando lanzado desde el menú (`running` → `idle` y en recientes), «Iniciar con la sesión» (crea y borra el LaunchAgent) y Salir. Resumen en `target/e2e-icono/resultado.md`.
+
+Los iconos se regeneran con `python3 scripts/iconos-estado.py` (Pillow).
+
+Manual (sin script):
+
+- El icono en modo claro, oscuro y resaltado (menú abierto).
+- Un reciente lanzado desde el menú pega en la app activa (requiere Accesibilidad y una key).
+- Salir con un stream en vuelo deja el clipboard intacto: lanza `largo` de `e2e-fase2.sh`, pulsa Salir durante el stream y compara el clipboard.
+- «Acerca de» y «Abrir commands.toml».
