@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/zapdos-core", "crates/zapdos-platform", "crates/zapdos-spike"]
+members = ["crates/zapdos-core", "crates/zapdos-platform", "crates/zapdos-spike", "app/src-tauri"]
 
 [workspace.package]
 edition = "2024"
