@@ -172,7 +172,7 @@ pub fn config_alert(message: &str) -> String {
 }
 
 /// `Ctrl+Alt+K` → `⌃⌥K`, como lo escribe macOS.
-fn symbols(hotkey: &str) -> String {
+pub fn symbols(hotkey: &str) -> String {
     hotkey
         .split('+')
         .map(|part| match part.to_ascii_lowercase().as_str() {
@@ -181,7 +181,11 @@ fn symbols(hotkey: &str) -> String {
             "alt" | "option" => "⌥".into(),
             "super" | "cmd" | "command" | "meta" | "cmdorctrl" | "commandorcontrol" => "⌘".into(),
             _ if part.len() == 1 => part.to_ascii_uppercase(),
-            _ => part.to_string(),
+            // `KeyU`/`Digit1` (nombres de código) se muestran como U/1.
+            _ => match part.strip_prefix("Key").or(part.strip_prefix("Digit")) {
+                Some(k) if k.len() == 1 => k.to_ascii_uppercase(),
+                _ => part.to_string(),
+            },
         })
         .collect()
 }

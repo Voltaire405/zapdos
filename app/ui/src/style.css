@@ -132,3 +132,26 @@ pre {
   font-size: 12px;
   color: var(--muted);
 }
+.settings {
+  height: 100vh;
+  overflow: auto;
+}
+.settings h2 {
+  font-size: 13px;
+  margin: 4px 0 8px;
+}
+.recorder {
+  min-width: 140px;
+}
+.recorder.recording {
+  outline: 2px solid var(--muted);
+}
+.settings .guide {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.settings .meta {
+  color: var(--muted);
+  font-size: 12px;
+}

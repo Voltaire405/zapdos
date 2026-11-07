@@ -275,8 +275,9 @@ pub fn close_launcher(app: AppHandle, state: tauri::State<Picking>) {
     }
 }
 
-/// ⌘, (Ajustes llega en el ticket 13).
+/// ⌘, o «Ajustes…» del menú (el ticket 13 completa la ventana).
 #[tauri::command]
 pub fn open_settings(app: AppHandle) {
-    notify(&app, "Ajustes todavía no está disponible");
+    close_launcher(app.clone(), app.state());
+    super::recorder::open(&app, None);
 }

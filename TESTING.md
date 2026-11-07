@@ -185,3 +185,17 @@ No corras este e2e a la vez que otro (`e2e-fase2.sh`): comparten bundle id, inst
 Con la app en marcha, añade un `[[command]]` con atajo a `commands.toml` (aparece `atajo … → nuevo` y `configuración cargada` en ≤ 1 s), lo rompe (`commands.toml, línea N: …; se mantiene la configuración anterior`, evento `config://invalid` para el icono) y lo restaura. Después comprueba que el log rotativo `~/Library/Logs/com.voltaire405.zapdos/zapdos.log` existe y no contiene keys ni los textos del e2e. El e2e completo (`./scripts/e2e-fase2.sh`) también lo ejecuta, tras pegar y copiar, así que ahí se busca además el texto real capturado. El log rota a `zapdos.log.1` al pasar de 1 MiB (test en `zapdos-core`).
 
 Caché de estrategia: cubierta con fakes (`cargo test -p zapdos-core estrategia`). Manual: selecciona texto en VS Code y lanza un comando dos veces; la segunda línea `app=com.microsoft.VSCode` no tiene etapa `ax:` y termina en `cache=copia_simulada`, con `captura_ms` menor.
+
+## Fase 2 — grabador de atajos (ticket 14)
+
+Va dentro de `./scripts/e2e-icono.sh` (sin teclado, red ni permisos). En depuración, `zapdos --hotkey=<launcher|id>:<atajo>` guarda un atajo en la instancia en marcha por el mismo camino que el grabador, y `ZAPDOS_SYMBOLIC_HOTKEYS=<json>` sustituye los atajos del sistema (`com.apple.symbolichotkeys`) por un fixture: el script nunca toca los ajustes reales. Comprueba: el atajo nuevo se aplica al instante y se registra una sola vez (el watcher no lo repite), `commands.toml` conserva comentarios (también el de línea), sin modificador / ⌘Q / duplicado se rechazan sin escribir, ⌃⌥Space ocupado por el sistema revierte con el motivo y pone el icono en `attention` («Atajo ⌃⌥Space en uso por otra app»), ⌘Space con Spotlight activo pide la guía y sin Spotlight se registra, y un arranque con el atajo del launcher en conflicto abre Ajustes con el grabador enfocado.
+
+Las reglas y la edición del TOML tienen tests (`cargo test -p zapdos hotkey`, `cargo test -p zapdos-core config`), y la traducción de teclas `pnpm --dir app/ui test`.
+
+Limitación: macOS deja registrar un atajo que ya usa otra app (`RegisterEventHotKey` no falla), así que «en uso por otra aplicación» solo se detecta para los atajos del sistema conocidos (Spotlight y cambio de fuente de entrada) o si el registro devuelve error.
+
+Manual (sin script):
+
+- Ajustes («Ajustes…» del menú o ⌘, en el launcher) → clic en un atajo → pulsar la combinación: se ve con ⌃⌥⇧⌘ y el atajo nuevo funciona sin reiniciar.
+- Con Spotlight activo, «Usar ⌘Space» muestra la guía y «Abrir ajustes de Teclado» abre System Settings → Keyboard. Tras desactivar Spotlight, «Usar ⌘Space» lo guarda y ⌘Space abre el launcher.
+- Pulsar ⌘Q mientras graba: comprobar que no cierra Zapdos (el menú por defecto de Tauri podría atraparlo antes que el WebView).

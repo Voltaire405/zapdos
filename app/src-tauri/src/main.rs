@@ -3,6 +3,7 @@
 //! La Invocación vive en `zapdos-core`; aquí solo se conectan Tauri y los puertos de macOS.
 //! El WebView solo recibe eventos `invocation://*`: ni keys ni HTTP.
 
+mod hotkey;
 mod tray;
 
 #[cfg(target_os = "macos")]
@@ -20,6 +21,7 @@ mod app {
     }
 
     mod launcher;
+    mod recorder;
     mod status_icon;
 
     use std::path::PathBuf;
@@ -67,6 +69,18 @@ mod app {
                         .run_on_main_thread(move || status_icon::on_menu(&app, &id));
                     return;
                 }
+                // Solo en depuración: `zapdos --hotkey=<launcher|id>:<atajo>` guarda un atajo
+                // como el grabador (e2e).
+                let hotkey = argv.iter().find_map(|a| a.strip_prefix("--hotkey="));
+                if let (true, Some((target, hotkey))) = (
+                    cfg!(debug_assertions),
+                    hotkey.and_then(|h| h.split_once(':')),
+                ) {
+                    let (app, target, hotkey) =
+                        (app.clone(), target.to_string(), hotkey.to_string());
+                    std::thread::spawn(move || recorder::apply(&app, &target, &hotkey));
+                    return;
+                }
                 eprintln!("zapdos: ya hay una instancia en marcha");
             }))
             .plugin(tauri_plugin_global_shortcut::Builder::new().build())
@@ -86,7 +100,11 @@ mod app {
                 launcher::search,
                 launcher::launch,
                 launcher::close_launcher,
-                launcher::open_settings
+                launcher::open_settings,
+                recorder::hotkeys,
+                recorder::save_hotkey,
+                recorder::record,
+                recorder::open_keyboard_settings
             ])
             .setup(|app| {
                 app.set_activation_policy(tauri::ActivationPolicy::Accessory);
@@ -155,7 +173,7 @@ mod app {
             Ok(true) => {
                 let config = live.current.clone().expect("recién cargada");
                 status_icon::loaded(app, &config);
-                if !status_icon::paused(app) {
+                if !status_icon::paused(app) && !recorder::recording() {
                     let _ = app.global_shortcut().unregister_all();
                     register_commands(app, config);
                 }
@@ -203,6 +221,7 @@ mod app {
                 Err(e) => eprintln!("zapdos: no se pudo registrar `{hotkey}` de `{id}`: {e}"),
             }
         }
+        recorder::audit(app, &config);
     }
 
     /// Reabre la vista de resultado si hay una Invocación pendiente o en vuelo; `false` si no.
