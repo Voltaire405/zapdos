@@ -211,10 +211,7 @@ fn pick_and_run(
         streaming,
         actions,
     };
-    super::status_icon::update(app, |m| {
-        m.used(&id, &command.title);
-        m.running = Some(command.title.clone());
-    });
+    super::status_icon::update(app, |m| m.used(&id, &command.title));
     let r = launch.run(command, argument, &*llm, cancel, RESTORE_DELAY, &mut ui);
     super::status_icon::update(app, |m| m.running = None);
     if r.outcome == Outcome::NoInput {

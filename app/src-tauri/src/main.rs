@@ -256,10 +256,7 @@ mod app {
         REOPENED.store(false, Ordering::Relaxed);
         let command = &config.commands[index];
         let title = command.title.clone();
-        status_icon::update(app, |m| {
-            m.used(command.id.get_ref(), &title);
-            m.running = Some(title.clone());
-        });
+        status_icon::update(app, |m| m.used(command.id.get_ref(), &title));
         let app = app.clone();
         std::thread::spawn(move || {
             let live = app.state::<Live>();
@@ -366,6 +363,8 @@ mod app {
     impl Ui for WindowUi {
         fn show(&mut self) {
             self.streaming.store(true, Ordering::Relaxed);
+            let title = self.title.clone();
+            status_icon::update(&self.app, move |m| m.stream(&title, true));
             let _ = self.window.emit("invocation://start", &self.title);
             place_in_upper_third(&self.window);
             let _ = self.app.show();
@@ -380,6 +379,8 @@ mod app {
         fn decide(&mut self, _: &str) -> Action {
             // Ya no está en vuelo: un atajo de comando descarta este resultado pendiente.
             self.streaming.store(false, Ordering::Relaxed);
+            let title = self.title.clone();
+            status_icon::update(&self.app, move |m| m.stream(&title, false));
             let _ = self.window.emit("invocation://done", ());
             eprintln!("zapdos: resultado listo");
             // Los comandos `primary`/`cancel` ya ocultaron la ventana.
