@@ -3,6 +3,31 @@
 use serde_json::{Value, json};
 use std::io::BufRead;
 
+pub mod anthropic;
+
+use crate::config::{Provider, ProviderKind};
+
+/// Crea el adapter de un proveedor. Si requiere key y no la hay, falla sin tocar la red.
+pub fn connect(
+    provider: &Provider,
+    key: Option<String>,
+) -> Result<Box<dyn LlmProvider + Send + Sync>, String> {
+    let key = key.filter(|_| provider.requires_key);
+    if provider.requires_key && key.is_none() {
+        return Err(format!(
+            "el proveedor `{}` requiere una API key y no hay ninguna en el llavero",
+            provider.id.get_ref()
+        ));
+    }
+    Ok(match provider.kind {
+        ProviderKind::OpenaiCompat => Box::new(OpenAiCompat::new(&provider.base_url, key)),
+        ProviderKind::Anthropic => Box::new(anthropic::Anthropic::new(
+            &provider.base_url,
+            key.unwrap_or_default(),
+        )),
+    })
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct ChatRequest<'a> {
     pub model: &'a str,
