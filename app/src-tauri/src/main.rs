@@ -7,24 +7,23 @@
 mod app {
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Arc, Mutex, mpsc};
+    use std::sync::{Arc, mpsc};
     use tauri::menu::{Menu, MenuItem};
     use tauri::tray::TrayIconBuilder;
-    use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewWindow};
+    use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewWindow, WindowEvent};
     use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
     use tauri_plugin_notification::NotificationExt;
     use zapdos_core::config::{Command, Config};
+    use zapdos_core::live::Live;
     use zapdos_core::llm::{LlmProvider, connect};
-    use zapdos_core::ports::Permissions;
-    use zapdos_core::spike::{Action, Outcome, Ports, RESTORE_DELAY, Ui, invoke};
+    use zapdos_core::ports::{Destination, FocusTracker, Permissions};
+    use zapdos_core::spike::{
+        Action, FOCUS_POLL, FOCUS_TIMEOUT, Outcome, Ports, RESTORE_DELAY, Ui, invoke,
+    };
     use zapdos_platform::macos::{MacOs, float_over_fullscreen};
 
     /// Variable de entorno con la ruta de `commands.toml` (pruebas); si no, `app_config_dir`.
     const CONFIG_ENV: &str = "ZAPDOS_CONFIG";
-
-    /// La Invocación actual: su cancelación y el canal por el que llega la acción del usuario.
-    #[derive(Default)]
-    struct Current(Mutex<Option<(Arc<AtomicBool>, mpsc::Sender<Action>)>>);
 
     pub fn run() {
         tauri::Builder::default()
@@ -34,13 +33,23 @@ mod app {
             }))
             .plugin(tauri_plugin_global_shortcut::Builder::new().build())
             .plugin(tauri_plugin_notification::init())
-            .manage(Current::default())
-            .invoke_handler(tauri::generate_handler![primary, cancel])
+            .manage(Live::default())
+            .invoke_handler(tauri::generate_handler![primary, cancel, menu])
             .setup(|app| {
                 app.set_activation_policy(tauri::ActivationPolicy::Accessory);
                 let window = app.get_webview_window("main").expect("ventana main");
                 // SAFETY: `setup` corre en el hilo principal y la ventana existe.
                 unsafe { float_over_fullscreen(window.ns_window()?) };
+                // Clic fuera: se oculta sin cancelar; el resultado queda pendiente (ADR-0001).
+                let blurred = window.clone();
+                window.on_window_event(move |e| {
+                    if let WindowEvent::Focused(false) = e
+                        && blurred.is_visible().unwrap_or(false)
+                    {
+                        eprintln!("zapdos: ventana oculta al perder el foco");
+                        let _ = blurred.hide();
+                    }
+                });
                 let quit = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
                 TrayIconBuilder::new()
                     .icon(app.default_window_icon().expect("icono").clone())
@@ -88,6 +97,7 @@ mod app {
             }
         };
         eprintln!("zapdos: configuración {}", path.display());
+        register_launcher(app, &config);
         for (i, command) in config.commands.iter().enumerate() {
             let Some(hotkey) = &command.hotkey else {
                 continue;
@@ -115,21 +125,91 @@ mod app {
         }
     }
 
-    /// Arranca una Invocación en otro hilo: el guard del clipboard duerme y el stream
-    /// bloquea, y el hilo principal debe seguir atendiendo la ventana.
-    fn start(app: &AppHandle, config: Arc<Config>, index: usize) {
-        let state = app.state::<Current>();
-        let mut current = state.0.lock().unwrap();
-        if current.is_some() {
-            return notify(app, "Ya hay una invocación en curso");
+    /// El atajo del launcher reabre el resultado pendiente o en vuelo.
+    // ponytail: solo reabre; ticket 10 abre aquí el launcher cuando `reopen` da `false`.
+    fn register_launcher(app: &AppHandle, config: &Config) {
+        let launcher = &config.launcher;
+        let hotkey = launcher
+            .hotkey_macos
+            .as_deref()
+            .or(launcher.hotkey.as_deref())
+            .unwrap_or("Alt+Space");
+        let registered = hotkey
+            .parse::<Shortcut>()
+            .map_err(|e| e.to_string())
+            .and_then(|s| {
+                app.global_shortcut()
+                    .on_shortcut(s, |app, _, e| {
+                        if e.state == ShortcutState::Pressed {
+                            reopen(app);
+                        }
+                    })
+                    .map_err(|e| e.to_string())
+            });
+        match registered {
+            Ok(()) => eprintln!("zapdos: atajo {hotkey} → launcher"),
+            Err(e) => eprintln!("zapdos: no se pudo registrar el launcher `{hotkey}`: {e}"),
         }
-        let cancel = Arc::new(AtomicBool::new(false));
-        let (tx, rx) = mpsc::channel();
-        *current = Some((cancel.clone(), tx));
+    }
+
+    /// Reabre la vista de resultado si hay una Invocación pendiente o en vuelo; `false` si no.
+    /// Captura antes de mostrar: Enter pegará en la app activa en este momento.
+    pub fn reopen(app: &AppHandle) -> bool {
+        let live = app.state::<Live>();
+        if !live.is_live() {
+            return false;
+        }
+        if let Some(d) = MacOs
+            .capture()
+            .filter(|d| d.pid != std::process::id() as i32)
+        {
+            live.send(Action::Retarget(d));
+        }
+        eprintln!("zapdos: resultado reabierto");
+        // Sin `invocation://start`: la vista conserva el texto mientras está oculta.
+        let window = app.get_webview_window("main").expect("ventana main");
+        place_in_upper_third(&window);
+        let _ = app.show();
+        let _ = window.show();
+        let _ = window.set_focus();
+        true
+    }
+
+    /// La app activa es Zapdos.
+    fn is_own(d: Option<Destination>) -> bool {
+        d.is_some_and(|d| d.pid == std::process::id() as i32)
+    }
+
+    /// Arranca una Invocación en otro hilo: el guard del clipboard duerme y el stream
+    /// bloquea, y el hilo principal debe seguir atendiendo la ventana. En vuelo, el atajo
+    /// se ignora con aviso; con un resultado pendiente, lo descarta.
+    fn start(app: &AppHandle, config: Arc<Config>, index: usize) {
+        let Some(ticket) = app.state::<Live>().begin() else {
+            eprintln!("zapdos: atajo ignorado: hay un stream en vuelo");
+            return notify(app, "Ya hay una invocación en curso");
+        };
         let app = app.clone();
         std::thread::spawn(move || {
-            run_invocation(&app, &config.commands[index], &config, &cancel, rx);
-            *app.state::<Current>().0.lock().unwrap() = None;
+            let live = app.state::<Live>();
+            // La anterior termina de restaurar el clipboard antes de capturar.
+            let _turn = live.turn();
+            // Con la vista al frente, el destino es la app de debajo: se oculta y se espera.
+            if is_own(MacOs.capture()) {
+                hide(&app);
+                let t = std::time::Instant::now();
+                while is_own(MacOs.capture()) && t.elapsed() < FOCUS_TIMEOUT {
+                    std::thread::sleep(FOCUS_POLL);
+                }
+            }
+            run_invocation(
+                &app,
+                &config.commands[index],
+                &config,
+                ticket.cancel.clone(),
+                ticket.streaming.clone(),
+                ticket.actions,
+            );
+            live.end(ticket.id);
         });
     }
 
@@ -137,7 +217,8 @@ mod app {
         app: &AppHandle,
         command: &Command,
         config: &Config,
-        cancel: &AtomicBool,
+        cancel: Arc<AtomicBool>,
+        streaming: Arc<AtomicBool>,
         actions: mpsc::Receiver<Action>,
     ) {
         // La key se lee antes de capturar: el diálogo del llavero robaría el foco al destino.
@@ -153,6 +234,7 @@ mod app {
             app: app.clone(),
             window: window.clone(),
             title: command.title.clone(),
+            streaming,
             actions,
         };
         let ports = Ports {
@@ -161,13 +243,14 @@ mod app {
             clipboard: &MacOs,
             keyboard: &MacOs,
         };
-        let report = invoke(&ports, command, &*llm, cancel, RESTORE_DELAY, &mut ui);
+        let report = invoke(&ports, command, &*llm, &cancel, RESTORE_DELAY, &mut ui);
         eprintln!("zapdos: {report}");
         match &report.outcome {
             Outcome::NoInput => notify(app, "No hay texto seleccionado"),
             Outcome::Copied | Outcome::CopiedFocusLost => {
                 notify(app, "Resultado copiado al portapapeles")
             }
+            Outcome::InputCopied => notify(app, "Entrada copiada al portapapeles"),
             // La vista sigue abierta con el error hasta Esc.
             Outcome::LlmFailed(e) => {
                 let _ = window.emit("invocation://error", e);
@@ -204,11 +287,13 @@ mod app {
         app: AppHandle,
         window: WebviewWindow,
         title: String,
+        streaming: Arc<AtomicBool>,
         actions: mpsc::Receiver<Action>,
     }
 
     impl Ui for WindowUi {
         fn show(&mut self) {
+            self.streaming.store(true, Ordering::Relaxed);
             let _ = self.window.emit("invocation://start", &self.title);
             place_in_upper_third(&self.window);
             let _ = self.app.show();
@@ -221,6 +306,8 @@ mod app {
         }
 
         fn decide(&mut self, _: &str) -> Action {
+            // Ya no está en vuelo: un atajo de comando descarta este resultado pendiente.
+            self.streaming.store(false, Ordering::Relaxed);
             let _ = self.window.emit("invocation://done", ());
             eprintln!("zapdos: resultado listo");
             // Los comandos `primary`/`cancel` ya ocultaron la ventana.
@@ -249,27 +336,36 @@ mod app {
         let _ = app.hide();
     }
 
-    fn send(state: &Current, action: Action) {
-        if let Some((cancel, tx)) = &*state.0.lock().unwrap() {
-            if action == Action::Cancel {
-                cancel.store(true, Ordering::Relaxed);
-            }
-            let _ = tx.send(action);
-        }
-    }
-
     /// Enter: la acción primaria. La ventana se oculta antes de devolver el foco al destino.
     #[tauri::command]
-    fn primary(app: AppHandle, state: tauri::State<Current>) {
+    fn primary(app: AppHandle, live: tauri::State<Live>) {
         hide(&app);
-        send(&state, Action::Primary);
+        live.send(Action::Primary);
     }
 
     /// Esc: cancela el stream o descarta el resultado sin tocar nada.
     #[tauri::command]
-    fn cancel(app: AppHandle, state: tauri::State<Current>) {
+    fn cancel(app: AppHandle, live: tauri::State<Live>) {
         hide(&app);
-        send(&state, Action::Cancel);
+        live.send(Action::Cancel);
+    }
+
+    /// Menú de acciones (⌘K). Retry deja la ventana abierta con el nuevo stream.
+    #[tauri::command]
+    fn menu(app: AppHandle, live: tauri::State<Live>, action: &str) -> Result<(), String> {
+        let action = match action {
+            "paste" => Action::Paste,
+            "copy_response" => Action::CopyResponse,
+            "copy_input" => Action::CopyInput,
+            "retry" => Action::Retry,
+            other => return Err(format!("acción desconocida: {other}")),
+        };
+        eprintln!("zapdos: menú {action:?}");
+        if action != Action::Retry {
+            hide(&app);
+        }
+        live.send(action);
+        Ok(())
     }
 
     fn notify(app: &AppHandle, body: &str) {
