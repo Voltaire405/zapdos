@@ -331,17 +331,35 @@ pub fn set_hotkey(src: &str, command: Option<&str>, hotkey: &str) -> Result<Stri
         (None, true) => "hotkey_macos",
         _ => "hotkey",
     };
-    match table.get_mut(key).and_then(Item::as_value_mut) {
+    set_value(table, key, Value::from(hotkey));
+    Ok(doc.to_string())
+}
+
+/// Escribe `[tray] visible` sin tocar comentarios ni formato (Ajustes → General).
+pub fn set_status_icon_visible(src: &str, visible: bool) -> Result<String, String> {
+    use toml_edit::{DocumentMut, Item, Table, Value};
+    let mut doc: DocumentMut = src.parse().map_err(|e| format!("{e}"))?;
+    let table = doc
+        .entry("tray")
+        .or_insert(Item::Table(Table::new()))
+        .as_table_like_mut()
+        .ok_or("`tray` no es una tabla")?;
+    set_value(table, "visible", Value::from(visible));
+    Ok(doc.to_string())
+}
+
+/// Cambia el valor de `key` conservando su comentario de línea, o lo añade al final.
+fn set_value(table: &mut dyn toml_edit::TableLike, key: &str, new: toml_edit::Value) {
+    match table.get_mut(key).and_then(toml_edit::Item::as_value_mut) {
         Some(value) => {
             let decor = value.decor().clone();
-            *value = Value::from(hotkey);
+            *value = new;
             *value.decor_mut() = decor;
         }
         None => {
-            table.insert(key, toml_edit::value(hotkey));
+            table.insert(key, toml_edit::Item::Value(new));
         }
     }
-    Ok(doc.to_string())
 }
 
 /// Textos de cada fuente capturados para una Invocación.
@@ -458,6 +476,16 @@ mod tests {
             "la recarga siguiente no ve cambios"
         );
         std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn mostrar_el_icono_escribe_tray_visible_conservando_el_formato() {
+        let src = format!("{COMMENTED}\n[tray]\nvisible = true  # sí\n");
+        let out = set_status_icon_visible(&src, false).unwrap();
+        assert_eq!(out, src.replace("visible = true  #", "visible = false  #"));
+        let added = set_status_icon_visible(COMMENTED, false).unwrap();
+        assert!(added.starts_with(COMMENTED), "{added}");
+        assert!(added.ends_with("[tray]\nvisible = false\n"), "{added}");
     }
 
     const COMMENTED: &str = r#"# Mis atajos

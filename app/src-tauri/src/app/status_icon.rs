@@ -378,13 +378,8 @@ pub fn on_menu(app: &AppHandle, id: &str) {
             }
         }
         "autostart" => {
-            let auto = app.autolaunch();
-            let _ = match auto.is_enabled().unwrap_or(false) {
-                true => auto.disable(),
-                false => auto.enable(),
-            };
-            let on = auto.is_enabled().unwrap_or(false);
-            update(app, |m| m.autostart = on);
+            let on = app.autolaunch().is_enabled().unwrap_or(false);
+            set_autostart(app, !on);
         }
         "quit" => quit(app),
         _ => {
@@ -396,6 +391,17 @@ pub fn on_menu(app: &AppHandle, id: &str) {
             }
         }
     }
+}
+
+/// «Iniciar con la sesión», desde el menú o desde Ajustes: aplica y refleja en los dos el
+/// estado real del LaunchAgent.
+pub fn set_autostart(app: &AppHandle, on: bool) -> bool {
+    let auto = app.autolaunch();
+    let _ = if on { auto.enable() } else { auto.disable() };
+    let on = auto.is_enabled().unwrap_or(false);
+    update(app, |m| m.autostart = on);
+    super::settings::refresh(app);
+    on
 }
 
 /// Salir: desregistra los atajos, cancela la Invocación en vuelo y espera a que su guard

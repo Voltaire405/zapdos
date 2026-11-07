@@ -239,6 +239,31 @@ pgrep -xq "System Settings" && opened=sí || opened=no
 row "Onboarding: botón al panel" "$([[ -n "$line" && $opened == sí ]] && echo ✅ || echo ❌)" "Privacy_Accessibility; Ajustes del Sistema abierto: $opened"
 ((was_open)) || pkill -x "System Settings" 2>/dev/null || true
 
+say "Ajustes → General: barra de menús e inicio con la sesión"
+n=$(lines); settings visible:0
+line=$(wait_log "$n" 'estado=idle visible=false' 50)
+grep -q '^visible = false$' "$TOML" && [[ -n "$line" ]] \
+  && row "General: ocultar el icono" "✅" "[tray] visible = false escrito y aplicado" || row "General: ocultar el icono" "❌" "${line:-$(last_icono)}; $(grep -n '^visible' "$TOML")"
+n=$(lines); echo 0 > "$AX"
+line=$(wait_log "$n" 'estado=attention visible=true' 60)
+row "General: visible en attention" "$([[ -n "$line" ]] && echo ✅ || echo ❌)" "${line:-$(last_icono)}"
+n=$(lines); echo 1 > "$AX"; wait_log "$n" 'estado=idle visible=false' 60 >/dev/null
+n=$(lines); settings visible:1
+line=$(wait_log "$n" 'estado=idle visible=true' 50)
+grep -q '^visible = true$' "$TOML" && [[ -n "$line" ]] \
+  && row "General: mostrar el icono" "✅" "[tray] visible = true" || row "General: mostrar el icono" "❌" "${line:-$(last_icono)}"
+ls ~/Library/LaunchAgents > "$OUT/agents-antes.txt" 2>/dev/null || true
+n=$(lines); settings autostart:1
+line=$(wait_log "$n" '[x] Iniciar con la sesión' 50)
+agent=$(ls ~/Library/LaunchAgents 2>/dev/null | grep -vxF -f "$OUT/agents-antes.txt" || true)
+pay=$(wait_log "$n" '"autostart":true' 50)
+[[ -n "$line" && -n "$agent" && -n "$pay" ]] && row "General: autostart → menú" "✅" "LaunchAgent $agent; menú y Ajustes marcados" \
+  || row "General: autostart → menú" "❌" "${line:-menú sin marcar}; agente ${agent:-ninguno}; ${pay:-Ajustes sin refrescar}"
+n=$(lines); click autostart
+pay=$(wait_log "$n" '"autostart":false' 50)
+[[ -n "$pay" && ! -e ~/Library/LaunchAgents/$agent ]] && row "Menú: autostart → Ajustes" "✅" "desmarcado en los dos; LaunchAgent borrado" \
+  || row "Menú: autostart → Ajustes" "❌" "${pay:-Ajustes sin refrescar}"
+
 say "Arranque sin permiso: onboarding"
 stop_app; echo 0 > "$AX"; n=$(lines); launch
 line=$(wait_log "$n" 'ajustes abiertos sección=permisos' 100)
