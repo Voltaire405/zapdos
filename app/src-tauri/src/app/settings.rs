@@ -2,8 +2,8 @@
 //! Invocación y el permiso de Accesibilidad. El WebView manda una key para guardarla, pero
 //! nunca la recibe: solo `has_key`.
 
-use super::status_icon::{self, Tray};
-use super::{config_path, hide};
+use super::status_icon;
+use super::{config_path, current_config, hide};
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -67,8 +67,7 @@ struct ProviderRow {
 
 /// La última configuración válida, si tiene el proveedor `id`.
 fn with_provider(app: &AppHandle, id: &str) -> Result<Arc<Config>, String> {
-    let config = app.state::<Tray>().config.lock().unwrap().clone();
-    config
+    current_config(app)
         .filter(|c| c.provider(id).is_some())
         .ok_or_else(|| format!("no hay ningún proveedor `{id}` en commands.toml"))
 }
@@ -82,8 +81,7 @@ fn trusted() -> bool {
 
 #[tauri::command]
 pub fn settings_state(app: AppHandle) -> View {
-    let config = app.state::<Tray>().config.lock().unwrap().clone();
-    let providers = config.map_or_else(Vec::new, |c| {
+    let providers = current_config(&app).map_or_else(Vec::new, |c| {
         c.providers
             .iter()
             .map(|p| ProviderRow {

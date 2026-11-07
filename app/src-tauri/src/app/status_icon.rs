@@ -1,8 +1,9 @@
 //! El icono de estado en la barra de menús: aplica el `tray::Model` a la bandeja de Tauri y
 //! atiende su menú. Se crea una vez; después solo cambian icono, tooltip, menú y visibilidad.
 
-use super::{CONFIG_INVALID, hide, register_commands, start};
+use super::{CONFIG_INVALID, QUITTING, current_config, hide, rearm_shortcuts, start};
 use crate::tray::{Kind, Model, Status, config_alert, dump};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::image::Image;
@@ -10,21 +11,19 @@ use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Listener, Manager};
 use tauri_plugin_autostart::ManagerExt;
-use tauri_plugin_global_shortcut::GlobalShortcutExt;
 use tauri_plugin_opener::OpenerExt;
-use zapdos_core::config::{Config, LiveConfig};
+use zapdos_core::config::Config;
+use zapdos_core::in_flight::InFlight;
 use zapdos_core::invocation::Action;
-use zapdos_core::live::Live;
 
 const ID: &str = "zapdos";
 
-/// El modelo del icono y la última configuración válida (para pausar y lanzar recientes).
+/// El modelo del icono.
 #[derive(Default)]
 pub struct Tray {
     model: Mutex<Model>,
     /// El último modelo dibujado (solo en el hilo principal): sin cambios no se redibuja.
     drawn: Mutex<Option<Model>>,
-    pub config: Mutex<Option<Arc<Config>>>,
 }
 
 /// Crea el icono en `idle`. Va en `setup()`, antes de registrar los atajos.
@@ -80,9 +79,8 @@ pub fn paused(app: &AppHandle) -> bool {
     app.state::<Tray>().model.lock().unwrap().paused
 }
 
-/// Registra la configuración recién cargada como la última válida.
+/// Refleja la configuración recién cargada: atajo del launcher, visibilidad y sin aviso.
 pub fn loaded(app: &AppHandle, config: &Arc<Config>) {
-    *app.state::<Tray>().config.lock().unwrap() = Some(config.clone());
     let hotkey = config.launcher.effective_hotkey().to_string();
     update(app, |m| {
         m.launcher_hotkey = Some(hotkey);
@@ -172,7 +170,7 @@ fn apply(app: &AppHandle, model: &Model) -> tauri::Result<()> {
 /// Un clic en el menú (o `--tray=<id>` en una segunda instancia de depuración).
 pub fn on_menu(app: &AppHandle, id: &str) {
     eprintln!("zapdos: menú {id}");
-    let config = app.state::<Tray>().config.lock().unwrap().clone();
+    let config = current_config(app);
     match id {
         "launcher" => {
             if let Some(config) = config {
@@ -182,24 +180,17 @@ pub fn on_menu(app: &AppHandle, id: &str) {
         "settings" => super::settings::open(app, None),
         "cancel" => {
             hide(app);
-            app.state::<Live>().send(Action::Cancel);
+            app.state::<InFlight>().send(Action::Cancel);
         }
         "pause" => {
             let pause = !paused(app);
             if pause {
-                let _ = app.global_shortcut().unregister_all();
                 eprintln!("zapdos: atajos en pausa");
             }
             update(app, |m| m.paused = pause);
-            if let (false, Some(config)) = (pause, &config) {
-                register_commands(app, config.clone());
-            }
+            rearm_shortcuts(app);
         }
-        "reload" => {
-            if let Some(live) = app.try_state::<Arc<Mutex<LiveConfig>>>() {
-                super::reload(app, &mut live.lock().unwrap());
-            }
-        }
+        "reload" => super::request_reload(app),
         "open-config" => {
             if let Some(path) = super::config_path(app)
                 && let Err(e) = app.opener().open_path(path.to_string_lossy(), None::<&str>)
@@ -231,13 +222,14 @@ pub fn on_menu(app: &AppHandle, id: &str) {
 /// Salir: desregistra los atajos, cancela la Invocación en vuelo y espera a que su guard
 /// restaure el clipboard. Espera en otro hilo: la Invocación necesita el principal.
 fn quit(app: &AppHandle) {
-    let _ = app.global_shortcut().unregister_all();
+    QUITTING.store(true, Ordering::Relaxed);
+    rearm_shortcuts(app);
     super::launcher::close_launcher(app.clone(), app.state());
-    app.state::<Live>().send(Action::Cancel);
+    app.state::<InFlight>().send(Action::Cancel);
     let app = app.clone();
     std::thread::spawn(move || {
         let deadline = Instant::now() + Duration::from_secs(5);
-        while app.state::<Live>().is_live() && Instant::now() < deadline {
+        while app.state::<InFlight>().is_live() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(20));
         }
         app.exit(0);

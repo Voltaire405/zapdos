@@ -1,4 +1,4 @@
-//! La única Invocación viva: en vuelo (stream activo) o con su resultado pendiente.
+//! La única Invocación viva (`InFlight`): en vuelo (stream activo) o con su resultado pendiente.
 //! Un atajo de comando en vuelo se ignora; con un resultado pendiente, lo descarta.
 
 use crate::invocation::Action;
@@ -22,7 +22,7 @@ struct Slot {
 }
 
 #[derive(Default)]
-pub struct Live {
+pub struct InFlight {
     slot: Mutex<Option<Slot>>,
     next_id: Mutex<u64>,
     /// Lo toma cada hilo durante toda su Invocación: la siguiente no captura hasta que la
@@ -30,7 +30,7 @@ pub struct Live {
     turn: Mutex<()>,
 }
 
-impl Live {
+impl InFlight {
     /// Atajo de comando: `None` si hay un stream en vuelo. Si hay un resultado pendiente,
     /// lo descarta y lo reemplaza.
     pub fn begin(&self) -> Option<Ticket> {
@@ -67,13 +67,13 @@ impl Live {
     /// `Cancel` también corta el stream.
     pub fn send(&self, action: Action) -> bool {
         let slot = self.slot();
-        let Some(live) = &*slot else {
+        let Some(current) = &*slot else {
             return false;
         };
         if action == Action::Cancel {
-            live.cancel.store(true, Ordering::Relaxed);
+            current.cancel.store(true, Ordering::Relaxed);
         }
-        live.tx.send(action).is_ok()
+        current.tx.send(action).is_ok()
     }
 
     /// Hay una Invocación en vuelo o con resultado pendiente.
@@ -112,26 +112,26 @@ mod tests {
 
     #[test]
     fn un_atajo_de_comando_en_vuelo_se_ignora() {
-        let live = Live::default();
-        let a = live.begin().unwrap();
-        assert!(live.begin().is_none());
+        let in_flight = InFlight::default();
+        let a = in_flight.begin().unwrap();
+        assert!(in_flight.begin().is_none());
         assert!(!a.cancel.load(Ordering::Relaxed));
         assert!(a.actions.try_recv().is_err());
     }
 
     #[test]
     fn la_siguiente_invocacion_descarta_el_resultado_pendiente() {
-        let live = Live::default();
-        let a = live.begin().unwrap();
+        let in_flight = InFlight::default();
+        let a = in_flight.begin().unwrap();
         a.streaming.store(false, Ordering::Relaxed); // resultado listo, pendiente
-        let b = live.begin().unwrap();
+        let b = in_flight.begin().unwrap();
         assert_eq!(a.actions.try_recv(), Ok(Action::Cancel));
         assert!(a.cancel.load(Ordering::Relaxed));
         // El hilo viejo termina después: no libera el hueco de la nueva.
-        live.end(a.id);
-        assert!(live.send(Action::Primary));
+        in_flight.end(a.id);
+        assert!(in_flight.send(Action::Primary));
         assert_eq!(b.actions.try_recv(), Ok(Action::Primary));
-        live.end(b.id);
-        assert!(!live.is_live());
+        in_flight.end(b.id);
+        assert!(!in_flight.is_live());
     }
 }

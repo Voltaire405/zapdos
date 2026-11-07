@@ -2,16 +2,16 @@
 //! comprobación de conflictos tras cada carga de `commands.toml`. Las reglas viven en
 //! `crate::hotkey`; la escritura que conserva el formato, en `zapdos_core::config`.
 
-use super::{config_path, reload, status_icon};
+use super::{applied, current_config, rearm_shortcuts, status_icon};
 use crate::hotkey::{Verdict, check, system_hotkeys};
 use crate::tray::symbols;
 use serde::Serialize;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Manager, WindowEvent};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 use tauri_plugin_opener::OpenerExt;
-use zapdos_core::config::{Config, LiveConfig, set_hotkey};
+use zapdos_core::config::{Config, ConfigHandle, set_hotkey};
 
 /// El grabador tiene el foco: los atajos globales están desregistrados para que la
 /// combinación llegue al WebView (y la recarga no los vuelve a registrar).
@@ -118,11 +118,7 @@ pub fn apply(app: &AppHandle, target: &str, hotkey: &str) -> Applied {
         eprintln!("zapdos: atajo {target} = {hotkey}: {status} {message}");
         Applied { status, message }
     };
-    let state = app.state::<Arc<Mutex<LiveConfig>>>();
-    // Bajo el lock del sondeo: el watcher no ve el archivo a medias y, tras `reload`, su
-    // siguiente lectura no encuentra cambios (no registra dos veces).
-    let mut live = state.lock().unwrap();
-    let (Some(config), Some(path)) = (live.current.clone(), config_path(app)) else {
+    let Some(config) = current_config(app) else {
         return result("rejected", "No hay una configuración válida".into());
     };
     let command = (target != LAUNCHER).then_some(target);
@@ -167,15 +163,19 @@ pub fn apply(app: &AppHandle, target: &str, hotkey: &str) -> Applied {
         );
     }
     let _ = shortcuts.unregister(shortcut);
-    let written = std::fs::read_to_string(&path)
-        .map_err(|e| e.to_string())
-        .and_then(|src| set_hotkey(&src, command, hotkey))
-        .and_then(|out| std::fs::write(&path, out).map_err(|e| e.to_string()));
-    if let Err(e) = written {
-        return result("rejected", format!("No se pudo guardar commands.toml: {e}"));
-    }
+    // `edit` escribe y recarga bajo el lock del sondeo: el watcher no ve el archivo a medias
+    // ni vuelve a registrar. Los atajos se rearman ya sin el lock.
+    let written = app
+        .state::<ConfigHandle>()
+        .edit(|src| set_hotkey(src, command, hotkey));
+    let config = match written {
+        Ok(config) => config,
+        Err(e) => return result("rejected", format!("No se pudo guardar commands.toml: {e}")),
+    };
     status_icon::update(app, |m| m.alert("atajo", None));
-    reload(app, &mut live);
+    if let Some(config) = config {
+        applied(app, &config);
+    }
     result("ok", format!("{} guardado", symbols(hotkey)))
 }
 
@@ -206,9 +206,7 @@ pub fn audit(app: &AppHandle, config: &Config) {
 
 #[tauri::command]
 pub async fn hotkeys(app: AppHandle) -> Vec<Entry> {
-    let state = app.state::<Arc<Mutex<LiveConfig>>>();
-    let config = state.lock().unwrap().current.clone();
-    config.map_or_else(Vec::new, |c| entries(&c))
+    current_config(&app).map_or_else(Vec::new, |c| entries(&c))
 }
 
 #[tauri::command]
@@ -242,16 +240,7 @@ fn set_recording(app: &AppHandle, on: bool) {
         });
     }
     RECORDING.store(on, Ordering::Relaxed);
-    let _ = app.global_shortcut().unregister_all();
-    let config = app
-        .state::<Arc<Mutex<LiveConfig>>>()
-        .lock()
-        .unwrap()
-        .current
-        .clone();
-    if let (false, false, Some(config)) = (on, status_icon::paused(app), config) {
-        super::register_commands(app, config);
-    }
+    rearm_shortcuts(app);
 }
 
 /// System Settings → Keyboard (ahí está «Keyboard Shortcuts… → Spotlight»).

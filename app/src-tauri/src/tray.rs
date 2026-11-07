@@ -45,13 +45,18 @@ impl Model {
         self.visible || self.status() == Status::Attention
     }
 
-    /// `running` solo mientras el stream está activo: un resultado pendiente no está en vuelo.
-    pub fn stream(&mut self, title: &str, active: bool) {
-        self.running = active.then(|| title.to_string());
+    /// Empieza el stream de `title`: `running`.
+    pub fn stream_started(&mut self, title: &str) {
+        self.running = Some(title.to_string());
+    }
+
+    /// El stream terminó: un resultado pendiente ya no está en vuelo.
+    pub fn stream_finished(&mut self) {
+        self.running = None;
     }
 
     /// Un comando recién lanzado pasa al frente de los recientes.
-    pub fn used(&mut self, id: &str, title: &str) {
+    pub fn push_recent(&mut self, id: &str, title: &str) {
         self.recent.retain(|(i, _)| i != id);
         self.recent.insert(0, (id.into(), title.into()));
         self.recent.truncate(5);
@@ -204,10 +209,10 @@ mod tests {
     #[test]
     fn un_resultado_pendiente_terminado_deja_el_icono_en_idle() {
         let mut m = Model::default();
-        m.stream("Corregir", true);
+        m.stream_started("Corregir");
         assert_eq!(m.status(), Status::Running);
         // El stream terminó y el resultado espera a Enter: ya no está en vuelo.
-        m.stream("Corregir", false);
+        m.stream_finished();
         assert_eq!(m.status(), Status::Idle);
         assert_eq!(m.tooltip(), "Zapdos");
     }
@@ -249,7 +254,7 @@ mod tests {
     fn los_recientes_son_cinco_el_ultimo_primero_y_sin_repetir() {
         let mut m = Model::default();
         for id in ["a", "b", "c", "d", "e", "f", "c"] {
-            m.used(id, &id.to_uppercase());
+            m.push_recent(id, &id.to_uppercase());
         }
         let ids: Vec<_> = m.recent.iter().map(|(id, _)| id.as_str()).collect();
         assert_eq!(ids, ["c", "f", "e", "d", "b"]);
@@ -289,8 +294,8 @@ mod tests {
             ..Model::default()
         };
         m.alert("config", Some("Error en commands.toml (línea 3)".into()));
-        m.used("resumir", "Resumir");
-        m.used("corregir", "Corregir");
+        m.push_recent("resumir", "Resumir");
+        m.push_recent("corregir", "Corregir");
         let menu = m.menu();
         assert_eq!(
             dump(&menu),
