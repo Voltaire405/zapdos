@@ -1,0 +1,19 @@
+# 18: Tema grafito translúcido y logo como icono de estado
+
+Parent: `.scratch/zapdos-v1/spec.md`
+
+**What to build:** Zapdos se ve como Raycast y hace juego con su logo (`app/src-tauri/icons/icon.png`: rayo dorado sobre un marco grafito).
+
+- **Material:** el launcher, la vista de resultado y Ajustes son translúcidos con efecto acrílico de macOS (vibrancy, material oscuro tipo HUD), con esquinas redondeadas y sin barra de título. El contenido se ve sobre el desenfoque del escritorio.
+- **Paleta:** oscuro grafito por defecto y único tema por ahora (decisión del 2026-11-07). Fondo grafito semitransparente, texto claro, acento dorado tomado del rayo del logo para la fila seleccionada, el foco, los atajos y los estados activos. Los colores van en variables CSS para poder añadir un tema claro sin rehacer nada.
+- **Icono de estado:** el logo completo, rayo y marco como una sola unidad, es el icono de la barra de menús en color, no como template image. Esto sustituye a las template images monocromas de la spec (§7.2.2) por decisión del usuario. Los cuatro estados se distinguen sobre el logo: `idle` es el logo tal cual; `running` lleva un indicador (punto o anillo dorado); `paused` va atenuado o con una barra diagonal; `attention` lleva un punto de alerta. Tamaño de 18 pt (@1x 18 px, @2x 36 px). Se generan con el script existente (`scripts/iconos-estado.py`) a partir del logo.
+
+**Blocked by:** 17 (panel no activante), simplify de la rama de integración
+
+**Status:** ready-for-agent
+
+- [ ] Launcher, vista de resultado y Ajustes translúcidos con vibrancy oscura; el panel no activante (ticket 17) sigue recibiendo el teclado (`key=true` en el log)
+- [ ] Paleta grafito + acento dorado en variables CSS, aplicada a las tres vistas, con contraste de texto AA
+- [ ] Icono de estado = logo en color en los cuatro estados, distinguibles a 18 pt, en modo claro y oscuro de la barra de menús
+- [ ] `./scripts/e2e-fase2.sh` y `./scripts/e2e-icono.sh` siguen en verde
+- [ ] Captura de pantalla de cada vista guardada para revisión (`screencapture` desde script)
