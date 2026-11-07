@@ -102,6 +102,7 @@ clip_intact() { # nombre
 check_reload() {
   say "Recarga en caliente de commands.toml"
   cp "$TOML" "$OUT/commands.orig.toml"
+  alive() { pgrep -xq zapdos && echo "app viva" || echo "app muerta (¿otro e2e hizo pkill?)"; }
   local loads; loads=$(count "configuración cargada")
   cat >> "$TOML" <<'EOT'
 
@@ -116,7 +117,7 @@ EOT
   if wait_count "configuración cargada" $((loads + 1)) 5 && grep -q "atajo Ctrl+Alt+N → nuevo" "$LOG"; then
     row "Comando nuevo sin reiniciar" "✅" "$(grep 'atajo Ctrl+Alt+N' "$LOG" | tail -1)"
   else
-    row "Comando nuevo sin reiniciar" "❌" "$(tail -1 "$LOG")"
+    row "Comando nuevo sin reiniciar" "❌" "$(alive); $(tail -1 "$LOG")"
   fi
   printf '\n[[command]]\nid = 3\n' >> "$TOML"
   local bad; bad=$(grep -n '^id = 3$' "$TOML" | cut -d: -f1)
@@ -126,11 +127,11 @@ EOT
      && [[ "$(count "configuración cargada")" == "$loads" ]]; then
     row "Archivo inválido" "✅" "$(grep 'se mantiene' "$LOG" | tail -1)"
   else
-    row "Archivo inválido" "❌ (esperaba la línea $bad)" "$(tail -1 "$LOG")"
+    row "Archivo inválido" "❌ (esperaba la línea $bad)" "$(alive); $(tail -1 "$LOG")"
   fi
   cp "$OUT/commands.orig.toml" "$TOML"
   wait_count "configuración cargada" $((loads + 1)) 5 \
-    && row "Vuelta a la config original" "✅" "" || row "Vuelta a la config original" "❌" "$(tail -1 "$LOG")"
+    && row "Vuelta a la config original" "✅" "" || row "Vuelta a la config original" "❌" "$(alive); $(tail -1 "$LOG")"
   local leaks; leaks=$(grep -c -i -E 'sk-ant|hola zapdos|relámpagos' "$FILE_LOG" 2>/dev/null || true)
   if [[ -s "$FILE_LOG" && "${leaks:-0}" == 0 ]]; then
     row "Log rotativo sin textos" "✅" "$FILE_LOG ($(wc -c < "$FILE_LOG" | tr -d ' ') bytes)"
