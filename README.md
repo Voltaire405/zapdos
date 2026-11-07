@@ -28,4 +28,4 @@ Firma el binario después de cada `cargo build`:
 codesign --force --sign "Zapdos Dev" target/debug/zapdos-spike
 ```
 
-Concede Accesibilidad al binario firmado una sola vez, en Ajustes del Sistema → Privacidad y seguridad → Accesibilidad. La primera vez, macOS puede preguntar si `codesign` puede usar la clave: elige **Always Allow**. Mientras lo vuelvas a firmar con «Zapdos Dev» tras cada recompilación, el permiso se mantiene.
+Concede Accesibilidad al binario firmado una sola vez, en **System Settings → Privacy & Security → Accessibility**. La primera vez, macOS puede preguntar si `codesign` puede usar la clave: elige **Always Allow**. Mientras lo vuelvas a firmar con «Zapdos Dev» tras cada recompilación, el permiso se mantiene.

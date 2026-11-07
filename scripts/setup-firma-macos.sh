@@ -245,7 +245,7 @@ stage "Firmar el binario tras cada compilación"
 say "Después de cada \`cargo build\`, firma el binario del spike:"
 printf '\n    %scodesign --force --sign "%s" target/debug/zapdos-spike%s\n\n' "$BOLD" "$IDENTITY" "$RESET"
 note "La primera vez macOS puede preguntar si codesign usa la clave: elige «Always Allow» / «Permitir siempre»."
-note "Concede Accesibilidad una vez (Ajustes del Sistema → Privacidad y seguridad → Accesibilidad);"
+note "Concede Accesibilidad una vez (System Settings → Privacy & Security → Accessibility);"
 note "al recompilar y volver a firmar con la misma identidad, el permiso se conserva."
 pause "Enter para terminar"
 

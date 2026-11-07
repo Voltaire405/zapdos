@@ -12,8 +12,8 @@ fn main() {
         eprintln!("zapdos-spike: permiso de Accesibilidad concedido");
     } else {
         eprintln!(
-            "zapdos-spike: falta el permiso de Accesibilidad. Concédelo en Ajustes del Sistema → \
-             Privacidad y seguridad → Accesibilidad; el atajo no funcionará hasta entonces."
+            "zapdos-spike: falta el permiso de Accesibilidad. Concédelo en System Settings → \
+             Privacy & Security → Accessibility; el atajo no funcionará hasta entonces."
         );
     }
 
