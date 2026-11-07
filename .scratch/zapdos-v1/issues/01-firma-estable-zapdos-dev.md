@@ -12,3 +12,7 @@ Parent: `.scratch/zapdos-v1/spec.md`
 - [ ] `security find-identity -v -p codesigning` lista «Zapdos Dev»
 - [ ] Firmar un binario de prueba con esa identidad, concederle Accesibilidad, recompilarlo y volver a firmarlo conserva el permiso
 - [ ] El procedimiento queda documentado en el README (sección de desarrollo en macOS)
+
+## Comments
+
+Parte de agente hecha (55e4c06, fusionada en f31412c): wizard `scripts/setup-firma-macos.sh` y sección del README. Pendiente del humano: ejecutar el wizard y verificar que el permiso sobrevive a recompilar.

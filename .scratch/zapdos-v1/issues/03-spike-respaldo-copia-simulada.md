@@ -6,10 +6,14 @@ Parent: `.scratch/zapdos-v1/spec.md`
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] Con texto seleccionado en Chrome (textarea y contenteditable) y en VS Code, el atajo lo pasa a mayúsculas
 - [ ] La copia simulada espera a que se suelten los modificadores y hace polling de `change_token` cada ~10 ms con timeout de ~300 ms
 - [ ] Si el token no cambia, se registra «sin selección» y no se pega nada
 - [ ] El log registra la estrategia `copia_simulada` y su latencia
 - [ ] La cadena de estrategias tiene tests en `core` con fakes: AX con texto → no copia; AX vacío → copia simulada; ninguna → sin selección
+
+## Comments
+
+Resuelto en ticket/03-copia-simulada (2dd7e25), fusionado en cec0ccd. Verificado: tests de la cadena de estrategias con fakes. Solo manual: Chrome (textarea/contenteditable) y VS Code — gate 05.
