@@ -2,8 +2,8 @@
 //! elegido sigue en la misma ventana como vista de resultado.
 
 use super::{
-    REOPENED, WindowUi, config_path, hide, llm_for, notify, place_in_upper_third, reopen, report,
-    yield_focus,
+    CACHE, REOPENED, WindowUi, config_path, hide, llm_for, notify, place_in_upper_third, reopen,
+    report, yield_focus,
 };
 use serde::Serialize;
 use std::path::PathBuf;
@@ -19,7 +19,7 @@ use zapdos_core::spike::{Action, Launch, Outcome, Ports, RESTORE_DELAY};
 use zapdos_platform::macos::{MacOs, app_name};
 
 /// Atajo del launcher si `[launcher]` no indica ninguno.
-const DEFAULT_HOTKEY: &str = "Alt+Space";
+pub const DEFAULT_HOTKEY: &str = "Alt+Space";
 
 /// El launcher abierto: lo que necesita la búsqueda y el canal por el que llega la elección
 /// (`None` = cerrar sin ejecutar).
@@ -85,7 +85,7 @@ pub fn register(app: &AppHandle, config: Arc<Config>) {
 
 /// Con la ventana visible la oculta: el launcher se cierra y un resultado queda pendiente.
 /// Si no, reabre el resultado pendiente o en vuelo y, si no lo hay, abre el launcher.
-fn toggle(app: &AppHandle, config: Arc<Config>, pressed: Instant) {
+pub fn toggle(app: &AppHandle, config: Arc<Config>, pressed: Instant) {
     let window = app.get_webview_window("main").expect("ventana main");
     if window.is_visible().unwrap_or(false) {
         close_launcher(app.clone(), app.state());
@@ -140,6 +140,7 @@ fn pick_and_run(
         selection: &MacOs,
         clipboard: &MacOs,
         keyboard: &MacOs,
+        cache: &CACHE,
     };
     let launch = match Launch::begin(&ports) {
         Ok(launch) => launch,
@@ -210,7 +211,12 @@ fn pick_and_run(
         streaming,
         actions,
     };
+    super::status_icon::update(app, |m| {
+        m.used(&id, &command.title);
+        m.running = Some(command.title.clone());
+    });
     let r = launch.run(command, argument, &*llm, cancel, RESTORE_DELAY, &mut ui);
+    super::status_icon::update(app, |m| m.running = None);
     if r.outcome == Outcome::NoInput {
         hide(app); // la vista de resultado nunca llegó a abrirse
     }

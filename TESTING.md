@@ -154,3 +154,34 @@ Pasos manuales, una sola vez:
 - **Notificaciones:** la primera notificación («Resultado copiado al portapapeles») puede pedir permiso.
 
 Manual (sin script): la vista sobre una app en pantalla completa y en el tercio superior del monitor del cursor, Chrome como destino y el aviso cuando el destino no recupera el foco (cubierto con fakes en `cargo test -p zapdos-core`). Del menú ⌘K, Retry y copiar la entrada solo están cubiertos con fakes.
+
+## Fase 2 — icono de estado (ticket 12)
+
+E2E automático, sin red ni teclado ni permisos:
+
+```sh
+./scripts/e2e-icono.sh            # SKIP_BUILD=1 reutiliza el .app compilado
+```
+
+En depuración, cada cambio del icono escribe en el log `zapdos: tray estado=… visible=… tooltip=«…» menu=…`, y `Zapdos.app/Contents/MacOS/zapdos --tray=<id>` pulsa un ítem del menú en la instancia en marcha (`pause`, `reload`, `recent:<id>`, `cancel`, `quit`…). El script comprueba: los template images (18/36 px, un dibujo por estado), el icono en ≤ 1 s, el atajo real en tooltip y menú, pausar y reanudar los atajos, `attention` con «Error en commands.toml (línea N)» sin perder los atajos válidos, `[tray] visible = false` salvo en `attention`, un comando lanzado desde el menú (`running` → `idle` y en recientes), «Iniciar con la sesión» (crea y borra el LaunchAgent) y Salir. Resumen en `target/e2e-icono/resultado.md`.
+
+Los iconos se regeneran con `python3 scripts/iconos-estado.py` (Pillow).
+
+Manual (sin script):
+
+- El icono en modo claro, oscuro y resaltado (menú abierto).
+- Un reciente lanzado desde el menú pega en la app activa (requiere Accesibilidad y una key).
+- Salir con un stream en vuelo deja el clipboard intacto: lanza `largo` de `e2e-fase2.sh`, pulsa Salir durante el stream y compara el clipboard.
+- «Acerca de» y «Abrir commands.toml».
+
+No corras este e2e a la vez que otro (`e2e-fase2.sh`): comparten bundle id, instancia única y `pkill -x zapdos`.
+
+## Fase 3 — endurecimiento: caché de estrategia, recarga en caliente y logs (ticket 15)
+
+```sh
+./scripts/e2e-fase2.sh --recarga   # sin key, Accesibilidad ni teclas
+```
+
+Con la app en marcha, añade un `[[command]]` con atajo a `commands.toml` (aparece `atajo … → nuevo` y `configuración cargada` en ≤ 1 s), lo rompe (`commands.toml, línea N: …; se mantiene la configuración anterior`, evento `config://invalid` para el icono) y lo restaura. Después comprueba que el log rotativo `~/Library/Logs/com.voltaire405.zapdos/zapdos.log` existe y no contiene keys ni los textos del e2e. El e2e completo (`./scripts/e2e-fase2.sh`) también lo ejecuta, tras pegar y copiar, así que ahí se busca además el texto real capturado. El log rota a `zapdos.log.1` al pasar de 1 MiB (test en `zapdos-core`).
+
+Caché de estrategia: cubierta con fakes (`cargo test -p zapdos-core estrategia`). Manual: selecciona texto en VS Code y lanza un comando dos veces; la segunda línea `app=com.microsoft.VSCode` no tiene etapa `ax:` y termina en `cache=copia_simulada`, con `captura_ms` menor.

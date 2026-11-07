@@ -9,17 +9,22 @@
 #   5. launcher (ticket 10): atajo → «upp» → Return → Return reemplaza la selección, el uso
 #      reciente se guarda, Tab escribe el argumento, el atajo hace de toggle y el p95 del
 #      tiempo hasta la ventana visible (lectura por AX en TextEdit).
+#   6. recarga en caliente (ticket 15): un comando nuevo en commands.toml registra su atajo
+#      y llega al launcher sin reiniciar, un archivo inválido mantiene la configuración anterior con su línea, y
+#      el log rotativo no contiene los textos ni keys.
 # Ticket 11:
-#   6. ⌘K → Copy Response deja el resultado en el clipboard sin tocar el documento;
-#   7. clic fuera (a Script Editor) durante el stream oculta la ventana; un atajo de
+#   7. ⌘K → Copy Response deja el resultado en el clipboard sin tocar el documento;
+#   8. clic fuera (a Script Editor) durante el stream oculta la ventana; un atajo de
 #      comando en vuelo se ignora; el atajo del launcher reabre el resultado y Return pega
 #      en Script Editor, la app activa al reabrir, sin tocar TextEdit;
-#   8. un comando con un resultado pendiente terminado lo descarta y arranca.
+#   9. un comando con un resultado pendiente terminado lo descarta y arranca.
 # Requiere la key en el llavero (service `zapdos`, account `anthropic`) y Accesibilidad
 # concedida a Zapdos.app (el script lo comprueba y explica cómo).
 #
-# Uso: ./scripts/e2e-fase2.sh
+# Uso: ./scripts/e2e-fase2.sh            # todo
+#      ./scripts/e2e-fase2.sh --recarga   # solo 5: sin key, Accesibilidad ni teclas
 set -euo pipefail
+ONLY_RELOAD=$([[ "${1:-}" == --recarga ]] && echo 1 || true)
 
 cd "$(dirname "$0")/.."
 # Reutiliza los helpers del gate (osa, jxa, say, row, select_all, stop_spike, clip_*…).
@@ -32,8 +37,9 @@ OUT=target/e2e2; mkdir -p "$OUT"
 LOG="$PWD/$OUT/app.log"
 REPORT="$OUT/resultado.md"
 TOML="$PWD/$OUT/commands.toml"
+FILE_LOG="$HOME/Library/Logs/$BUNDLE_ID/zapdos.log"
 
-security find-generic-password -s zapdos -a anthropic >/dev/null 2>&1 \
+[[ -n "$ONLY_RELOAD" ]] || security find-generic-password -s zapdos -a anthropic >/dev/null 2>&1 \
   || { echo "Falta la key: security add-generic-password -U -s zapdos -a anthropic -w"; exit 1; }
 
 # Sin `temperature`: claude-haiku-5-5 la rechaza.
@@ -123,6 +129,49 @@ clip_intact() { # nombre
   row "$1" "$([[ -z "$lost" ]] && echo ✅ || echo ❌)" "${lost:-tipos con datos idénticos}"
 }
 
+# 6. Recarga en caliente y log rotativo (no necesita Accesibilidad ni la key).
+check_reload() {
+  say "Recarga en caliente de commands.toml"
+  cp "$TOML" "$OUT/commands.orig.toml"
+  alive() { pgrep -xq zapdos && echo "app viva" || echo "app muerta (¿otro e2e hizo pkill?)"; }
+  local loads; loads=$(count "configuración cargada"); local launchers; launchers=$(count "→ launcher")
+  cat >> "$TOML" <<'EOT'
+
+[[command]]
+id = "nuevo"
+title = "Nuevo"
+hotkey = "Ctrl+Alt+N"
+provider = "anthropic"
+model = "m"
+prompt = "{{input}}"
+EOT
+  if wait_count "configuración cargada" $((loads + 1)) 5 && grep -q "atajo Ctrl+Alt+N → nuevo" "$LOG" \
+     && [[ "$(count "→ launcher")" -gt "$launchers" ]]; then
+    row "Comando nuevo sin reiniciar" "✅" "$(grep 'atajo Ctrl+Alt+N' "$LOG" | tail -1)"
+  else
+    row "Comando nuevo sin reiniciar" "❌" "$(alive); $(tail -1 "$LOG")"
+  fi
+  printf '\n[[command]]\nid = 3\n' >> "$TOML"
+  local bad; bad=$(grep -n '^id = 3$' "$TOML" | cut -d: -f1)
+  loads=$(count "configuración cargada")
+  if wait_count "se mantiene la configuración anterior" 1 5 \
+     && grep -q "línea $bad:.*se mantiene la configuración anterior" "$LOG" \
+     && [[ "$(count "configuración cargada")" == "$loads" ]]; then
+    row "Archivo inválido" "✅" "$(grep 'se mantiene' "$LOG" | tail -1)"
+  else
+    row "Archivo inválido" "❌ (esperaba la línea $bad)" "$(alive); $(tail -1 "$LOG")"
+  fi
+  cp "$OUT/commands.orig.toml" "$TOML"
+  wait_count "configuración cargada" $((loads + 1)) 5 \
+    && row "Vuelta a la config original" "✅" "" || row "Vuelta a la config original" "❌" "$(alive); $(tail -1 "$LOG")"
+  local leaks; leaks=$(grep -c -i -E 'sk-ant|hola zapdos|relámpagos' "$FILE_LOG" 2>/dev/null || true)
+  if [[ -s "$FILE_LOG" && "${leaks:-0}" == 0 ]]; then
+    row "Log rotativo sin textos" "✅" "$FILE_LOG ($(wc -c < "$FILE_LOG" | tr -d ' ') bytes)"
+  else
+    row "Log rotativo sin textos" "❌" "$FILE_LOG: ${leaks:-?} coincidencias o vacío"
+  fi
+}
+
 say "Compilando Zapdos.app (debug) y firmándola con «Zapdos Dev»"
 [[ -d app/ui/node_modules ]] || pnpm --dir app/ui install --frozen-lockfile
 (cd app && ui/node_modules/.bin/tauri build --debug --bundles app) >"$OUT/build.log" 2>&1 \
@@ -135,6 +184,10 @@ stop_app; : > "$LOG"
 trap stop_app EXIT
 open --env "ZAPDOS_CONFIG=$TOML" --stdout "$LOG" --stderr "$LOG" "$APP"
 wait_count "zapdos: residente" 1 15 || { echo "Zapdos no arrancó. Log:"; cat "$LOG"; exit 1; }
+if [[ -n "$ONLY_RELOAD" ]]; then
+  printf '# E2E recarga — %s\n\n| Prueba | Resultado | Detalle |\n|---|---|---|\n' "$(date '+%F %T')" > "$REPORT"
+  check_reload; cat "$REPORT"; exit 0
+fi
 if grep -q "falta el permiso de Accesibilidad" "$LOG"; then
   cat <<EOF
 
@@ -293,7 +346,7 @@ p95=$(grep -o 'launcher visible_ms=[0-9.]*' "$LOG" | tail -10 | cut -d= -f2 | so
 row "p95 hasta la ventana visible (AX)" "$(awk -v p="${p95:-999}" 'BEGIN {print (p < 100) ? "✅" : "❌"}')" \
   "${p95:-?} ms (objetivo < 100 ms; copia simulada < 450 ms: a mano en Chrome)"
 
-# 6. ⌘K → Copy Response.
+# 7. ⌘K → Copy Response.
 say "⌘K → Copy Response"
 new_doc "hola zapdos"
 ready=$(count "resultado listo"); reports=$(count "^zapdos: app=")
@@ -313,7 +366,7 @@ else
 fi
 close_doc
 
-# 7. Clic fuera durante el stream → pendiente; atajo en vuelo ignorado; el launcher reabre.
+# 8. Clic fuera durante el stream → pendiente; atajo en vuelo ignorado; el launcher reabre.
 say "Clic fuera durante el stream y reabrir con el atajo del launcher"
 new_doc "los relámpagos"
 ready=$(count "resultado listo"); reports=$(count "^zapdos: app=")
@@ -351,7 +404,7 @@ else
 fi
 close_doc
 
-# 8. Un comando con un resultado pendiente terminado lo descarta.
+# 9. Un comando con un resultado pendiente terminado lo descarta.
 say "Comando nuevo con un resultado pendiente"
 new_doc "hola zapdos"
 ready=$(count "resultado listo"); reports=$(count "^zapdos: app=")
@@ -373,6 +426,7 @@ else
 fi
 close_doc
 
+check_reload
 grep -q "sk-ant" "$LOG" && row "Keys en el log" "❌" "revisa $LOG" || true
 
 say "Resumen en $REPORT"

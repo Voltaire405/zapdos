@@ -4,5 +4,6 @@ pub mod config;
 pub mod launcher;
 pub mod live;
 pub mod llm;
+pub mod log;
 pub mod ports;
 pub mod spike;

@@ -8,9 +8,11 @@ license.workspace = true
 tauri-build = { version = "2.7.4", features = [] }
 
 [dependencies]
-tauri = { version = "2.12.5", features = ["tray-icon"] }
+tauri = { version = "2.12.5", features = ["tray-icon", "image-png"] }
+tauri-plugin-autostart = "2.7.0"
 tauri-plugin-global-shortcut = "2.4.1"
 tauri-plugin-notification = "2.8.0"
+tauri-plugin-opener = "2.7.2"
 tauri-plugin-single-instance = "2.5.5"
 zapdos-core = { path = "../../crates/zapdos-core" }
 serde = { version = "1.0.229", features = ["derive"] }

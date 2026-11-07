@@ -4,7 +4,9 @@
 use crate::config::{Command, Inputs, Output, Source};
 use crate::llm::{ChatRequest, LlmProvider};
 use crate::ports::*;
+use std::collections::BTreeSet;
 use std::fmt;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -25,6 +27,29 @@ pub struct Ports<'a> {
     pub selection: &'a dyn SelectionReader,
     pub clipboard: &'a dyn ClipboardStore,
     pub keyboard: &'a dyn KeyboardSimulator,
+    pub cache: &'a StrategyCache,
+}
+
+/// Caché de estrategia de lectura, solo en memoria: bundle ids en los que AX falló y la
+/// copia simulada funcionó. En ellos no se repite el intento por AX.
+/// Constante para poder vivir en un `static` durante toda la sesión.
+#[derive(Default)]
+pub struct StrategyCache(Mutex<BTreeSet<String>>);
+
+impl StrategyCache {
+    pub const fn new() -> Self {
+        StrategyCache(Mutex::new(BTreeSet::new()))
+    }
+
+    fn copy_only(&self, bundle_id: Option<&str>) -> bool {
+        bundle_id.is_some_and(|b| self.0.lock().unwrap().contains(b))
+    }
+
+    fn remember_copy(&self, bundle_id: Option<&str>) {
+        if let Some(b) = bundle_id {
+            self.0.lock().unwrap().insert(b.to_string());
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,6 +124,8 @@ pub struct Report {
     pub source: Option<Source>,
     /// Duración del stream del LLM (solo en comandos).
     pub llm: Option<Duration>,
+    /// La estrategia salió de la caché: no se intentó AX.
+    pub cached: bool,
 }
 
 impl fmt::Display for Report {
@@ -129,6 +156,9 @@ impl fmt::Display for Report {
         }
         if let Some(d) = self.llm {
             write!(f, " llm_ms={:.1}", d.as_secs_f64() * 1e3)?;
+        }
+        if self.cached {
+            write!(f, " cache=copia_simulada")?;
         }
         Ok(())
     }
@@ -205,13 +235,26 @@ fn capture<'a>(p: &Ports<'a>, report: &mut Report) -> Option<Captured<'a>> {
     // El texto del clipboard se lee antes de que lo pise el ⌘C simulado.
     let clipboard = p.clipboard.read_text();
     report.stages.push(("snapshot", t.elapsed()));
-    let t = Instant::now();
-    let ax = p.selection.read(&destination).filter(|s| !s.is_empty());
-    report.stages.push(("ax", t.elapsed()));
+    let bundle_id = destination.bundle_id.as_deref();
+    report.cached = p.cache.copy_only(bundle_id);
+    let ax = if report.cached {
+        None
+    } else {
+        let t = Instant::now();
+        let ax = p.selection.read(&destination).filter(|s| !s.is_empty());
+        report.stages.push(("ax", t.elapsed()));
+        ax
+    };
     let selection = match ax {
         Some(text) => Some((text, ReadStrategy::Ax)),
         None => read_by_copy(p, report).map(|t| (t, ReadStrategy::SimulatedCopy)),
     };
+    if selection
+        .as_ref()
+        .is_some_and(|(_, s)| *s == ReadStrategy::SimulatedCopy)
+    {
+        p.cache.remember_copy(bundle_id);
+    }
     report.capture = start.elapsed();
     report.strategy = selection.as_ref().map(|(_, s)| *s);
     Some(Captured {
@@ -549,6 +592,10 @@ mod tests {
         frontmost: RefCell<i32>,
         /// Si `restore` devuelve el foco al destino.
         focus_returns: bool,
+        /// Lecturas por accesibilidad intentadas.
+        ax_reads: RefCell<u32>,
+        cache: StrategyCache,
+        bundle_id: RefCell<&'static str>,
     }
 
     impl Fakes {
@@ -564,6 +611,9 @@ mod tests {
                 pasted: RefCell::new(vec![]),
                 frontmost: RefCell::new(DESTINATION),
                 focus_returns: true,
+                ax_reads: RefCell::new(0),
+                cache: StrategyCache::default(),
+                bundle_id: RefCell::new("com.apple.TextEdit"),
             }
         }
     }
@@ -579,7 +629,7 @@ mod tests {
     impl FocusTracker for Fakes {
         fn capture(&self) -> Option<Destination> {
             Some(Destination {
-                bundle_id: Some("com.apple.TextEdit".into()),
+                bundle_id: Some(self.bundle_id.borrow().to_string()),
                 pid: *self.frontmost.borrow(),
             })
         }
@@ -592,6 +642,7 @@ mod tests {
     }
     impl SelectionReader for Fakes {
         fn read(&self, _: &Destination) -> Option<String> {
+            *self.ax_reads.borrow_mut() += 1;
             self.selection.clone()
         }
     }
@@ -647,6 +698,7 @@ mod tests {
                 selection: f,
                 clipboard: f,
                 keyboard: f,
+                cache: &f.cache,
             },
             Duration::ZERO,
         )
@@ -662,6 +714,39 @@ mod tests {
         assert_eq!(e.bundle_id.as_deref(), Some("com.apple.TextEdit"));
         assert_eq!(e.strategy, Some(ReadStrategy::Ax));
         assert_eq!(e.outcome, Outcome::Pasted);
+    }
+
+    #[test]
+    fn una_estrategia_fallida_no_se_reintenta_para_el_mismo_bundle_id() {
+        let mut f = Fakes::with_selection(None);
+        f.copied = Some("hola".into());
+        let first = run(&f);
+        assert_eq!(first.strategy, Some(ReadStrategy::SimulatedCopy));
+        assert!(!first.to_string().contains("cache="));
+        let second = run(&f);
+        assert_eq!(*f.ax_reads.borrow(), 1);
+        assert_eq!(second.strategy, Some(ReadStrategy::SimulatedCopy));
+        assert_eq!(second.outcome, Outcome::Pasted);
+        assert!(second.to_string().contains(" cache=copia_simulada"));
+    }
+
+    #[test]
+    fn la_cache_de_una_app_no_afecta_a_otra() {
+        let mut f = Fakes::with_selection(None);
+        f.copied = Some("hola".into());
+        run(&f);
+        *f.bundle_id.borrow_mut() = "com.microsoft.VSCode";
+        let other = run(&f);
+        assert_eq!(*f.ax_reads.borrow(), 2);
+        assert!(!other.to_string().contains("cache="));
+    }
+
+    #[test]
+    fn sin_seleccion_no_se_cachea_nada_y_se_vuelve_a_intentar_ax() {
+        let f = Fakes::with_selection(None);
+        run(&f);
+        run(&f);
+        assert_eq!(*f.ax_reads.borrow(), 2);
     }
 
     #[test]
@@ -783,6 +868,7 @@ mod tests {
                 selection: f,
                 clipboard: f,
                 keyboard: f,
+                cache: &f.cache,
             },
             config.command("fix").unwrap(),
             llm,
@@ -873,6 +959,7 @@ mod tests {
                 selection: &f,
                 clipboard: &f,
                 keyboard: &f,
+                cache: &f.cache,
             },
             config.command("fix").unwrap(),
             &llm,
@@ -889,6 +976,18 @@ mod tests {
             body.contains("Corrige: hola nandu (clip=original)"),
             "{body}"
         );
+    }
+
+    #[test]
+    fn la_linea_de_log_no_contiene_la_entrada_ni_el_resultado() {
+        let mut f = Fakes::with_selection(None);
+        f.copied = Some("ENTRADA-SECRETA".into());
+        let (e, _) = run_cmd(&f, &FakeLlm::replying(Ok("RESULTADO-SECRETO")), SOURCES);
+        assert_eq!(e.outcome, Outcome::Pasted);
+        let line = e.to_string();
+        for secret in ["ENTRADA-SECRETA", "RESULTADO-SECRETO", "original"] {
+            assert!(!line.contains(secret), "{line}");
+        }
     }
 
     #[test]
@@ -1018,6 +1117,7 @@ mod tests {
                 selection: f,
                 clipboard: f,
                 keyboard: f,
+                cache: &f.cache,
             },
             config.command("fix").unwrap(),
             llm,
@@ -1141,6 +1241,7 @@ mod tests {
             selection: f,
             clipboard: f,
             keyboard: f,
+            cache: &f.cache,
         }
     }
 
@@ -1233,6 +1334,7 @@ mod tests {
                 selection: &f,
                 clipboard: &f,
                 keyboard: &f,
+                cache: &f.cache,
             },
             config.command("fix").unwrap(),
             &llm,

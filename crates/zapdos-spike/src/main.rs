@@ -122,18 +122,20 @@ fn invoke(
 ) {
     use std::io::Write;
     use zapdos_core::ports::Permissions;
-    use zapdos_core::spike::{Outcome, Ports, run_command, run_uppercase};
+    use zapdos_core::spike::{Outcome, Ports, StrategyCache, run_command, run_uppercase};
     use zapdos_platform::macos::MacOs;
 
     if !MacOs.accessibility_trusted(false) {
         eprintln!("zapdos-spike: sin permiso de Accesibilidad");
     }
+    static CACHE: StrategyCache = StrategyCache::new();
     let p = &MacOs;
     let ports = Ports {
         focus: p,
         selection: p,
         clipboard: p,
         keyboard: p,
+        cache: &CACHE,
     };
     let report = match command {
         None => run_uppercase(&ports, restore_delay),
