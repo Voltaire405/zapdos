@@ -29,3 +29,10 @@ codesign --force --sign "Zapdos Dev" target/debug/zapdos-spike
 ```
 
 Concede Accesibilidad al binario firmado una sola vez, en **System Settings → Privacy & Security → Accessibility**. La primera vez, macOS puede preguntar si `codesign` puede usar la clave: elige **Always Allow**. Mientras lo vuelvas a firmar con «Zapdos Dev» tras cada recompilación, el permiso se mantiene.
+
+## Limitaciones del sistema operativo
+
+- **Solo macOS en esta primera entrega.** El código de Windows (bandeja, UIA, SendInput) queda para una fase posterior; en otros sistemas el binario solo avisa y termina.
+- **El icono puede quedar oculto bajo el notch.** En los MacBook con notch, si la barra de menús está llena, macOS esconde los iconos que no caben detrás de la cámara sin avisar. Libera espacio en la barra o abre Zapdos con el atajo del launcher.
+- **El llavero vuelve a pedir «Always Allow» tras cada recompilación o actualización.** La firma auto-firmada «Zapdos Dev» mantiene el permiso de Accesibilidad, pero cada build cambia el cdhash del binario y el llavero lo trata como otra app: la primera lectura de cada key vuelve a mostrar su diálogo.
+- **Escribir en el launcher no se puede automatizar con System Events.** El panel recibe el teclado sin activar Zapdos, así que `keystroke` de AppleScript va a la app de delante, no al launcher. Las pruebas lo conducen con los ganchos de depuración (`--icono=`, `--settings=`, `--hotkey=`).
