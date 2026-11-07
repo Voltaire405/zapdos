@@ -1,12 +1,55 @@
-//! Spike de la fase 0: ⌃⌥U pasa la selección a mayúsculas y la pega en su sitio.
+//! Spike: ⌃⌥U transforma la selección y la pega en su sitio.
+//!
+//! - `zapdos-spike`: Fase 0, pasa la selección a mayúsculas.
+//! - `zapdos-spike <commands.toml> [id]`: ejecuta el comando `id` (o el primero) con su LLM
+//!   y muestra los deltas en stderr.
 
 #[cfg(target_os = "macos")]
 fn main() {
     use global_hotkey::hotkey::{Code, HotKey, Modifiers};
     use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
+    use std::io::Write;
+    use zapdos_core::config::Config;
+    use zapdos_core::llm::OpenAiCompat;
     use zapdos_core::ports::Permissions;
-    use zapdos_core::spike::{Ports, RESTORE_DELAY, run_uppercase};
+    use zapdos_core::spike::{Ports, RESTORE_DELAY, run_command, run_uppercase};
     use zapdos_platform::macos::{MacOs, run_event_loop};
+
+    // Con ruta a commands.toml se ejecuta un comando; sin ella, la Fase 0 (mayúsculas).
+    let mut args = std::env::args().skip(1);
+    let command = args.next().map(|path| {
+        let fail = |msg: String| -> ! {
+            eprintln!("zapdos-spike: {msg}");
+            std::process::exit(2)
+        };
+        let src = std::fs::read_to_string(&path).unwrap_or_else(|e| fail(format!("{path}: {e}")));
+        let mut config = Config::parse(&src).unwrap_or_else(|e| fail(e.to_string()));
+        let id = args.next();
+        let command = match &id {
+            Some(id) => config.commands.iter().position(|c| c.id.get_ref() == id),
+            None => (!config.commands.is_empty()).then_some(0),
+        };
+        let Some(i) = command else {
+            fail(format!("no hay comando `{}`", id.unwrap_or_default()))
+        };
+        let command = config.commands.swap_remove(i);
+        let provider = config.provider(command.provider.get_ref()).expect("validado al cargar");
+        if provider.requires_key {
+            // ponytail: las keys llegan con el keyring (ticket 07); hasta entonces solo proveedores locales.
+            fail(format!(
+                "el proveedor `{}` requiere key; el spike aún no las gestiona (usa requires_key = false)",
+                provider.id.get_ref()
+            ));
+        }
+        eprintln!(
+            "zapdos-spike: comando `{}` con {} en {}",
+            command.id.get_ref(),
+            command.model,
+            provider.base_url
+        );
+        let llm = OpenAiCompat::new(&provider.base_url, None);
+        (command, llm)
+    });
 
     if MacOs.accessibility_trusted(true) {
         eprintln!("zapdos-spike: permiso de Accesibilidad concedido");
@@ -38,15 +81,25 @@ fn main() {
             eprintln!("zapdos-spike: sin permiso de Accesibilidad");
         }
         let p = &MacOs;
-        let report = run_uppercase(
-            &Ports {
-                focus: p,
-                selection: p,
-                clipboard: p,
-                keyboard: p,
-            },
-            restore_delay,
-        );
+        let ports = Ports {
+            focus: p,
+            selection: p,
+            clipboard: p,
+            keyboard: p,
+        };
+        let report = match &command {
+            None => run_uppercase(&ports, restore_delay),
+            Some((command, llm)) => {
+                let mut on_delta = |d: &str| {
+                    eprint!("{d}");
+                    let _ = std::io::stderr().flush();
+                };
+                let report = run_command(&ports, command, llm, restore_delay, &mut on_delta);
+                // Tras los deltas, el informe empieza en su propia línea.
+                eprintln!();
+                report
+            }
+        };
         eprintln!("zapdos-spike: {report}");
     }));
 

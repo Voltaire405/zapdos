@@ -27,3 +27,45 @@ Comportamientos conocidos:
 
 - La copia simulada sin selección puede emitir el «beep» del sistema en algunas apps. Es aceptable en v1.
 - La prueba de clipboard sobrescribe el contenido actual del clipboard con datos de prueba.
+
+## Fase 1 — spike con un comando de `commands.toml` (ticket 06)
+
+El spike recibe la ruta de `commands.toml` y, opcionalmente, el id del comando (por defecto, el primero). Sin argumentos sigue en el modo de la Fase 0 (mayúsculas), que es el que usa `gate-fase0.sh`. Por ahora solo admite proveedores con `requires_key = false`; las keys llegan con el ticket 07.
+
+Ejemplo para Ollama local (`ollama pull llama3.2`):
+
+```toml
+[launcher]
+hotkey = "Alt+Space"
+
+[tray]
+visible = true
+
+[[provider]]
+id = "ollama"
+kind = "openai_compat"
+base_url = "http://localhost:11434/v1"
+requires_key = false
+
+[[command]]
+id = "corregir"
+title = "Corregir ortografía"
+input = ["selection", "clipboard"]   # {{input}} = la primera fuente no vacía
+output = "paste"
+provider = "ollama"
+model = "llama3.2"
+temperature = 0.2
+system = "Corrige la ortografía y la gramática. Responde solo con el texto corregido."
+prompt = "{{input}}"
+```
+
+```sh
+cargo build && codesign --force --sign "Zapdos Dev" target/debug/zapdos-spike
+target/debug/zapdos-spike commands.toml corregir
+```
+
+Selecciona texto en TextEdit y pulsa ⌃⌥U: los deltas salen en la terminal y, al terminar, la respuesta reemplaza la selección y el clipboard se restaura. La línea del log añade `fuente=` y `llm_ms=`. Sin selección ni texto en el clipboard el resultado es `NoInput` y no se llama al LLM. Un error de configuración se informa con su línea y el spike sale con código 2.
+
+Verificación automática sin Ollama: `cargo test -p zapdos-core` incluye una Invocación de extremo a extremo contra un servidor OpenAI-compatible falso en `127.0.0.1` (fixtures SSE en `crates/zapdos-core/fixtures/`).
+
+Manual (requiere Ollama): la Invocación real en TextEdit.
