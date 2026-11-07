@@ -8,8 +8,8 @@ Parent: `.scratch/zapdos-v1/spec.md`
 
 **Status:** ready-for-agent
 
-- [ ] El adapter hace `POST /v1/messages` con `stream: true`, `x-api-key` y `anthropic-version`, y envía `system` como campo de nivel superior
-- [ ] Parsea `content_block_delta` → texto, `message_stop` → fin y `error` → error mapeado
-- [ ] Con una key válida en el llavero, el spike reemplaza una selección con la respuesta de un modelo Claude
-- [ ] Un proveedor que requiere key y no la tiene falla con un mensaje claro, sin llamar a la red
-- [ ] Tests de parseo con fixtures SSE grabados de Anthropic (texto, fin y error)
+- [x] El adapter hace `POST /v1/messages` con `stream: true`, `x-api-key` y `anthropic-version`, y envía `system` como campo de nivel superior
+- [x] Parsea `content_block_delta` → texto, `message_stop` → fin y `error` → error mapeado
+- [ ] Con una key válida en el llavero, el spike reemplaza una selección con la respuesta de un modelo Claude (manual, TESTING.md; el adapter ya respondió contra la API real)
+- [x] Un proveedor que requiere key y no la tiene falla con un mensaje claro, sin llamar a la red
+- [x] Tests de parseo con fixtures SSE grabados de Anthropic (texto, fin y error)
