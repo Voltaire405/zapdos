@@ -47,6 +47,11 @@ id = "e2e-fake"
 kind = "anthropic"
 base_url = "http://127.0.0.1:$FAKE_PORT/v1"
 
+[[provider]]
+id = "e2e-sec"
+kind = "anthropic"
+base_url = "http://127.0.0.1:$FAKE_PORT/v1"
+
 [[command]]
 id = "mayus"
 title = "Mayúsculas"
@@ -97,7 +102,8 @@ row "Un dibujo por estado" "$([[ $n == 4 ]] && echo ✅ || echo ❌)" "$n dibujo
 say "Arranque"
 stop_spike; stop_app; : > "$LOG"
 FAKE_ACCOUNT=e2e-fake
-forget_key() { security delete-generic-password -s zapdos -a "$FAKE_ACCOUNT" >/dev/null 2>&1 || true; }
+SEC_ACCOUNT=e2e-sec
+forget_key() { local a; for a in "$FAKE_ACCOUNT" "$SEC_ACCOUNT"; do security delete-generic-password -s zapdos -a "$a" >/dev/null 2>&1 || true; done; }
 cleanup() { stop_app; forget_key; [[ -n "${fake:-}" ]] && kill "$fake" 2>/dev/null; rm -f "$OUT/settings.json"; }
 forget_key; rm -f "$OUT/settings.json"
 trap cleanup EXIT
@@ -185,10 +191,14 @@ http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_foreve
 PY
 python3 "$OUT/fake.py" "$FAKE_PORT" "$OUT/received-key" & fake=$!
 FAKE="sk-ant-e2e-FAKE-$RANDOM$RANDOM"
+# Una key guardada con `security` (como las reales): saber que existe no debe abrir el
+# diálogo del llavero ni bloquear Ajustes.
+security add-generic-password -U -s zapdos -a "$SEC_ACCOUNT" -w "FAKE-sec-$RANDOM" >/dev/null
 
 n=$(lines); click settings
 line=$(wait_log "$n" 'ajustes payload=' 100)
 [[ "$line" == *'"id":"e2e-fake"'*'"has_key":false'* ]] && row "Ajustes… desde el menú" "✅" "sin key: has_key=false" || row "Ajustes… desde el menú" "❌" "${line:-sin payload}"
+[[ "$line" == *'"id":"e2e-sec"'*'"has_key":true'* ]] && row "Key de \`security\` sin diálogo" "✅" "has_key=true" || row "Key de \`security\` sin diálogo" "❌" "${line:-sin payload}"
 n=$(lines); settings "save_key:$FAKE_ACCOUNT:$FAKE"
 line=$(wait_log "$n" "key guardada para $FAKE_ACCOUNT")
 security find-generic-password -s zapdos -a "$FAKE_ACCOUNT" >/dev/null 2>&1 && in_kc=sí || in_kc=no
