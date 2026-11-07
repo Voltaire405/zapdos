@@ -31,6 +31,8 @@ pub trait ClipboardStore {
     fn snapshot(&self) -> ClipboardSnapshot;
     /// Sustituye el clipboard por `snapshot`.
     fn restore(&self, snapshot: &ClipboardSnapshot) -> bool;
+    /// Contador que cambia con cada escritura en el clipboard (`changeCount` en macOS).
+    fn change_token(&self) -> u64;
 }
 
 pub trait KeyboardSimulator {
@@ -38,6 +40,8 @@ pub trait KeyboardSimulator {
     fn wait_modifiers_released(&self, timeout: Duration) -> bool;
     /// Simula ⌘V (Ctrl+V en Windows) con flags explícitas.
     fn paste(&self) -> bool;
+    /// Simula ⌘C (Ctrl+C en Windows) con flags explícitas.
+    fn copy(&self) -> bool;
 }
 
 pub trait Permissions {

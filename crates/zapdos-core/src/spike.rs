@@ -2,10 +2,15 @@
 
 use crate::ports::*;
 use std::fmt;
+use std::thread;
 use std::time::{Duration, Instant};
 
 /// Cuánto se espera a que el usuario suelte los modificadores del atajo.
 pub const MODIFIER_TIMEOUT: Duration = Duration::from_millis(500);
+/// Cada cuánto se consulta el `change_token` tras el ⌘C simulado.
+pub const COPY_POLL: Duration = Duration::from_millis(10);
+/// Cuánto se espera a que el ⌘C simulado cambie el `change_token`.
+pub const COPY_TIMEOUT: Duration = Duration::from_millis(300);
 
 pub struct Ports<'a> {
     pub focus: &'a dyn FocusTracker,
@@ -17,6 +22,7 @@ pub struct Ports<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadStrategy {
     Ax,
+    SimulatedCopy,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,6 +49,7 @@ impl fmt::Display for Report {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let strategy = match self.strategy {
             Some(ReadStrategy::Ax) => "ax",
+            Some(ReadStrategy::SimulatedCopy) => "copia_simulada",
             None => "-",
         };
         write!(
@@ -73,12 +80,29 @@ struct RestoreGuard<'a> {
 impl Drop for RestoreGuard<'_> {
     fn drop(&mut self) {
         // El destino lee el clipboard de forma asíncrona tras el ⌘V: se espera antes de restaurar.
-        std::thread::sleep(self.delay);
+        thread::sleep(self.delay);
         self.clipboard.restore(&self.snapshot);
     }
 }
 
-/// Captura la selección por AX y la reemplaza por su versión en mayúsculas.
+/// Respaldo: simula ⌘C y detecta la copia por el `change_token`, no por el contenido.
+fn read_by_copy(p: &Ports, report: &mut Report) -> Option<String> {
+    let before = p.clipboard.change_token();
+    report.modifiers_released = Some(p.keyboard.wait_modifiers_released(MODIFIER_TIMEOUT));
+    if !p.keyboard.copy() {
+        return None;
+    }
+    let start = Instant::now();
+    while p.clipboard.change_token() == before {
+        if start.elapsed() >= COPY_TIMEOUT {
+            return None;
+        }
+        thread::sleep(COPY_POLL);
+    }
+    p.clipboard.read_text().filter(|s| !s.is_empty())
+}
+
+/// Captura la selección (AX y, si falla, copia simulada) y la reemplaza por su versión en mayúsculas.
 /// Tras pegar, espera `restore_delay` y deja el clipboard como estaba.
 pub fn run_uppercase(p: &Ports, restore_delay: Duration) -> Report {
     let start = Instant::now();
@@ -101,13 +125,16 @@ pub fn run_uppercase(p: &Ports, restore_delay: Duration) -> Report {
         snapshot: p.clipboard.snapshot(),
         delay: Duration::ZERO,
     };
-    let text = p.selection.read(&destination).filter(|s| !s.is_empty());
+    let text = match p.selection.read(&destination).filter(|s| !s.is_empty()) {
+        Some(text) => Some((text, ReadStrategy::Ax)),
+        None => read_by_copy(p, &mut report).map(|t| (t, ReadStrategy::SimulatedCopy)),
+    };
     report.capture = start.elapsed();
-    let Some(text) = text else {
+    let Some((text, strategy)) = text else {
         report.outcome = Outcome::NoSelection;
         return report;
     };
-    report.strategy = Some(ReadStrategy::Ax);
+    report.strategy = Some(strategy);
 
     let start = Instant::now();
     report.outcome = if !p.clipboard.write_text(&text.to_uppercase()) {
@@ -146,7 +173,11 @@ mod tests {
 
     struct Fakes {
         selection: Option<String>,
+        /// Lo que deja en el clipboard un ⌘C simulado; `None` = la app no copia nada.
+        copied: Option<String>,
         clipboard: RefCell<ClipboardSnapshot>,
+        token: RefCell<u64>,
+        copies: RefCell<u32>,
         paste_ok: bool,
         /// Texto que había en el clipboard en cada ⌘V.
         pasted: RefCell<Vec<Option<String>>>,
@@ -156,7 +187,10 @@ mod tests {
         fn with_selection(s: Option<&str>) -> Self {
             Fakes {
                 selection: s.map(String::from),
+                copied: None,
                 clipboard: RefCell::new(original()),
+                token: RefCell::new(7),
+                copies: RefCell::new(0),
                 paste_ok: true,
                 pasted: RefCell::new(vec![]),
             }
@@ -184,6 +218,7 @@ mod tests {
         }
         fn write_text(&self, text: &str) -> bool {
             *self.clipboard.borrow_mut() = vec![vec![(TEXT.into(), text.as_bytes().to_vec())]];
+            *self.token.borrow_mut() += 1;
             true
         }
         fn snapshot(&self) -> ClipboardSnapshot {
@@ -191,7 +226,11 @@ mod tests {
         }
         fn restore(&self, snapshot: &ClipboardSnapshot) -> bool {
             *self.clipboard.borrow_mut() = snapshot.clone();
+            *self.token.borrow_mut() += 1;
             true
+        }
+        fn change_token(&self) -> u64 {
+            *self.token.borrow()
         }
     }
     impl KeyboardSimulator for Fakes {
@@ -201,6 +240,13 @@ mod tests {
         fn paste(&self) -> bool {
             self.pasted.borrow_mut().push(self.read_text());
             self.paste_ok
+        }
+        fn copy(&self) -> bool {
+            *self.copies.borrow_mut() += 1;
+            if let Some(text) = &self.copied {
+                self.write_text(text);
+            }
+            true
         }
     }
 
@@ -222,6 +268,7 @@ mod tests {
         let e = run(&f);
         assert_eq!(*f.pasted.borrow(), [Some("HOLA, ÑANDÚ".to_string())]);
         assert_eq!(*f.clipboard.borrow(), original());
+        assert_eq!(*f.copies.borrow(), 0);
         assert_eq!(e.bundle_id.as_deref(), Some("com.apple.TextEdit"));
         assert_eq!(e.strategy, Some(ReadStrategy::Ax));
         assert_eq!(e.outcome, Outcome::Pasted);
@@ -237,13 +284,40 @@ mod tests {
     }
 
     #[test]
-    fn sin_seleccion_no_pega_ni_toca_el_clipboard() {
+    fn copia_simulada_vacia_restaura_el_clipboard_sin_pegar() {
+        let mut f = Fakes::with_selection(None);
+        f.copied = Some(String::new());
+        let e = run(&f);
+        assert_eq!(e.outcome, Outcome::NoSelection);
+        assert!(f.pasted.borrow().is_empty());
+        assert_eq!(*f.clipboard.borrow(), original());
+    }
+
+    #[test]
+    fn sin_ax_ni_copia_no_pega_ni_toca_el_clipboard() {
         for sel in [None, Some("")] {
             let f = Fakes::with_selection(sel);
             let e = run(&f);
             assert_eq!(*f.clipboard.borrow(), original());
+            // Se intentó la copia simulada, pero el token no cambió.
+            assert_eq!(*f.copies.borrow(), 1);
             assert!(f.pasted.borrow().is_empty());
+            assert_eq!(e.strategy, None);
             assert_eq!(e.outcome, Outcome::NoSelection);
+        }
+    }
+
+    #[test]
+    fn ax_vacio_recurre_a_la_copia_simulada() {
+        for sel in [None, Some("")] {
+            let mut f = Fakes::with_selection(sel);
+            f.copied = Some("desde chrome".into());
+            let e = run(&f);
+            assert_eq!(*f.copies.borrow(), 1);
+            assert_eq!(*f.pasted.borrow(), [Some("DESDE CHROME".to_string())]);
+            assert_eq!(*f.clipboard.borrow(), original());
+            assert_eq!(e.strategy, Some(ReadStrategy::SimulatedCopy));
+            assert_eq!(e.outcome, Outcome::Pasted);
         }
     }
 }
