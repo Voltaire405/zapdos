@@ -4,6 +4,7 @@ use crate::config::{Command, Inputs, Source};
 use crate::llm::{ChatRequest, LlmProvider};
 use crate::ports::*;
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -36,6 +37,8 @@ pub enum Outcome {
     /// Ninguna fuente del comando dio texto: no se llamó al LLM.
     NoInput,
     LlmFailed(String),
+    /// El usuario canceló la Invocación en vuelo: no se pegó nada.
+    Cancelled,
     ClipboardWriteFailed,
     PasteFailed,
 }
@@ -217,11 +220,13 @@ pub fn run_uppercase(p: &Ports, restore_delay: Duration) -> Report {
 }
 
 /// La Invocación de un comando: captura → prompt → LLM (deltas a `on_delta`) → pegar.
-/// Sin entrada no se llama al LLM; ante un error no se pega y el clipboard se restaura.
+/// Sin entrada no se llama al LLM; ante un error o si `cancel` se activa no se pega
+/// y el clipboard se restaura.
 pub fn run_command(
     p: &Ports,
     command: &Command,
     llm: &dyn LlmProvider,
+    cancel: &AtomicBool,
     restore_delay: Duration,
     on_delta: &mut dyn FnMut(&str),
 ) -> Report {
@@ -246,8 +251,13 @@ pub fn run_command(
         temperature: command.temperature,
     };
     let start = Instant::now();
-    let result = llm.stream(&request, on_delta);
+    let result = llm.stream_cancellable(&request, cancel, on_delta);
     report.llm = Some(start.elapsed());
+    // La cancelación manda aunque el adapter haya terminado: no depende de que la respete.
+    if cancel.load(Ordering::Relaxed) {
+        report.outcome = Outcome::Cancelled;
+        return report;
+    }
     match result {
         Ok(text) if !text.is_empty() => paste(p, &mut report, &mut c.restore, &text, restore_delay),
         Ok(_) => report.outcome = Outcome::LlmFailed("respuesta vacía".into()),
@@ -260,6 +270,7 @@ pub fn run_command(
 mod tests {
     use super::*;
     use std::cell::RefCell;
+    use std::sync::atomic::Ordering;
 
     const TEXT: &str = "public.utf8-plain-text";
 
@@ -282,6 +293,8 @@ mod tests {
         token: RefCell<u64>,
         copies: RefCell<u32>,
         paste_ok: bool,
+        /// Si falla la escritura del resultado (la copia simulada escribe igual).
+        write_ok: bool,
         /// Texto que había en el clipboard en cada ⌘V.
         pasted: RefCell<Vec<Option<String>>>,
     }
@@ -295,8 +308,17 @@ mod tests {
                 token: RefCell::new(7),
                 copies: RefCell::new(0),
                 paste_ok: true,
+                write_ok: true,
                 pasted: RefCell::new(vec![]),
             }
+        }
+    }
+
+    impl Fakes {
+        fn set_text(&self, text: &str) -> bool {
+            *self.clipboard.borrow_mut() = vec![vec![(TEXT.into(), text.as_bytes().to_vec())]];
+            *self.token.borrow_mut() += 1;
+            true
         }
     }
 
@@ -320,9 +342,7 @@ mod tests {
             String::from_utf8(bytes.clone()).ok()
         }
         fn write_text(&self, text: &str) -> bool {
-            *self.clipboard.borrow_mut() = vec![vec![(TEXT.into(), text.as_bytes().to_vec())]];
-            *self.token.borrow_mut() += 1;
-            true
+            self.write_ok && self.set_text(text)
         }
         fn snapshot(&self) -> ClipboardSnapshot {
             self.clipboard.borrow().clone()
@@ -347,7 +367,7 @@ mod tests {
         fn copy(&self) -> bool {
             *self.copies.borrow_mut() += 1;
             if let Some(text) = &self.copied {
-                self.write_text(text);
+                self.set_text(text);
             }
             true
         }
@@ -428,6 +448,8 @@ mod tests {
     struct FakeLlm {
         reply: Result<&'static str, &'static str>,
         prompts: RefCell<Vec<String>>,
+        /// El usuario cancela tras el primer delta; el fake no lo respeta y termina igual.
+        cancel_mid_stream: bool,
     }
 
     impl FakeLlm {
@@ -435,37 +457,58 @@ mod tests {
             FakeLlm {
                 reply,
                 prompts: RefCell::new(vec![]),
+                cancel_mid_stream: false,
             }
         }
     }
 
     impl LlmProvider for FakeLlm {
-        fn stream(
+        fn stream(&self, _: &ChatRequest, _: &mut dyn FnMut(&str)) -> Result<String, String> {
+            unreachable!("la Invocación usa stream_cancellable")
+        }
+
+        fn stream_cancellable(
             &self,
             request: &ChatRequest,
+            cancel: &AtomicBool,
             on_delta: &mut dyn FnMut(&str),
         ) -> Result<String, String> {
             self.prompts.borrow_mut().push(request.prompt.to_string());
             let text = self.reply.map_err(String::from)?;
             let (a, b) = text.split_at(text.len() / 2);
             on_delta(a);
+            if self.cancel_mid_stream {
+                cancel.store(true, Ordering::Relaxed);
+            }
             on_delta(b);
             Ok(text.to_string())
         }
     }
 
     fn command(base_url: &str, input: &str) -> crate::config::Config {
+        command_with(base_url, input, false)
+    }
+
+    fn command_with(base_url: &str, input: &str, strip: bool) -> crate::config::Config {
         crate::config::Config::parse(&format!(
             "[[provider]]\nid = \"local\"\nkind = \"openai_compat\"\nbase_url = \"{base_url}\"\n\
              requires_key = false\n[[command]]\nid = \"fix\"\ntitle = \"Corregir\"\n\
              provider = \"local\"\nmodel = \"llama3.2\"\ninput = {input}\n\
+             strip_code_fence = {strip}\n\
              prompt = \"Corrige: {{{{input}}}} (clip={{{{clipboard}}}})\"\n"
         ))
         .unwrap()
     }
 
     fn run_cmd(f: &Fakes, llm: &dyn LlmProvider, input: &str) -> (Report, Vec<String>) {
-        let config = command("http://x", input);
+        run_cmd_with(f, llm, &command("http://x", input))
+    }
+
+    fn run_cmd_with(
+        f: &Fakes,
+        llm: &dyn LlmProvider,
+        config: &crate::config::Config,
+    ) -> (Report, Vec<String>) {
         let mut deltas = vec![];
         let report = run_command(
             &Ports {
@@ -476,6 +519,7 @@ mod tests {
             },
             config.command("fix").unwrap(),
             llm,
+            &AtomicBool::new(false),
             Duration::ZERO,
             &mut |d| deltas.push(d.to_string()),
         );
@@ -565,6 +609,7 @@ mod tests {
             },
             config.command("fix").unwrap(),
             &llm,
+            &AtomicBool::new(false),
             Duration::ZERO,
             &mut |d| deltas.push(d.to_string()),
         );
@@ -577,5 +622,43 @@ mod tests {
             body.contains("Corrige: hola nandu (clip=original)"),
             "{body}"
         );
+    }
+
+    #[test]
+    fn cancelar_en_vuelo_no_pega_y_restaura_el_clipboard() {
+        let mut f = Fakes::with_selection(None);
+        f.copied = Some("texto".into());
+        let mut llm = FakeLlm::replying(Ok("Hola"));
+        llm.cancel_mid_stream = true;
+        let (e, _) = run_cmd(&f, &llm, SOURCES);
+        assert!(f.pasted.borrow().is_empty());
+        assert_eq!(*f.clipboard.borrow(), original());
+        assert_eq!(e.outcome, Outcome::Cancelled);
+    }
+
+    #[test]
+    fn cualquier_fallo_restaura_el_clipboard_sin_pegar() {
+        let cases: [(Result<&str, &str>, bool, bool, Outcome); 3] = [
+            (
+                Err("rate limit"),
+                false,
+                true,
+                Outcome::LlmFailed("rate limit".into()),
+            ),
+            (Ok("Hola"), true, true, Outcome::Cancelled),
+            (Ok("Hola"), false, false, Outcome::ClipboardWriteFailed),
+        ];
+        for (reply, cancel, write_ok, outcome) in cases {
+            // La selección sale de la copia simulada, que pisa el clipboard.
+            let mut f = Fakes::with_selection(None);
+            f.copied = Some("texto".into());
+            f.write_ok = write_ok;
+            let mut llm = FakeLlm::replying(reply);
+            llm.cancel_mid_stream = cancel;
+            let (e, _) = run_cmd(&f, &llm, SOURCES);
+            assert!(f.pasted.borrow().is_empty(), "{outcome:?}");
+            assert_eq!(*f.clipboard.borrow(), original(), "{outcome:?}");
+            assert_eq!(e.outcome, outcome);
+        }
     }
 }
