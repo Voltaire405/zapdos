@@ -41,14 +41,15 @@ fn main() {
             .provider(command.provider.get_ref())
             .expect("validado al cargar");
         let id = provider.id.get_ref();
-        let key = provider
-            .requires_key
-            .then(|| {
-                keyring::Entry::new("zapdos", id)
-                    .and_then(|e| e.get_password())
-                    .ok()
-            })
-            .flatten();
+        // Solo «no existe» cuenta como falta de key; otro error (diálogo denegado…) se informa tal cual.
+        let key = match provider.requires_key {
+            false => None,
+            true => match keyring::Entry::new("zapdos", id).and_then(|e| e.get_password()) {
+                Ok(key) => Some(key),
+                Err(keyring::Error::NoEntry) => None,
+                Err(e) => fail(format!("no se pudo leer la key de `{id}` del llavero: {e}")),
+            },
+        };
         let llm = connect(provider, key)
             .unwrap_or_else(|e| fail(format!("{e}; guárdala con `zapdos-spike key {id}`")));
         eprintln!(
