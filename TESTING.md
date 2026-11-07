@@ -165,13 +165,13 @@ E2E automático, sin red ni teclado ni permisos:
 ./scripts/e2e-icono.sh            # SKIP_BUILD=1 reutiliza el .app compilado
 ```
 
-En depuración, cada cambio del icono escribe en el log `zapdos: icono estado=… visible=… tooltip=«…» menu=…`, y `Zapdos.app/Contents/MacOS/zapdos --icono=<id>` pulsa un ítem del menú en la instancia en marcha (`pause`, `reload`, `recent:<id>`, `cancel`, `quit`…). El script comprueba: los iconos de estado (logo en color, 18/36 px, un dibujo por estado), el icono en ≤ 1 s, el atajo real en tooltip y menú, pausar y reanudar los atajos, `attention` con «Error en commands.toml (línea N)» sin perder los atajos válidos, `[tray] visible = false` salvo en `attention`, un comando lanzado desde el menú (`running` → `idle` y en recientes), «Iniciar con la sesión» (crea y borra el LaunchAgent), los interruptores de Ajustes → General (`--settings=visible:<0|1>` escribe `[tray] visible` y respeta `attention`; `--settings=autostart:<0|1>` queda sincronizado con el menú) y Salir. Resumen en `target/e2e-icono/resultado.md`.
+En depuración, cada cambio del icono escribe en el log `zapdos: icono estado=… visible=… tooltip=«…» menu=…`, y `Zapdos.app/Contents/MacOS/zapdos --icono=<id>` pulsa un ítem del menú en la instancia en marcha (`pause`, `reload`, `recent:<id>`, `cancel`, `quit`…). El script comprueba: los iconos de estado (el rayo como template image, 18/36 px, un dibujo por estado), el icono en ≤ 1 s, el atajo real en tooltip y menú, pausar y reanudar los atajos, `attention` con «Error en commands.toml (línea N)» sin perder los atajos válidos, `[tray] visible = false` salvo en `attention`, un comando lanzado desde el menú (`running` → `idle` y en recientes), «Iniciar con la sesión» (crea y borra el LaunchAgent), los interruptores de Ajustes → General (`--settings=visible:<0|1>` escribe `[tray] visible` y respeta `attention`; `--settings=autostart:<0|1>` queda sincronizado con el menú) y Salir. Resumen en `target/e2e-icono/resultado.md`.
 
-Los iconos se regeneran con `python3 scripts/iconos-estado.py` (Pillow).
+Los iconos se regeneran con `python3 scripts/iconos-estado.py` (Pillow), que también deja la lámina de revisión `target/capturas/iconos-estado.png` (los cuatro estados sobre una barra clara y otra oscura).
 
 ## Tema grafito (ticket 18)
 
-`./scripts/capturas.sh` (SKIP_BUILD=1 reutiliza el .app) guarda en `target/capturas/` el launcher sobre un fondo claro y otro oscuro, la vista de resultado (proveedor local falso), Ajustes y el icono de estado en sus cuatro estados. Necesita permiso de Grabación de pantalla para la terminal y Accesibilidad para System Events. El contraste AA de la paleta lo comprueba `pnpm test` (`theme.test.ts`); `iconos-estado.py` termina comprobando tamaños, color y un dibujo por estado.
+`./scripts/capturas.sh` (SKIP_BUILD=1 reutiliza el .app) guarda en `target/capturas/` el launcher sobre un fondo claro y otro oscuro, la vista de resultado (proveedor local falso), Ajustes y el icono de estado en sus cuatro estados. Necesita permiso de Grabación de pantalla para la terminal y Accesibilidad para System Events. El contraste AA de la paleta lo comprueba `pnpm test` (`theme.test.ts`); `iconos-estado.py` termina comprobando tamaños, que son monocromos (template) y un dibujo por estado.
 
 Manual (sin script):
 
