@@ -120,7 +120,7 @@ wait_front() { # bundle id, segundos
 last_report() { grep '^zapdos: app=' "$LOG" | tail -1 | sed 's/^zapdos: //'; }
 stop_app() { pkill -x zapdos 2>/dev/null || true; local i; for ((i = 0; i < 50; i++)); do pgrep -xq zapdos || return 0; sleep 0.1; done; }
 new_doc() { # texto
-  open -a TextEdit; until pgrep -xq TextEdit; do sleep 0.2; done
+  wait_keychain_dialog; open -a TextEdit; until pgrep -xq TextEdit; do sleep 0.2; done
   osa 'tell application "TextEdit" to activate' >/dev/null
   osa "tell application \"TextEdit\" to make new document with properties {text:\"$1\"}" >/dev/null
   sleep 0.5; select_all; sleep 0.2
@@ -194,6 +194,7 @@ say "Arrancando Zapdos"
 stop_spike   # el spike también registra ⌃⌥U
 stop_app; : > "$LOG"
 trap stop_app EXIT
+trap 'printf "\n  ❌ el script se cortó en la línea %s: %s\n" "$LINENO" "$BASH_COMMAND"' ERR
 open --env "ZAPDOS_CONFIG=$TOML" --stdout "$LOG" --stderr "$LOG" "$APP"
 wait_count "zapdos: residente" 1 15 || { echo "Zapdos no arrancó. Log:"; cat "$LOG"; exit 1; }
 if [[ -n "$ONLY_RELOAD" ]]; then
@@ -255,7 +256,16 @@ open -n "$APP"; sleep 3
 n=$(pgrep -x zapdos | wc -l | tr -d ' ')
 row "Instancia única" "$([[ "$n" == 1 ]] && echo ✅ || echo ❌)" "$n proceso(s) tras lanzar una segunda instancia"
 
-say "Si macOS pregunta por el llavero («zapdos wants to use… zapdos»), pulsa Always Allow."
+# El diálogo del llavero (SecurityAgent) queda al frente: si el script sigue, Zapdos
+# captura y pega sobre él. Se espera a que el usuario lo responda.
+wait_keychain_dialog() {
+  local warned=""
+  while [[ "$(frontmost)" == com.apple.SecurityAgent ]]; do
+    [[ -z "$warned" ]] && { say "Diálogo del llavero abierto: escribe tu contraseña y pulsa Always Allow. Espero…"; warned=1; }
+    sleep 1
+  done
+}
+sleep 2; wait_keychain_dialog
 
 # 2. Return pega la respuesta sobre la selección y restaura el clipboard.
 say "Atajo → vista de resultado → Return (pegar)"
