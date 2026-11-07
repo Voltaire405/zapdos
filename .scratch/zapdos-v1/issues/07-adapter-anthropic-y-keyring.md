@@ -1,0 +1,15 @@
+# 07: Adapter Anthropic y keys en el llavero
+
+Parent: `.scratch/zapdos-v1/spec.md`
+
+**What to build:** el usuario usa comandos con `kind = "anthropic"`. La API key se guarda y se lee del Keychain (crate `keyring`). El spike ofrece un subcomando para guardarla. Ninguna key aparece en logs, en el TOML ni en la salida.
+
+**Blocked by:** 06
+
+**Status:** ready-for-agent
+
+- [ ] El adapter hace `POST /v1/messages` con `stream: true`, `x-api-key` y `anthropic-version`, y envía `system` como campo de nivel superior
+- [ ] Parsea `content_block_delta` → texto, `message_stop` → fin y `error` → error mapeado
+- [ ] Con una key válida en el llavero, el spike reemplaza una selección con la respuesta de un modelo Claude
+- [ ] Un proveedor que requiere key y no la tiene falla con un mensaje claro, sin llamar a la red
+- [ ] Tests de parseo con fixtures SSE grabados de Anthropic (texto, fin y error)
