@@ -14,6 +14,29 @@ pub fn connect(
     provider: &Provider,
     key: Option<String>,
 ) -> Result<Box<dyn LlmProvider + Send + Sync>, String> {
+    connect_with(provider, key, Timeouts::default())
+}
+
+/// Como `connect`, con los timeouts de Ajustes.
+pub fn connect_with(
+    provider: &Provider,
+    key: Option<String>,
+    timeouts: Timeouts,
+) -> Result<Box<dyn LlmProvider + Send + Sync>, String> {
+    let key = required_key(provider, key)?;
+    let base = provider.base_url();
+    Ok(match provider.kind {
+        ProviderKind::OpenaiCompat => Box::new(OpenAiCompat::with_timeouts(base, key, timeouts)),
+        ProviderKind::Anthropic => Box::new(anthropic::Anthropic::with_timeouts(
+            base,
+            key.unwrap_or_default(),
+            timeouts,
+        )),
+    })
+}
+
+/// La key si el proveedor la usa; error sin tocar la red si la requiere y no la hay.
+fn required_key(provider: &Provider, key: Option<String>) -> Result<Option<String>, String> {
     let key = key.filter(|_| provider.requires_key);
     if provider.requires_key && key.is_none() {
         return Err(format!(
@@ -21,13 +44,24 @@ pub fn connect(
             provider.id.get_ref()
         ));
     }
-    Ok(match provider.kind {
-        ProviderKind::OpenaiCompat => Box::new(OpenAiCompat::new(provider.base_url(), key)),
-        ProviderKind::Anthropic => Box::new(anthropic::Anthropic::new(
-            provider.base_url(),
-            key.unwrap_or_default(),
-        )),
-    })
+    Ok(key)
+}
+
+/// «Probar» de Ajustes: `GET {base_url}/models` con la key, sin gastar tokens. El error es
+/// el mismo mensaje corto que el de una Invocación (`send`).
+pub fn probe(provider: &Provider, key: Option<String>, timeouts: Timeouts) -> Result<(), String> {
+    let key = required_key(provider, key)?;
+    let url = format!("{}/models", provider.base_url().trim_end_matches('/'));
+    let mut http = http_client(timeouts).get(url);
+    if let Some(key) = key {
+        http = match provider.kind {
+            ProviderKind::OpenaiCompat => http.bearer_auth(key),
+            ProviderKind::Anthropic => http
+                .header("x-api-key", key)
+                .header("anthropic-version", anthropic::VERSION),
+        };
+    }
+    send(http).map(|_| ())
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -622,5 +656,84 @@ mod tests {
             .unwrap_err();
         assert_eq!(err, CANCELLED);
         assert_eq!(deltas, ["Hola"]);
+    }
+
+    fn provider(kind: &str, base_url: &str) -> Provider {
+        let toml =
+            format!("[[provider]]\nid = \"p\"\nkind = \"{kind}\"\nbase_url = \"{base_url}\"\n");
+        crate::config::Config::parse(&toml)
+            .unwrap()
+            .providers
+            .remove(0)
+    }
+
+    #[test]
+    fn probar_anthropic_lista_los_modelos_con_su_key_sin_gastar_tokens() {
+        let (base_url, server) = fake_server::serve_once("200 OK", "{}");
+        let p = provider("anthropic", &base_url);
+        assert_eq!(
+            probe(&p, Some("sk-prueba".into()), Timeouts::default()),
+            Ok(())
+        );
+        let got = server.join().unwrap();
+        assert_eq!(got.request_line, "GET /v1/models HTTP/1.1");
+        assert!(got.headers.contains(&"x-api-key: sk-prueba".to_string()));
+        assert!(
+            got.headers
+                .contains(&"anthropic-version: 2023-06-01".to_string())
+        );
+    }
+
+    #[test]
+    fn probar_openai_compat_usa_bearer() {
+        let (base_url, server) = fake_server::serve_once("200 OK", "{}");
+        let p = provider("openai_compat", &base_url);
+        assert_eq!(
+            probe(&p, Some("sk-prueba".into()), Timeouts::default()),
+            Ok(())
+        );
+        let got = server.join().unwrap();
+        assert_eq!(got.request_line, "GET /v1/models HTTP/1.1");
+        assert!(
+            got.headers
+                .contains(&"authorization: bearer sk-prueba".to_string())
+        );
+    }
+
+    #[test]
+    fn probar_con_key_invalida_da_el_error_mapeado() {
+        let (base_url, _server) =
+            fake_server::serve_once("401 Unauthorized", "{\"error\":\"sk-prueba\"}");
+        let p = provider("anthropic", &base_url);
+        assert_eq!(
+            probe(&p, Some("sk-prueba".into()), Timeouts::default()),
+            Err("key inválida (401)".into())
+        );
+    }
+
+    #[test]
+    fn probar_sin_key_falla_sin_llamar_a_la_red() {
+        let p = provider("anthropic", "http://127.0.0.1:9/v1");
+        assert_eq!(
+            probe(&p, None, Timeouts::default()).unwrap_err(),
+            "el proveedor `p` requiere una API key y no hay ninguna en el llavero"
+        );
+    }
+
+    #[test]
+    fn connect_with_aplica_los_timeouts_dados() {
+        let parts = split_ollama();
+        let chunks = vec![(Duration::ZERO, parts[0]), (IDLE * 3, parts[1])];
+        let (base_url, _server) = fake_server::serve_chunks("200 OK", chunks);
+        let p = provider("anthropic", &base_url);
+        let short = Timeouts {
+            connect: Duration::from_secs(1),
+            idle: IDLE,
+        };
+        let llm = connect_with(&p, Some("k".into()), short).unwrap();
+        assert_eq!(
+            llm.stream(&hola(), &mut |_| {}).unwrap_err(),
+            "tiempo agotado"
+        );
     }
 }

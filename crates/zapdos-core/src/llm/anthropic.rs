@@ -5,6 +5,9 @@ use serde_json::{Value, json};
 use std::io::BufRead;
 use std::sync::atomic::AtomicBool;
 
+/// Cabecera `anthropic-version`.
+pub const VERSION: &str = "2023-06-01";
+
 /// Proveedor Anthropic. `base_url` incluye `/v1` (p. ej. `https://api.anthropic.com/v1`).
 pub struct Anthropic {
     base_url: String,
@@ -14,10 +17,14 @@ pub struct Anthropic {
 
 impl Anthropic {
     pub fn new(base_url: &str, api_key: String) -> Self {
+        Self::with_timeouts(base_url, api_key, Timeouts::default())
+    }
+
+    pub fn with_timeouts(base_url: &str, api_key: String, timeouts: Timeouts) -> Self {
         Anthropic {
             base_url: base_url.trim_end_matches('/').to_string(),
             api_key,
-            client: http_client(Timeouts::default()),
+            client: http_client(timeouts),
         }
     }
 }
@@ -54,7 +61,7 @@ impl LlmProvider for Anthropic {
             self.client
                 .post(format!("{}/messages", self.base_url))
                 .header("x-api-key", &self.api_key)
-                .header("anthropic-version", "2023-06-01")
+                .header("anthropic-version", VERSION)
                 .header("Accept", "text/event-stream")
                 .json(&body),
         )?;
