@@ -78,10 +78,10 @@ pub fn send(
     })?;
     match response.status().as_u16() {
         200..=299 => Ok(response),
-        401 => Err("key inválida".into()),
-        429 => Err("rate limit".into()),
-        500..=599 => Err("proveedor caído".into()),
-        // El cuerpo no se muestra: puede ser largo o llevar detalles del proveedor.
+        // El cuerpo nunca se muestra ni se registra: el 401 de OpenAI repite parte de la key.
+        status @ 401 => Err(format!("key inválida ({status})")),
+        status @ 429 => Err(format!("rate limit ({status})")),
+        status @ 500..=599 => Err(format!("proveedor caído ({status})")),
         status => Err(format!("HTTP {status}")),
     }
 }
@@ -100,6 +100,18 @@ pub fn lines<'a>(
     })
 }
 
+/// Mensaje de un evento de error del stream: solo su `type`, nunca `message` (puede llevar la key).
+pub fn provider_error(error: &Value) -> String {
+    let kind = error
+        .get("type")
+        .and_then(Value::as_str)
+        .filter(|t| t.len() <= 40 && t.chars().all(|c| c.is_ascii_lowercase() || c == '_'));
+    match kind {
+        Some(kind) => format!("error del proveedor: {kind}"),
+        None => "error del proveedor".into(),
+    }
+}
+
 fn read_error(e: &io::Error) -> String {
     let reqwest_timeout = e
         .get_ref()
@@ -108,7 +120,8 @@ fn read_error(e: &io::Error) -> String {
     if reqwest_timeout || e.kind() == io::ErrorKind::TimedOut {
         "tiempo agotado".into()
     } else {
-        format!("stream interrumpido: {e}")
+        // Sin detalle: el error de reqwest incluye la URL.
+        "stream interrumpido".into()
     }
 }
 
@@ -196,8 +209,7 @@ fn parse_sse_lines(
         let chunk: Value =
             serde_json::from_str(data).map_err(|e| format!("respuesta inválida: {e}"))?;
         if let Some(error) = chunk.get("error") {
-            let message = error.get("message").and_then(Value::as_str);
-            return Err(message.unwrap_or("error del proveedor").to_string());
+            return Err(provider_error(error));
         }
         let delta = chunk
             .get("choices")
@@ -313,9 +325,9 @@ mod tests {
     }
 
     #[test]
-    fn evento_de_error_corta_el_stream_con_su_mensaje() {
+    fn evento_de_error_corta_el_stream_sin_mostrar_su_mensaje() {
         let (r, _) = parse(ERROR);
-        assert_eq!(r.unwrap_err(), "model runner has unexpectedly stopped");
+        assert_eq!(r.unwrap_err(), "error del proveedor: api_error");
     }
 
     #[test]
@@ -393,10 +405,10 @@ mod tests {
     #[test]
     fn los_estados_http_se_traducen_a_mensajes_cortos() {
         for (status, message) in [
-            ("401 Unauthorized", "key inválida"),
-            ("429 Too Many Requests", "rate limit"),
-            ("500 Internal Server Error", "proveedor caído"),
-            ("503 Service Unavailable", "proveedor caído"),
+            ("401 Unauthorized", "key inválida (401)"),
+            ("429 Too Many Requests", "rate limit (429)"),
+            ("500 Internal Server Error", "proveedor caído (500)"),
+            ("503 Service Unavailable", "proveedor caído (503)"),
         ] {
             let (base_url, _server) =
                 fake_server::serve_once(status, "{\"error\": \"detalle largo\"}");
@@ -405,6 +417,34 @@ mod tests {
                 .unwrap_err();
             assert_eq!(err, message, "{status}");
         }
+    }
+
+    /// Cuerpo de un 401 de OpenAI: repite parte de la key.
+    const KEY_ECHO: &str = "{\"error\": {\"message\": \"Incorrect API key provided: sk-proj-FAKE********9xQz\", \"type\": \"invalid_request_error\"}}";
+
+    #[test]
+    fn el_cuerpo_de_un_error_http_nunca_llega_al_mensaje() {
+        for (status, message) in [
+            ("401 Unauthorized", "key inválida (401)"),
+            ("404 Not Found", "HTTP 404"),
+        ] {
+            let (base_url, _server) = fake_server::serve_once(status, KEY_ECHO);
+            let err = OpenAiCompat::new(&base_url, None)
+                .stream(&hola(), &mut |_| {})
+                .unwrap_err();
+            assert_eq!(err.to_string(), message);
+            assert!(!err.contains("sk-") && !err.contains("9xQz"), "{err}");
+        }
+    }
+
+    #[test]
+    fn un_evento_de_error_del_stream_solo_muestra_su_tipo() {
+        let sse = format!("data: {KEY_ECHO}\n\n");
+        let (r, _) = parse(&sse);
+        assert_eq!(r.unwrap_err(), "error del proveedor: invalid_request_error");
+        // Sin `type` no queda nada del cuerpo.
+        let (r, _) = parse("data: {\"error\": {\"message\": \"sk-proj-FAKE\"}}\n\n");
+        assert_eq!(r.unwrap_err(), "error del proveedor");
     }
 
     #[test]
