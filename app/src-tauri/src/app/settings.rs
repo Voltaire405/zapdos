@@ -104,7 +104,28 @@ pub fn settings_state(app: AppHandle) -> View {
         trusted: trusted(),
     };
     if cfg!(debug_assertions) {
-        let json = serde_json::to_string(&view).unwrap_or_default();
+        // Resumen para el e2e (qué proveedores tienen key y el permiso), en el orden de
+        // los campos: `json!` los ordenaría.
+        #[derive(Serialize)]
+        struct Key<'a> {
+            id: &'a str,
+            has_key: bool,
+        }
+        #[derive(Serialize)]
+        struct Summary<'a> {
+            providers: Vec<Key<'a>>,
+            trusted: bool,
+        }
+        let summary = Summary {
+            providers: (view.providers.iter())
+                .map(|p| Key {
+                    id: &p.id,
+                    has_key: p.has_key,
+                })
+                .collect(),
+            trusted: view.trusted,
+        };
+        let json = serde_json::to_string(&summary).unwrap_or_default();
         eprintln!("zapdos: ajustes payload={json}");
     }
     view
@@ -175,6 +196,7 @@ pub fn open_accessibility(app: AppHandle) {
 
 /// Muestra Ajustes en `section` (`permisos`, `atajos`, …). Seguro desde cualquier hilo.
 pub fn open(app: &AppHandle, section: Option<&str>) {
+    super::recorder::refresh_system();
     let section = section.unwrap_or("").to_string();
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {

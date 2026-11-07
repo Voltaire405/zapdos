@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 /// Uso reciente: el último uso de cada comando (segundos Unix), en un archivo local.
 // ponytail: solo recencia, sin frecuencia; añadir un contador si el orden no convence.
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Recents(HashMap<String, u64>);
 

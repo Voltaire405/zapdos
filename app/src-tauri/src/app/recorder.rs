@@ -71,8 +71,25 @@ fn entries(config: &Config) -> Vec<Entry> {
     std::iter::once(launcher).chain(commands).collect()
 }
 
-/// Los atajos del sistema activos ahora (Spotlight, fuente de entrada).
+/// Los atajos del sistema (Spotlight, fuente de entrada), leídos la primera vez y tras
+/// `refresh_system`: lanzar `defaults` en cada recarga de la config sobra.
 fn system() -> Vec<(Shortcut, &'static str)> {
+    SYSTEM
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(read_system)
+        .clone()
+}
+
+/// Olvida los atajos del sistema leídos: al abrir Ajustes o antes de aplicar un atajo, el
+/// usuario puede haber cambiado los de macOS.
+pub fn refresh_system() {
+    *SYSTEM.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+static SYSTEM: Mutex<Option<Vec<(Shortcut, &'static str)>>> = Mutex::new(None);
+
+fn read_system() -> Vec<(Shortcut, &'static str)> {
     let json = match zapdos_core::debug_env(SYMBOLIC_ENV) {
         Some(path) => std::fs::read_to_string(path).unwrap_or_default(),
         // `defaults` pasa por cfprefsd: el archivo en disco puede ir por detrás.
@@ -125,6 +142,7 @@ pub fn apply(app: &AppHandle, target: &str, hotkey: &str) -> Applied {
         .filter(|e| e.target != target)
         .filter_map(|e| Some((e.title, e.hotkey?)))
         .collect();
+    refresh_system();
     let shortcut = match check(hotkey, &others, &system()) {
         Verdict::Valid(s) => s,
         Verdict::Spotlight => return result("spotlight", "Spotlight usa ⌘Space".into()),

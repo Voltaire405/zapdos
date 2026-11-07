@@ -3,7 +3,7 @@
 
 use super::{CONFIG_INVALID, hide, register_commands, start};
 use crate::tray::{Kind, Model, Status, config_alert, dump};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
@@ -22,6 +22,8 @@ const ID: &str = "zapdos";
 #[derive(Default)]
 pub struct Tray {
     model: Mutex<Model>,
+    /// El último modelo dibujado (solo en el hilo principal): sin cambios no se redibuja.
+    drawn: Mutex<Option<Model>>,
     pub config: Mutex<Option<Arc<Config>>>,
 }
 
@@ -46,15 +48,29 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Cambia el modelo y redibuja el icono en el hilo principal. Seguro desde cualquier hilo:
-/// el lock se suelta antes de tocar la bandeja.
+/// Cambia el modelo y redibuja el icono en el hilo principal si cambió. Seguro desde
+/// cualquier hilo: el lock del modelo se suelta antes de tocar la bandeja.
 pub fn update(app: &AppHandle, change: impl FnOnce(&mut Model)) {
-    change(&mut app.state::<Tray>().model.lock().unwrap());
+    let tray = app.state::<Tray>();
+    let mut model = tray.model.lock().unwrap();
+    let before = model.clone();
+    change(&mut model);
+    // Antes de dibujar el primero (`install`) siempre se encola.
+    if *model == before && tray.drawn.lock().unwrap().is_some() {
+        return;
+    }
+    drop(model);
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
-        let model = handle.state::<Tray>().model.lock().unwrap().clone();
-        if let Err(e) = apply(&handle, &model) {
-            eprintln!("zapdos: no se pudo actualizar el icono: {e}");
+        let tray = handle.state::<Tray>();
+        let model = tray.model.lock().unwrap().clone();
+        let mut drawn = tray.drawn.lock().unwrap();
+        if drawn.as_ref() == Some(&model) {
+            return;
+        }
+        match apply(&handle, &model) {
+            Ok(()) => *drawn = Some(model),
+            Err(e) => eprintln!("zapdos: no se pudo actualizar el icono: {e}"),
         }
     });
 }
@@ -83,15 +99,26 @@ pub fn listen_config(app: &AppHandle) {
     });
 }
 
+/// El icono de `status`, decodificado una sola vez por sesión.
 fn icon(status: Status) -> Image<'static> {
+    static ICONS: OnceLock<[Image<'static>; 4]> = OnceLock::new();
     // @2x: tray-icon fija la altura en 18 pt, así se ve nítido en Retina.
-    let png: &[u8] = match status {
-        Status::Idle => include_bytes!("../../icons/tray/idle@2x.png"),
-        Status::Running => include_bytes!("../../icons/tray/running@2x.png"),
-        Status::Paused => include_bytes!("../../icons/tray/paused@2x.png"),
-        Status::Attention => include_bytes!("../../icons/tray/attention@2x.png"),
+    let decode = |png: &[u8]| Image::from_bytes(png).expect("PNG del icono de estado");
+    let icons = ICONS.get_or_init(|| {
+        [
+            decode(include_bytes!("../../icons/tray/idle@2x.png")),
+            decode(include_bytes!("../../icons/tray/running@2x.png")),
+            decode(include_bytes!("../../icons/tray/paused@2x.png")),
+            decode(include_bytes!("../../icons/tray/attention@2x.png")),
+        ]
+    });
+    let i = match status {
+        Status::Idle => 0,
+        Status::Running => 1,
+        Status::Paused => 2,
+        Status::Attention => 3,
     };
-    Image::from_bytes(png).expect("PNG del icono de estado")
+    icons[i].clone()
 }
 
 fn apply(app: &AppHandle, model: &Model) -> tauri::Result<()> {

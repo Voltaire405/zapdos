@@ -118,7 +118,7 @@ fn pick_and_run(app: &AppHandle, config: Arc<Config>, ticket: Ticket, pressed: I
     let picker = Picker {
         config: config.clone(),
         inputs: launch.inputs.clone(),
-        recents,
+        recents: recents.clone(),
         choice: choice_tx,
     };
     let rows = picker.rows("");
@@ -144,7 +144,7 @@ fn pick_and_run(app: &AppHandle, config: Arc<Config>, ticket: Ticket, pressed: I
         return;
     };
     if let Some(path) = recents_path(app) {
-        let mut recents = Recents::parse(&std::fs::read_to_string(&path).unwrap_or_default());
+        let mut recents = recents;
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());

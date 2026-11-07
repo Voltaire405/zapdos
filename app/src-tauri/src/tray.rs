@@ -11,7 +11,7 @@ pub enum Status {
 }
 
 /// Lo que el icono sabe de Zapdos. Todo cambio pasa por aquí y el icono se redibuja entero.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct Model {
     /// Atajo del launcher tal como está en `commands.toml` (`Alt+Space`).
     pub launcher_hotkey: Option<String>,

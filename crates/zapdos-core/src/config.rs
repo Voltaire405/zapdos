@@ -224,6 +224,8 @@ pub struct LiveConfig {
     path: PathBuf,
     /// Lo último leído (contenido o error de lectura): sin cambios no se vuelve a validar.
     seen: Option<Result<String, String>>,
+    /// Fecha de modificación y tamaño de lo último leído: si no cambian, no se lee.
+    stamp: Option<(std::time::SystemTime, u64)>,
     /// La última configuración válida; una versión inválida no la sustituye.
     pub current: Option<Arc<Config>>,
 }
@@ -233,6 +235,7 @@ impl LiveConfig {
         LiveConfig {
             path,
             seen: None,
+            stamp: None,
             current: None,
         }
     }
@@ -240,6 +243,15 @@ impl LiveConfig {
     /// Relee el archivo. `Ok(true)` si cambió y es válido (pasa a `current`), `Ok(false)` si
     /// no cambió, y `Err` con la línea si es inválido o no se puede leer: `current` se queda.
     pub fn poll(&mut self) -> Result<bool, ConfigError> {
+        // Sin metadatos (archivo ausente…) se lee siempre: el error de lectura sale igual.
+        let stamp = std::fs::metadata(&self.path)
+            .ok()
+            .and_then(|m| Some((m.modified().ok()?, m.len())));
+        if stamp.is_some() && stamp == self.stamp {
+            return Ok(false);
+        }
+        self.stamp = stamp;
+        // Un `touch` cambia la fecha pero no el contenido: se compara igual.
         let read = std::fs::read_to_string(&self.path).map_err(|e| e.to_string());
         if self.seen.as_ref() == Some(&read) {
             return Ok(false);
