@@ -475,6 +475,7 @@ mod tests {
         /// Lecturas por accesibilidad intentadas.
         ax_reads: RefCell<u32>,
         cache: StrategyCache,
+        bundle_id: RefCell<&'static str>,
     }
 
     impl Fakes {
@@ -492,6 +493,7 @@ mod tests {
                 focus_returns: true,
                 ax_reads: RefCell::new(0),
                 cache: StrategyCache::default(),
+                bundle_id: RefCell::new("com.apple.TextEdit"),
             }
         }
     }
@@ -507,7 +509,7 @@ mod tests {
     impl FocusTracker for Fakes {
         fn capture(&self) -> Option<Destination> {
             Some(Destination {
-                bundle_id: Some("com.apple.TextEdit".into()),
+                bundle_id: Some(self.bundle_id.borrow().to_string()),
                 pid: *self.frontmost.borrow(),
             })
         }
@@ -606,6 +608,17 @@ mod tests {
         assert_eq!(second.strategy, Some(ReadStrategy::SimulatedCopy));
         assert_eq!(second.outcome, Outcome::Pasted);
         assert!(second.to_string().contains(" cache=copia_simulada"));
+    }
+
+    #[test]
+    fn la_cache_de_una_app_no_afecta_a_otra() {
+        let mut f = Fakes::with_selection(None);
+        f.copied = Some("hola".into());
+        run(&f);
+        *f.bundle_id.borrow_mut() = "com.microsoft.VSCode";
+        let other = run(&f);
+        assert_eq!(*f.ax_reads.borrow(), 2);
+        assert!(!other.to_string().contains("cache="));
     }
 
     #[test]
