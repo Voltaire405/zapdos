@@ -2,21 +2,19 @@
 //! elegido sigue en la misma ventana como vista de resultado.
 
 use super::{
-    CACHE, REOPENED, WindowUi, config_path, hide, llm_for, notify, present, reopen, report,
-    yield_focus,
+    WindowUi, config_path, hide, llm_for, notify, present, reopen, report, spawn_invocation,
 };
 use serde::Serialize;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use zapdos_core::config::{Config, Inputs, Source};
-use zapdos_core::invocation::{Action, Launch, Outcome, Ports};
+use zapdos_core::invocation::{Launch, Outcome};
 use zapdos_core::launcher::{Recents, RowState, context, rank, row_state};
-use zapdos_core::live::Live;
-use zapdos_platform::macos::{MacOs, app_name};
+use zapdos_core::live::Ticket;
+use zapdos_platform::macos::{app_name, ports};
 
 /// Atajo del launcher si `[launcher]` no indica ninguno.
 pub const DEFAULT_HOTKEY: &str = "Alt+Space";
@@ -137,42 +135,13 @@ pub fn open(app: &AppHandle) {
 
 /// Mientras se elige, la Invocación cuenta como en vuelo: los atajos de comando se ignoran.
 fn start(app: &AppHandle, config: Arc<Config>, pressed: Instant) {
-    let Some(ticket) = app.state::<Live>().begin() else {
-        return notify(app, "Ya hay una invocación en curso");
-    };
-    REOPENED.store(false, Ordering::Relaxed);
-    let app = app.clone();
-    std::thread::spawn(move || {
-        let live = app.state::<Live>();
-        let _turn = live.turn();
-        yield_focus(&app);
-        pick_and_run(
-            &app,
-            config,
-            &ticket.cancel,
-            ticket.streaming.clone(),
-            ticket.actions,
-            pressed,
-        );
-        live.end(ticket.id);
+    spawn_invocation(app, move |app, ticket| {
+        pick_and_run(app, config, ticket, pressed)
     });
 }
 
-fn pick_and_run(
-    app: &AppHandle,
-    config: Arc<Config>,
-    cancel: &AtomicBool,
-    streaming: Arc<AtomicBool>,
-    actions: mpsc::Receiver<Action>,
-    pressed: Instant,
-) {
-    let ports = Ports {
-        focus: &MacOs,
-        selection: &MacOs,
-        clipboard: &MacOs,
-        keyboard: &MacOs,
-        cache: &CACHE,
-    };
+fn pick_and_run(app: &AppHandle, config: Arc<Config>, ticket: Ticket, pressed: Instant) {
+    let ports = ports();
     let launch = match Launch::begin(&ports) {
         Ok(launch) => launch,
         Err(r) => return eprintln!("zapdos: launcher sin destino: {r}"),
@@ -236,13 +205,12 @@ fn pick_and_run(
         app: app.clone(),
         window: window.clone(),
         title: command.title.clone(),
-        streaming,
-        actions,
+        streaming: ticket.streaming,
+        actions: ticket.actions,
     };
     super::status_icon::update(app, |m| m.used(&id, &command.title));
     let delay = super::settings::get(app).restore_delay();
-    let r = launch.run(command, argument, &*llm, cancel, delay, &mut ui);
-    super::status_icon::update(app, |m| m.running = None);
+    let r = launch.run(command, argument, &*llm, &ticket.cancel, delay, &mut ui);
     if r.outcome == Outcome::NoInput {
         hide(app); // la vista de resultado nunca llegó a abrirse
     }

@@ -34,14 +34,12 @@ mod app {
     use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
     use tauri_plugin_notification::NotificationExt;
     use zapdos_core::config::{Command, Config, LiveConfig};
-    use zapdos_core::invocation::{
-        Action, FOCUS_POLL, FOCUS_TIMEOUT, Outcome, Ports, Report, StrategyCache, Ui, invoke,
-    };
-    use zapdos_core::live::Live;
+    use zapdos_core::invocation::{Action, FOCUS_POLL, FOCUS_TIMEOUT, Outcome, Report, Ui, invoke};
+    use zapdos_core::live::{Live, Ticket};
     use zapdos_core::llm::{LlmProvider, connect_with};
     use zapdos_core::log::{MAX_LOG_BYTES, RotatingLog};
     use zapdos_core::ports::{Destination, FocusTracker};
-    use zapdos_platform::macos::{MacOs, float_over_fullscreen, into_panel};
+    use zapdos_platform::macos::{MacOs, float_over_fullscreen, into_panel, ports};
 
     /// Variable de entorno con la ruta de `commands.toml` (pruebas); si no, `app_config_dir`.
     const CONFIG_ENV: &str = "ZAPDOS_CONFIG";
@@ -53,8 +51,6 @@ mod app {
     pub const CONFIG_RELOADED: &str = "config://reloaded";
 
     static LOG: OnceLock<RotatingLog> = OnceLock::new();
-    /// Caché de estrategia de lectura de la sesión.
-    static CACHE: StrategyCache = StrategyCache::new();
 
     pub fn run() {
         tauri::Builder::default()
@@ -271,45 +267,46 @@ mod app {
         }
     }
 
-    /// Arranca una Invocación en otro hilo: el guard del clipboard duerme y el stream
-    /// bloquea, y el hilo principal debe seguir atendiendo la ventana. En vuelo, el atajo
-    /// se ignora con aviso; con un resultado pendiente, lo descarta.
-    fn start(app: &AppHandle, config: Arc<Config>, index: usize) {
+    /// Arranca una Invocación (atajo de comando o launcher) en otro hilo: el guard del
+    /// clipboard duerme y el stream bloquea, y el hilo principal debe seguir atendiendo la
+    /// ventana. En vuelo, el atajo se ignora con aviso; con un resultado pendiente, lo descarta.
+    pub fn spawn_invocation(
+        app: &AppHandle,
+        run: impl FnOnce(&AppHandle, Ticket) + Send + 'static,
+    ) -> bool {
         let Some(ticket) = app.state::<Live>().begin() else {
             eprintln!("zapdos: atajo ignorado: hay un stream en vuelo");
-            return notify(app, "Ya hay una invocación en curso");
+            notify(app, "Ya hay una invocación en curso");
+            return false;
         };
         REOPENED.store(false, Ordering::Relaxed);
-        let command = &config.commands[index];
-        let title = command.title.clone();
-        status_icon::update(app, |m| m.used(command.id.get_ref(), &title));
         let app = app.clone();
         std::thread::spawn(move || {
             let live = app.state::<Live>();
             // La anterior termina de restaurar el clipboard antes de capturar.
             let _turn = live.turn();
             yield_focus(&app);
-            run_invocation(
-                &app,
-                &config.commands[index],
-                &config,
-                ticket.cancel.clone(),
-                ticket.streaming.clone(),
-                ticket.actions,
-            );
-            live.end(ticket.id);
+            let id = ticket.id;
+            run(&app, ticket);
+            live.end(id);
             status_icon::update(&app, |m| m.running = None);
         });
+        true
     }
 
-    fn run_invocation(
-        app: &AppHandle,
-        command: &Command,
-        config: &Config,
-        cancel: Arc<AtomicBool>,
-        streaming: Arc<AtomicBool>,
-        actions: mpsc::Receiver<Action>,
-    ) {
+    /// El atajo de un comando (o un reciente del menú).
+    fn start(app: &AppHandle, config: Arc<Config>, index: usize) {
+        let command = &config.commands[index];
+        let (id, title) = (command.id.get_ref().clone(), command.title.clone());
+        let config = config.clone();
+        if spawn_invocation(app, move |app, ticket| {
+            run_invocation(app, &config.commands[index], &config, ticket)
+        }) {
+            status_icon::update(app, |m| m.used(&id, &title));
+        }
+    }
+
+    fn run_invocation(app: &AppHandle, command: &Command, config: &Config, ticket: Ticket) {
         // La key se lee antes de capturar: el diálogo del llavero robaría el foco al destino.
         let llm = match llm_for(app, command, config) {
             Ok(llm) => llm,
@@ -323,18 +320,11 @@ mod app {
             app: app.clone(),
             window: window.clone(),
             title: command.title.clone(),
-            streaming,
-            actions,
-        };
-        let ports = Ports {
-            focus: &MacOs,
-            selection: &MacOs,
-            clipboard: &MacOs,
-            keyboard: &MacOs,
-            cache: &CACHE,
+            streaming: ticket.streaming,
+            actions: ticket.actions,
         };
         let delay = settings::get(app).restore_delay();
-        let r = invoke(&ports, command, &*llm, &cancel, delay, &mut ui);
+        let r = invoke(&ports(), command, &*llm, &ticket.cancel, delay, &mut ui);
         report(app, &window, &r);
     }
 

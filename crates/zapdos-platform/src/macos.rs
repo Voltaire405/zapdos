@@ -17,10 +17,23 @@ use objc2_core_graphics::{
     CGEvent, CGEventFlags, CGEventSource, CGEventSourceStateID, CGEventTapLocation,
 };
 use objc2_foundation::{NSArray, NSData, NSString};
+use zapdos_core::invocation::{Ports, StrategyCache};
 use zapdos_core::ports::*;
 
 /// Implementa todos los puertos del spike sobre las APIs de macOS.
 pub struct MacOs;
+
+/// Los puertos de una Invocación en macOS, con la caché de estrategia de la sesión.
+pub fn ports() -> Ports<'static> {
+    static CACHE: StrategyCache = StrategyCache::new();
+    Ports {
+        focus: &MacOs,
+        selection: &MacOs,
+        clipboard: &MacOs,
+        keyboard: &MacOs,
+        cache: &CACHE,
+    }
+}
 
 impl FocusTracker for MacOs {
     fn capture(&self) -> Option<Destination> {
