@@ -1,6 +1,7 @@
 //! Spike: ⌃⌥U transforma la selección y la pega en su sitio.
 //!
 //! - `zapdos-spike`: Fase 0, pasa la selección a mayúsculas.
+//! - `zapdos-spike key <provider.id>`: guarda la API key en el llavero.
 //! - `zapdos-spike <commands.toml> [id]`: ejecuta el comando `id` (o el primero) con su LLM
 //!   y muestra los deltas en stderr.
 
@@ -10,13 +11,16 @@ fn main() {
     use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
     use std::io::Write;
     use zapdos_core::config::Config;
-    use zapdos_core::llm::OpenAiCompat;
+    use zapdos_core::llm::connect;
     use zapdos_core::ports::Permissions;
     use zapdos_core::spike::{Outcome, Ports, RESTORE_DELAY, run_command, run_uppercase};
     use zapdos_platform::macos::{MacOs, run_event_loop};
 
     // Con ruta a commands.toml se ejecuta un comando; sin ella, la Fase 0 (mayúsculas).
-    let mut args = std::env::args().skip(1);
+    let mut args = std::env::args().skip(1).peekable();
+    if args.peek().map(String::as_str) == Some("key") {
+        save_key(args.nth(1));
+    }
     let command = args.next().map(|path| {
         let fail = |msg: String| -> ! {
             eprintln!("zapdos-spike: {msg}");
@@ -33,21 +37,26 @@ fn main() {
             fail(format!("no hay comando `{}`", id.unwrap_or_default()))
         };
         let command = config.commands.swap_remove(i);
-        let provider = config.provider(command.provider.get_ref()).expect("validado al cargar");
-        if provider.requires_key {
-            // ponytail: las keys llegan con el keyring (ticket 07); hasta entonces solo proveedores locales.
-            fail(format!(
-                "el proveedor `{}` requiere key; el spike aún no las gestiona (usa requires_key = false)",
-                provider.id.get_ref()
-            ));
-        }
+        let provider = config
+            .provider(command.provider.get_ref())
+            .expect("validado al cargar");
+        let id = provider.id.get_ref();
+        let key = provider
+            .requires_key
+            .then(|| {
+                keyring::Entry::new("zapdos", id)
+                    .and_then(|e| e.get_password())
+                    .ok()
+            })
+            .flatten();
+        let llm = connect(provider, key)
+            .unwrap_or_else(|e| fail(format!("{e}; guárdala con `zapdos-spike key {id}`")));
         eprintln!(
             "zapdos-spike: comando `{}` con {} en {}",
             command.id.get_ref(),
             command.model,
             provider.base_url
         );
-        let llm = OpenAiCompat::new(&provider.base_url, None);
         (command, llm)
     });
 
@@ -94,7 +103,7 @@ fn main() {
                     eprint!("{d}");
                     let _ = std::io::stderr().flush();
                 };
-                let report = run_command(&ports, command, llm, restore_delay, &mut on_delta);
+                let report = run_command(&ports, command, &**llm, restore_delay, &mut on_delta);
                 // Tras los deltas, el informe empieza en su propia línea.
                 eprintln!();
                 report
@@ -109,6 +118,38 @@ fn main() {
     eprintln!("zapdos-spike: residente; pulsa ⌃⌥U con texto seleccionado (Ctrl+C para salir)");
     run_event_loop();
     drop(manager);
+}
+
+/// `zapdos-spike key <provider.id>`: lee la key de stdin sin eco y la guarda en el llavero
+/// (service `zapdos`, account `<provider.id>`). La key nunca se imprime.
+#[cfg(target_os = "macos")]
+fn save_key(id: Option<String>) -> ! {
+    use std::process::{Command, exit};
+    let Some(id) = id else {
+        eprintln!("uso: zapdos-spike key <provider.id>");
+        exit(2)
+    };
+    eprint!("API key de `{id}` (no se muestra): ");
+    // Sin eco solo si stdin es una terminal; con una tubería `stty` falla y da igual.
+    let stty = |arg| Command::new("stty").arg(arg).status();
+    let _ = stty("-echo");
+    let mut key = String::new();
+    let read = std::io::stdin().read_line(&mut key);
+    let _ = stty("echo");
+    eprintln!();
+    let key = key.trim();
+    if read.is_err() || key.is_empty() {
+        eprintln!("zapdos-spike: no se leyó ninguna key");
+        exit(2)
+    }
+    match keyring::Entry::new("zapdos", &id).and_then(|e| e.set_password(key)) {
+        Ok(()) => eprintln!("zapdos-spike: key de `{id}` guardada en el llavero"),
+        Err(e) => {
+            eprintln!("zapdos-spike: no se pudo guardar la key: {e}");
+            exit(1)
+        }
+    }
+    exit(0)
 }
 
 #[cfg(not(target_os = "macos"))]
