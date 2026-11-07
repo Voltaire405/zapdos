@@ -202,6 +202,19 @@ pub fn run_event_loop() {
     app.run();
 }
 
+/// Hace que la ventana aparezca en el Space actual y sobre las apps en pantalla completa.
+///
+/// # Safety
+/// `ns_window` debe ser un `NSWindow` vivo y la llamada debe hacerse en el hilo principal.
+pub unsafe fn float_over_fullscreen(ns_window: *mut std::ffi::c_void) {
+    use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior};
+    let window = unsafe { &*ns_window.cast::<NSWindow>() };
+    window.setCollectionBehavior(
+        NSWindowCollectionBehavior::CanJoinAllSpaces
+            | NSWindowCollectionBehavior::FullScreenAuxiliary,
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
