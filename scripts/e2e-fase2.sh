@@ -217,6 +217,15 @@ if [[ -n "$ONLY_PANEL" ]]; then
   else
     row "Toggle oculta el panel" "❌" "frente $(frontmost); $(tail -1 "$LOG")"
   fi
+  "$APP/Contents/MacOS/zapdos" --tray=launcher; wait_key 5 || true
+  hidden=$(count "oculta al perder el foco")
+  osa 'tell application "Finder" to activate' >/dev/null   # pérdida de foco real
+  if wait_count "oculta al perder el foco" $((hidden + 1)) 3 && wait_front com.apple.finder 2; then
+    row "Pérdida de foco oculta el panel" "✅" "frente $(frontmost)"
+  else
+    row "Pérdida de foco oculta el panel" "❌" "frente $(frontmost); $(tail -1 "$LOG")"
+  fi
+  osa 'tell application "TextEdit" to activate' >/dev/null; wait_front com.apple.TextEdit 5 || true
   "$APP/Contents/MacOS/zapdos" --tray=settings
   if wait_count "ajustes key=true" 1 5 && [[ "$(frontmost)" == com.apple.TextEdit ]]; then
     row "Ajustes recibe el teclado" "✅" "$(grep 'ajustes key=' "$LOG" | tail -1); frente $(frontmost)"

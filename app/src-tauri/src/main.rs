@@ -41,7 +41,7 @@ mod app {
     use zapdos_core::spike::{
         Action, FOCUS_POLL, FOCUS_TIMEOUT, Outcome, Ports, Report, StrategyCache, Ui, invoke,
     };
-    use zapdos_platform::macos::{MacOs, into_panel};
+    use zapdos_platform::macos::{MacOs, float_over_fullscreen, into_panel};
 
     /// Variable de entorno con la ruta de `commands.toml` (pruebas); si no, `app_config_dir`.
     const CONFIG_ENV: &str = "ZAPDOS_CONFIG";
@@ -124,7 +124,10 @@ mod app {
                 }
                 let window = app.get_webview_window("main").expect("ventana main");
                 // SAFETY: `setup` corre en el hilo principal y la ventana existe.
-                unsafe { into_panel(window.ns_window()?) };
+                unsafe {
+                    into_panel(window.ns_window()?);
+                    float_over_fullscreen(window.ns_window()?);
+                }
                 // Clic fuera: se oculta sin cancelar; el resultado queda pendiente (ADR-0001).
                 let blurred = window.clone();
                 window.on_window_event(move |e| {

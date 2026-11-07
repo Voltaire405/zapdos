@@ -227,13 +227,13 @@ objc2::define_class!(
 
 /// Convierte la ventana en un panel no activante: recibe el teclado sin activar Zapdos (la
 /// activación es cooperativa desde macOS 14), así la app de origen sigue al frente y recupera
-/// el teclado al ocultarse. Aparece en el Space actual y sobre las apps en pantalla completa.
+/// el teclado al ocultarse.
 ///
 /// # Safety
 /// `ns_window` debe ser un `NSWindow` vivo y la llamada debe hacerse en el hilo principal.
 pub unsafe fn into_panel(ns_window: *mut std::ffi::c_void) {
     use objc2::{ClassType, msg_send, sel};
-    use objc2_app_kit::{NSPanel, NSWindowCollectionBehavior, NSWindowStyleMask};
+    use objc2_app_kit::{NSPanel, NSWindowStyleMask};
     use objc2_foundation::NSObjectProtocol;
     // SAFETY: NSPanel no añade ivars a NSWindow (test `panel_cabe_en_una_ventana`).
     unsafe { objc2::ffi::object_setClass(ns_window.cast(), ZapdosPanel::class()) };
@@ -245,7 +245,16 @@ pub unsafe fn into_panel(ns_window: *mut std::ffi::c_void) {
     if panel.respondsToSelector(prevents) {
         let _: () = unsafe { msg_send![panel, _setPreventsActivation: true] };
     }
-    panel.setCollectionBehavior(
+}
+
+/// Hace que la ventana aparezca en el Space actual y sobre las apps en pantalla completa.
+///
+/// # Safety
+/// `ns_window` debe ser un `NSWindow` vivo y la llamada debe hacerse en el hilo principal.
+pub unsafe fn float_over_fullscreen(ns_window: *mut std::ffi::c_void) {
+    use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior};
+    let window = unsafe { &*ns_window.cast::<NSWindow>() };
+    window.setCollectionBehavior(
         NSWindowCollectionBehavior::CanJoinAllSpaces
             | NSWindowCollectionBehavior::FullScreenAuxiliary,
     );
