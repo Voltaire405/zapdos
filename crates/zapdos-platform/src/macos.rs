@@ -38,6 +38,13 @@ impl FocusTracker for MacOs {
     }
 }
 
+/// Nombre visible de la app del destino («TextEdit», «Code»); la franja del launcher.
+pub fn app_name(destination: &Destination) -> Option<String> {
+    NSRunningApplication::runningApplicationWithProcessIdentifier(destination.pid)?
+        .localizedName()
+        .map(|s| s.to_string())
+}
+
 /// Lee un atributo AX; `None` si falla o no existe.
 fn ax_attribute(element: &AXUIElement, name: &'static str) -> Option<CFRetained<CFType>> {
     let mut value: *const CFType = std::ptr::null();
