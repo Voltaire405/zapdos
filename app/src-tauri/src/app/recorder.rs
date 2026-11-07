@@ -8,7 +8,7 @@ use crate::tray::symbols;
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 use tauri_plugin_opener::OpenerExt;
 use zapdos_core::config::{Config, LiveConfig, set_hotkey};
@@ -195,26 +195,43 @@ pub fn open(app: &AppHandle, focus: Option<&str>) {
         .initialization_script(&script)
         .focused(true)
         .build();
-    if let Err(e) = built {
-        eprintln!("zapdos: no se pudo abrir Ajustes: {e}");
+    match built {
+        // Cerrar o dejar la ventana mientras graba no debe dejar los atajos sueltos.
+        Ok(window) => window.on_window_event({
+            let app = app.clone();
+            move |e| {
+                if matches!(e, WindowEvent::Destroyed | WindowEvent::Focused(false)) && recording()
+                {
+                    let app = app.clone();
+                    std::thread::spawn(move || set_recording(&app, false));
+                }
+            }
+        }),
+        Err(e) => eprintln!("zapdos: no se pudo abrir Ajustes: {e}"),
     }
 }
 
 #[tauri::command]
-pub fn hotkeys(app: AppHandle) -> Vec<Entry> {
+pub async fn hotkeys(app: AppHandle) -> Vec<Entry> {
     let state = app.state::<Arc<Mutex<LiveConfig>>>();
     let config = state.lock().unwrap().current.clone();
     config.map_or_else(Vec::new, |c| entries(&c))
 }
 
 #[tauri::command]
-pub fn save_hotkey(app: AppHandle, target: String, hotkey: String) -> Applied {
+pub async fn save_hotkey(app: AppHandle, target: String, hotkey: String) -> Applied {
     apply(&app, &target, &hotkey)
 }
 
 /// El grabador toma o suelta el foco. Al soltarlo vuelven los atajos de la config vigente.
+/// `async`: fuera del hilo principal, que el plugin de atajos necesita libre.
 #[tauri::command]
-pub fn record(app: AppHandle, on: bool) {
+pub async fn record(app: AppHandle, on: bool) {
+    set_recording(&app, on);
+}
+
+fn set_recording(app: &AppHandle, on: bool) {
+    eprintln!("zapdos: grabador {}", if on { "on" } else { "off" });
     RECORDING.store(on, Ordering::Relaxed);
     let _ = app.global_shortcut().unregister_all();
     let config = app
@@ -223,8 +240,8 @@ pub fn record(app: AppHandle, on: bool) {
         .unwrap()
         .current
         .clone();
-    if let (false, false, Some(config)) = (on, status_icon::paused(&app), config) {
-        super::register_commands(&app, config);
+    if let (false, false, Some(config)) = (on, status_icon::paused(app), config) {
+        super::register_commands(app, config);
     }
 }
 

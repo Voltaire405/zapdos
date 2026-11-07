@@ -201,6 +201,7 @@ system_hotkeys 0 true
 launch
 for ((i = 0; i < 100; i++)); do grep -q 'ajustes abiertos' "$LOG" 2>/dev/null && break; sleep 0.1; done
 grep -q 'ajustes abiertos foco=launcher' "$LOG" && row "Ajustes con el grabador" "✅" "foco=launcher" || row "Ajustes con el grabador" "❌" "$(grep -m1 'en uso' "$LOG" || true)"
+grep -q 'grabador on' "$LOG" && row "Enfocar no suelta atajos" "❌" "grabador on sin clic" || row "Enfocar no suelta atajos" "✅" "sin grabador on"
 for ((i = 0; i < 30; i++)); do [[ "$(last_tray)" == *estado=attention* ]] && break; sleep 0.1; done
 [[ "$(last_tray)" == *"Atajo ⌃⌥Space en uso por otra app"* ]] && row "Arranque → attention" "✅" "$(last_tray)" || row "Arranque → attention" "❌" "$(last_tray)"
 

@@ -28,6 +28,7 @@ export function Shortcuts() {
     });
   }, []);
 
+  // Graba al hacer clic (o Espacio con el foco), no al enfocar: enfocar no suelta atajos.
   // Mientras graba, los atajos globales se sueltan para que la combinación llegue aquí.
   const start = (target: string) => {
     setRecording(target);
@@ -63,7 +64,6 @@ export function Shortcuts() {
             <button
               ref={(b) => void (b ? fields.current.set(e.target, b) : fields.current.delete(e.target))}
               className={"recorder" + (recording === e.target ? " recording" : "")}
-              onFocus={() => start(e.target)}
               onClick={() => start(e.target)}
               onBlur={stop}
               onKeyDown={(k) => keyDown(e.target, k)}
