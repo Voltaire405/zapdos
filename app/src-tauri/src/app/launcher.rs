@@ -5,7 +5,7 @@ use super::{
     WindowUi, config_path, current_config, hide, llm_for, notify, on_press, present, reopen,
     report, spawn_invocation,
 };
-use crate::tray::symbols;
+use crate::hotkey::symbols;
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, mpsc};

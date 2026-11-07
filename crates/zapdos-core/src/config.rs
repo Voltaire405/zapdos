@@ -12,8 +12,9 @@ use toml::Spanned;
 pub struct Config {
     #[serde(default)]
     pub launcher: Launcher,
-    #[serde(default)]
-    pub tray: Tray,
+    /// Sección `[tray]` (nombre fijado por la spec).
+    #[serde(default, rename = "tray")]
+    pub status_icon: StatusIconConfig,
     #[serde(default, rename = "provider")]
     pub providers: Vec<Provider>,
     #[serde(default, rename = "command")]
@@ -42,14 +43,14 @@ impl Launcher {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Tray {
+pub struct StatusIconConfig {
     #[serde(default = "yes")]
     pub visible: bool,
 }
 
-impl Default for Tray {
+impl Default for StatusIconConfig {
     fn default() -> Self {
-        Tray { visible: true }
+        StatusIconConfig { visible: true }
     }
 }
 
@@ -556,7 +557,7 @@ strip_code_fence = true
     fn configuracion_valida_se_carga_con_todas_las_secciones() {
         let c = Config::parse(VALID).unwrap();
         assert_eq!(c.launcher.hotkey.as_deref(), Some("Alt+Space"));
-        assert!(!c.tray.visible);
+        assert!(!c.status_icon.visible);
         let p = c.provider("ollama").unwrap();
         assert_eq!(p.kind, ProviderKind::OpenaiCompat);
         assert!(!p.requires_key);
@@ -574,7 +575,7 @@ strip_code_fence = true
              [[command]]\nid = \"c\"\ntitle = \"C\"\nprovider = \"p\"\nmodel = \"m\"\nprompt = \"{{input}}\"\n",
         )
         .unwrap();
-        assert!(c.tray.visible);
+        assert!(c.status_icon.visible);
         assert!(c.provider("p").unwrap().requires_key);
         let cmd = c.command("c").unwrap();
         assert_eq!(cmd.input, [Source::Selection, Source::Clipboard]);

@@ -3,8 +3,8 @@
 //! `crate::hotkey`; la escritura que conserva el formato, en `zapdos_core::config`.
 
 use super::{applied, current_config, rearm_shortcuts, status_icon};
+use crate::hotkey::symbols;
 use crate::hotkey::{Verdict, check, system_hotkeys};
-use crate::tray::symbols;
 use serde::Serialize;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};

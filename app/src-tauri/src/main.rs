@@ -4,7 +4,6 @@
 //! El WebView solo recibe eventos `invocation://*`: ni keys ni HTTP.
 
 mod hotkey;
-mod tray;
 
 #[cfg(target_os = "macos")]
 mod app {
@@ -127,7 +126,7 @@ mod app {
 
     /// Solo en depuración: una segunda instancia conduce la app por argv (e2e). `false` si
     /// no trae ninguna orden.
-    /// - `--tray=<id>` pulsa ese ítem del menú.
+    /// - `--icono=<id>` pulsa ese ítem del menú del icono de estado.
     /// - `--settings=<orden>` conduce Ajustes (ver `settings::debug`).
     /// - `--hotkey=<launcher|id>:<atajo>` guarda un atajo como el grabador.
     fn debug_argv(app: &AppHandle, argv: &[String]) -> bool {
@@ -135,7 +134,7 @@ mod app {
             return false;
         }
         let flag = |name: &str| argv.iter().find_map(|a| a.strip_prefix(name));
-        if let Some(id) = flag("--tray=") {
+        if let Some(id) = flag("--icono=") {
             let (app, id) = (app.clone(), id.to_string());
             let _ = app
                 .clone()
