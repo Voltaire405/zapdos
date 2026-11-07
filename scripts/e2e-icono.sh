@@ -4,6 +4,9 @@
 # en depuración; la segunda instancia lo reenvía a la primera). Cada cambio del icono deja en
 # el log una línea `tray estado=… visible=… tooltip=«…» menu=…` que es lo que se comprueba.
 #
+# Ajustes (ticket 13): `zapdos --settings=<orden>` guarda una key FALSA (account e2e-fake,
+# se borra al salir), la prueba contra un servidor local y simula revocar el permiso.
+#
 # Uso: ./scripts/e2e-icono.sh        (SKIP_BUILD=1 reutiliza el .app ya compilado)
 set -euo pipefail
 
@@ -20,6 +23,10 @@ TOML="$PWD/$OUT/commands.toml"
 
 # Un servidor que acepta y no responde: el stream queda en vuelo hasta cerrarlo.
 STALL_PORT=8799
+FAKE_PORT=8798
+# Permiso de Accesibilidad simulado (solo depuración): «1» concedido, «0» revocado.
+AX="$PWD/$OUT/ax"; echo 1 > "$AX"
+launch() { open --env "ZAPDOS_CONFIG=$TOML" --env "ZAPDOS_AX_FILE=$AX" --stdout "$LOG" --stderr "$LOG" "$APP"; }
 valid() { # visible
   cat > "$TOML" <<EOF
 [launcher]
@@ -33,6 +40,12 @@ id = "local"
 kind = "openai_compat"
 base_url = "http://127.0.0.1:$STALL_PORT/v1"
 requires_key = false
+
+# Ajustes (ticket 13): key FALSA guardada por la app y probada contra un servidor local.
+[[provider]]
+id = "e2e-fake"
+kind = "anthropic"
+base_url = "http://127.0.0.1:$FAKE_PORT/v1"
 
 [[command]]
 id = "mayus"
@@ -83,10 +96,14 @@ row "Un dibujo por estado" "$([[ $n == 4 ]] && echo ✅ || echo ❌)" "$n dibujo
 
 say "Arranque"
 stop_spike; stop_app; : > "$LOG"
-trap stop_app EXIT
+FAKE_ACCOUNT=e2e-fake
+forget_key() { security delete-generic-password -s zapdos -a "$FAKE_ACCOUNT" >/dev/null 2>&1 || true; }
+cleanup() { stop_app; forget_key; [[ -n "${fake:-}" ]] && kill "$fake" 2>/dev/null; rm -f "$OUT/settings.json"; }
+forget_key; rm -f "$OUT/settings.json"
+trap cleanup EXIT
 valid true
 t0=$(perl -MTime::HiRes=time -e 'printf "%d", time*1000')
-open --env "ZAPDOS_CONFIG=$TOML" --stdout "$LOG" --stderr "$LOG" "$APP"
+launch
 for ((i = 0; i < 100; i++)); do grep -q 'estado=idle visible=true' "$LOG" 2>/dev/null && break; sleep 0.05; done
 ms=$(( $(perl -MTime::HiRes=time -e 'printf "%d", time*1000') - t0 ))
 row "Icono al arrancar" "$( ((ms <= 1000)) && echo ✅ || echo ⚠️)" "${ms} ms desde open (incluye lanzar el proceso)"
@@ -139,6 +156,81 @@ expect "Autostart activado" autostart '[x] Iniciar con la sesión'
 agent=$(ls ~/Library/LaunchAgents 2>/dev/null | grep -vxF -f "$OUT/agents-antes.txt" || true)
 expect "Autostart desactivado" autostart '[ ] Iniciar con la sesión'
 row "LaunchAgent" "$([[ -n "$agent" && ! -e ~/Library/LaunchAgents/$agent ]] && echo ✅ || echo ❌)" "creado y borrado: ${agent:-ninguno}"
+
+say "Ajustes: keys, tiempos y permiso"
+settings() { "$APP/Contents/MacOS/zapdos" "--settings=$1" >/dev/null 2>&1 || true; }
+# Espera una línea nueva del log que contenga el patrón (desde la línea $1).
+wait_log() { # desde, patrón, décimas
+  local i line=""
+  for ((i = 0; i < ${3:-50}; i++)); do
+    line=$(tail -n +"$(($1 + 1))" "$LOG" | grep -F -- "$2" | tail -1 || true)
+    [[ -n "$line" ]] && break; sleep 0.1
+  done
+  printf '%s' "$line"
+}
+lines() { wc -l < "$LOG" | tr -d ' '; }
+# Servidor falso: tarda 2 s y responde 401; apunta la x-api-key recibida.
+cat > "$OUT/fake.py" <<'PY'
+import http.server, sys, time
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        open(sys.argv[2], "w").write(self.headers.get("x-api-key", ""))
+        time.sleep(2)
+        try:
+            self.send_response(401); self.end_headers(); self.wfile.write(b'{"error":"x"}')
+        except OSError:
+            pass
+    def log_message(self, *a): pass
+http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
+PY
+python3 "$OUT/fake.py" "$FAKE_PORT" "$OUT/received-key" & fake=$!
+FAKE="sk-ant-e2e-FAKE-$RANDOM$RANDOM"
+
+n=$(lines); click settings
+line=$(wait_log "$n" 'ajustes payload=' 100)
+[[ "$line" == *'"id":"e2e-fake"'*'"has_key":false'* ]] && row "Ajustes… desde el menú" "✅" "sin key: has_key=false" || row "Ajustes… desde el menú" "❌" "${line:-sin payload}"
+n=$(lines); settings "save_key:$FAKE_ACCOUNT:$FAKE"
+line=$(wait_log "$n" "key guardada para $FAKE_ACCOUNT")
+security find-generic-password -s zapdos -a "$FAKE_ACCOUNT" >/dev/null 2>&1 && in_kc=sí || in_kc=no
+row "Key en el llavero" "$([[ -n "$line" && $in_kc == sí ]] && echo ✅ || echo ❌)" "service zapdos, account $FAKE_ACCOUNT: $in_kc"
+n=$(lines); settings open:proveedores
+line=$(wait_log "$n" 'ajustes payload=' 50)
+[[ "$line" == *'"id":"e2e-fake"'*'"has_key":true'* ]] && row "El WebView sabe que hay key" "✅" "has_key=true" || row "El WebView sabe que hay key" "❌" "${line:-sin payload}"
+n=$(lines); settings "test_key:$FAKE_ACCOUNT"
+line=$(wait_log "$n" "probar $FAKE_ACCOUNT:" 100)
+[[ "$line" == *"key inválida (401)"* && "$(cat "$OUT/received-key" 2>/dev/null)" == "$FAKE" ]] \
+  && row "Probar: error mapeado" "✅" "${line#zapdos: } con la key del llavero" || row "Probar: error mapeado" "❌" "${line:-sin respuesta}"
+n=$(lines); settings "timings:300:10:1"; t0=$(perl -MTime::HiRes=time -e 'printf "%d", time*1000')
+settings "test_key:$FAKE_ACCOUNT"
+line=$(wait_log "$n" "probar $FAKE_ACCOUNT:" 50)
+ms=$(( $(perl -MTime::HiRes=time -e 'printf "%d", time*1000') - t0 ))
+[[ "$line" == *"tiempo agotado"* ]] && row "Timeout editado sin reiniciar" "✅" "idle 1 s → tiempo agotado en ${ms} ms" || row "Timeout editado sin reiniciar" "❌" "${line:-sin respuesta}"
+settings "timings:300:10:60"
+leaks=$(cat "$LOG" ~/Library/Logs/com.voltaire405.zapdos/zapdos.log 2>/dev/null | grep -c -F -- "$FAKE" || true)
+row "La key nunca sale" "$( ((leaks == 0)) && echo ✅ || echo ❌)" "$leaks apariciones en payloads al WebView y logs"
+
+n=$(lines); echo 0 > "$AX"; t0=$(perl -MTime::HiRes=time -e 'printf "%d", time*1000')
+line=$(wait_log "$n" 'estado=attention visible=true tooltip=«Zapdos · Falta el permiso de Accesibilidad»' 60)
+ms=$(( $(perl -MTime::HiRes=time -e 'printf "%d", time*1000') - t0 ))
+[[ -n "$line" ]] && ((ms <= 5000)) && row "Permiso revocado → attention" "✅" "${ms} ms" || row "Permiso revocado → attention" "❌" "${line:-sin cambio} (${ms} ms)"
+n=$(lines); echo 1 > "$AX"
+line=$(wait_log "$n" 'estado=idle' 60)
+row "Permiso concedido → idle" "$([[ -n "$line" ]] && echo ✅ || echo ❌)" "${line:-sigue en attention}"
+
+pgrep -xq "System Settings" && was_open=1 || was_open=0
+n=$(lines); settings open_accessibility
+line=$(wait_log "$n" 'abriendo x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility')
+for ((i = 0; i < 50; i++)); do pgrep -xq "System Settings" && break; sleep 0.1; done
+pgrep -xq "System Settings" && opened=sí || opened=no
+row "Onboarding: botón al panel" "$([[ -n "$line" && $opened == sí ]] && echo ✅ || echo ❌)" "Privacy_Accessibility; Ajustes del Sistema abierto: $opened"
+((was_open)) || pkill -x "System Settings" 2>/dev/null || true
+
+say "Arranque sin permiso: onboarding"
+stop_app; echo 0 > "$AX"; n=$(lines); launch
+line=$(wait_log "$n" 'ajustes abiertos sección=permisos' 100)
+pay=$(wait_log "$n" '"trusted":false' 50)
+[[ -n "$line" && -n "$pay" ]] && row "Onboarding al arrancar" "✅" "Ajustes en Permisos, trusted=false" || row "Onboarding al arrancar" "❌" "${line:-no se abrió}"
+echo 1 > "$AX"; wait_log "$n" 'permiso de Accesibilidad concedido' 60 >/dev/null
 
 say "Salir"
 click quit
