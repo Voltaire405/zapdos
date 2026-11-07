@@ -134,15 +134,17 @@ clip_set() {
     it.setStringForType(\$('propio'), \$('dev.zapdos.custom'));
     pb.writeObjects(\$([it]));" >/dev/null
 }
-# Huella del clipboard: una línea por ítem y tipo, con el sha256 de sus datos.
+# Huella del clipboard: una línea por ítem y tipo con el sha256 de sus datos,
+# o «nil» si el tipo se anuncia pero no tiene datos (macOS lo deriva al pedirlo).
 clip_fingerprint() {
   jxa "ObjC.import('AppKit');
     var items = \$.NSPasteboard.generalPasteboard.pasteboardItems, out = [];
     for (var i = 0; i < items.count; i++) { var it = items.objectAtIndex(i), ts = it.types;
       for (var j = 0; j < ts.count; j++) { var t = ts.objectAtIndex(j), d = it.dataForType(t);
-        out.push(i + ' ' + t.js + ' ' + (d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js)); } }
+        out.push(i + ' ' + t.js + ' ' + (d.isNil() ? 'NIL' : d.base64EncodedStringWithOptions(0).js)); } }
     out.join('\n');" | while read -r i t b64; do
-      printf '%s %s %s\n' "$i" "$t" "$(printf '%s' "$b64" | shasum -a 256 | cut -c1-16)"
+      if [[ "$b64" == NIL ]]; then printf '%s %s nil\n' "$i" "$t"
+      else printf '%s %s %s\n' "$i" "$t" "$(printf '%s' "$b64" | shasum -a 256 | cut -c1-16)"; fi
     done
 }
 run_clipboard() {
@@ -150,10 +152,15 @@ run_clipboard() {
   clip_set; clip_fingerprint > "$OUT/clip-antes.txt"
   run_textedit "$RUNS"
   sleep 1; clip_fingerprint > "$OUT/clip-despues.txt"
-  if diff -q "$OUT/clip-antes.txt" "$OUT/clip-despues.txt" >/dev/null; then
-    row "Clipboard tras $RUNS ejecuciones" "✅" "$(wc -l < "$OUT/clip-antes.txt" | tr -d ' ') tipos idénticos"
+  # Cuentan los tipos con datos antes de la prueba: deben seguir idénticos.
+  # Los tipos derivados por macOS (nil antes) se informan aparte, sin fallar.
+  local lost derived
+  lost=$(grep -v ' nil$' "$OUT/clip-antes.txt" | grep -vxF -f "$OUT/clip-despues.txt" || true)
+  derived=$(awk '$3 == "nil" { print $2 }' "$OUT/clip-antes.txt" | tr '\n' ' ')
+  if [[ -z "$lost" ]]; then
+    row "Clipboard tras $RUNS ejecuciones" "✅" "$(grep -vc ' nil$' "$OUT/clip-antes.txt") tipos con datos idénticos${derived:+; derivados por macOS: $derived}"
   else
-    row "Clipboard tras $RUNS ejecuciones" "❌" "ver diff $OUT/clip-antes.txt $OUT/clip-despues.txt"
+    row "Clipboard tras $RUNS ejecuciones" "❌" "cambiaron: $(printf '%s' "$lost" | awk '{ print $2 }' | tr '\n' ' ')"
   fi
 }
 
@@ -170,6 +177,7 @@ latencies() {
     | while IFS=$'\t' read -r s ok detail; do row "Latencia $s" "$ok" "$detail"; done
 }
 
+[[ "${1:-}" == --source ]] && return 0
 CASES=("$@"); [[ ${#CASES[@]} -eq 0 ]] && CASES=(textedit chrome vscode slack terminal clipboard)
 printf '# Gate Fase 0 — %s\n\n| Prueba | Resultado | Detalle |\n|---|---|---|\n' "$(date '+%F %T')" > "$REPORT"
 trap stop_spike EXIT
