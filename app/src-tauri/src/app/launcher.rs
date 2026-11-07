@@ -87,12 +87,43 @@ pub fn register(app: &AppHandle, config: Arc<Config>) {
 /// Si no, reabre el resultado pendiente o en vuelo y, si no lo hay, abre el launcher.
 pub fn toggle(app: &AppHandle, config: Arc<Config>, pressed: Instant) {
     let window = app.get_webview_window("main").expect("ventana main");
+    let mut opened = OPENED_AT.lock().unwrap();
     if window.is_visible().unwrap_or(false) {
+        // El plugin a veces entrega dos «Pressed» por pulsación: el segundo cerraría la
+        // ventana recién abierta.
+        if is_echo(*opened, pressed) {
+            return;
+        }
         close_launcher(app.clone(), app.state());
         return hide(app);
     }
+    *opened = Some(pressed);
+    drop(opened);
     if !reopen(app) {
         start(app, config, pressed);
+    }
+}
+
+/// Cuándo abrió el atajo la ventana por última vez.
+static OPENED_AT: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+/// Una pulsación que llega a menos de esto de la apertura es un eco, no un cierre.
+const ECHO: std::time::Duration = std::time::Duration::from_millis(300);
+
+fn is_echo(opened: Option<Instant>, pressed: Instant) -> bool {
+    opened.is_some_and(|o| pressed.saturating_duration_since(o) < ECHO)
+}
+
+#[cfg(test)]
+mod echo {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn una_segunda_pulsacion_inmediata_no_cierra_la_ventana_recien_abierta() {
+        let t = Instant::now();
+        assert!(is_echo(Some(t), t + Duration::from_millis(20)));
+        assert!(!is_echo(Some(t), t + Duration::from_millis(400)));
+        assert!(!is_echo(None, t));
     }
 }
 
