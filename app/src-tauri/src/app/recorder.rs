@@ -73,8 +73,7 @@ fn entries(config: &Config) -> Vec<Entry> {
 
 /// Los atajos del sistema activos ahora (Spotlight, fuente de entrada).
 fn system() -> Vec<(Shortcut, &'static str)> {
-    let fixture = std::env::var_os(SYMBOLIC_ENV).filter(|_| cfg!(debug_assertions));
-    let json = match fixture {
+    let json = match zapdos_core::debug_env(SYMBOLIC_ENV) {
         Some(path) => std::fs::read_to_string(path).unwrap_or_default(),
         // `defaults` pasa por cfprefsd: el archivo en disco puede ir por detrás.
         None => std::process::Command::new("sh")

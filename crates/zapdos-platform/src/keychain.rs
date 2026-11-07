@@ -20,7 +20,7 @@ pub fn read_key(p: &Provider) -> Result<Option<String>, String> {
     if !p.requires_key {
         return Ok(None);
     }
-    if let (true, Ok(dir)) = (cfg!(debug_assertions), std::env::var(TEST_KEYS_ENV))
+    if let Some(dir) = zapdos_core::debug_env(TEST_KEYS_ENV)
         && let Some(key) = key_from_test_dir(Path::new(&dir), id)
     {
         return Ok(Some(key));

@@ -10,6 +10,7 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_opener::OpenerExt;
 use zapdos_core::config::{Config, ProviderKind};
+use zapdos_core::debug_env;
 use zapdos_core::llm::probe;
 use zapdos_core::ports::Permissions;
 use zapdos_core::settings::Settings;
@@ -72,11 +73,9 @@ fn with_provider(app: &AppHandle, id: &str) -> Result<Arc<Config>, String> {
 }
 
 fn trusted() -> bool {
-    match std::env::var(AX_FILE_ENV) {
-        Ok(file) if cfg!(debug_assertions) => {
-            std::fs::read_to_string(file).is_ok_and(|s| s.trim() == "1")
-        }
-        _ => MacOs.accessibility_trusted(false),
+    match debug_env(AX_FILE_ENV) {
+        Some(file) => std::fs::read_to_string(file).is_ok_and(|s| s.trim() == "1"),
+        None => MacOs.accessibility_trusted(false),
     }
 }
 
@@ -165,7 +164,7 @@ pub fn open_config(app: AppHandle) {
 #[tauri::command]
 pub fn open_accessibility(app: AppHandle) {
     // Con prompt, macOS añade Zapdos a la lista (y muestra su propio aviso).
-    if std::env::var_os(AX_FILE_ENV).is_none() {
+    if debug_env(AX_FILE_ENV).is_none() {
         MacOs.accessibility_trusted(true);
     }
     eprintln!("zapdos: abriendo {AX_PANE}");
@@ -274,11 +273,12 @@ pub fn debug(app: &AppHandle, order: &str) {
             std::thread::spawn(move || probe_key(&app, &id));
         }
         (Some("timings"), Some(ms), Some(rest)) => {
-            let (c, i) = rest.split_once(':').unwrap_or((rest, "60"));
+            let (c, i) = rest.split_once(':').unwrap_or((rest, ""));
+            let d = Settings::default();
             let s = Settings {
-                restore_delay_ms: ms.parse().unwrap_or(300),
-                connect_s: c.parse().unwrap_or(10),
-                idle_s: i.parse().unwrap_or(60),
+                restore_delay_ms: ms.parse().unwrap_or(d.restore_delay_ms),
+                connect_s: c.parse().unwrap_or(d.connect_s),
+                idle_s: i.parse().unwrap_or(d.idle_s),
             };
             let _ = save_settings(app, s);
         }

@@ -57,33 +57,9 @@ mod app {
         tauri::Builder::default()
             // Primero: una segunda instancia termina sin crear otro icono.
             .plugin(tauri_plugin_single_instance::init(|app, argv, _| {
-                // Solo en depuración: `zapdos --tray=<id>` pulsa ese ítem del menú (e2e).
-                let item = argv.iter().find_map(|a| a.strip_prefix("--tray="));
-                if let (true, Some(id)) = (cfg!(debug_assertions), item) {
-                    let (app, id) = (app.clone(), id.to_string());
-                    let _ = app
-                        .clone()
-                        .run_on_main_thread(move || status_icon::on_menu(&app, &id));
-                    return;
+                if !debug_argv(app, &argv) {
+                    eprintln!("zapdos: ya hay una instancia en marcha");
                 }
-                // `zapdos --settings=<orden>` conduce Ajustes (ver `settings::debug`).
-                let order = argv.iter().find_map(|a| a.strip_prefix("--settings="));
-                if let (true, Some(order)) = (cfg!(debug_assertions), order) {
-                    return settings::debug(app, order);
-                }
-                // Solo en depuración: `zapdos --hotkey=<launcher|id>:<atajo>` guarda un atajo
-                // como el grabador (e2e).
-                let hotkey = argv.iter().find_map(|a| a.strip_prefix("--hotkey="));
-                if let (true, Some((target, hotkey))) = (
-                    cfg!(debug_assertions),
-                    hotkey.and_then(|h| h.split_once(':')),
-                ) {
-                    let (app, target, hotkey) =
-                        (app.clone(), target.to_string(), hotkey.to_string());
-                    std::thread::spawn(move || recorder::apply(&app, &target, &hotkey));
-                    return;
-                }
-                eprintln!("zapdos: ya hay una instancia en marcha");
             }))
             .plugin(tauri_plugin_global_shortcut::Builder::new().build())
             .plugin(tauri_plugin_notification::init())
@@ -145,6 +121,32 @@ mod app {
             })
             .run(tauri::generate_context!())
             .expect("no se pudo arrancar Zapdos");
+    }
+
+    /// Solo en depuración: una segunda instancia conduce la app por argv (e2e). `false` si
+    /// no trae ninguna orden.
+    /// - `--tray=<id>` pulsa ese ítem del menú.
+    /// - `--settings=<orden>` conduce Ajustes (ver `settings::debug`).
+    /// - `--hotkey=<launcher|id>:<atajo>` guarda un atajo como el grabador.
+    fn debug_argv(app: &AppHandle, argv: &[String]) -> bool {
+        if !cfg!(debug_assertions) {
+            return false;
+        }
+        let flag = |name: &str| argv.iter().find_map(|a| a.strip_prefix(name));
+        if let Some(id) = flag("--tray=") {
+            let (app, id) = (app.clone(), id.to_string());
+            let _ = app
+                .clone()
+                .run_on_main_thread(move || status_icon::on_menu(&app, &id));
+        } else if let Some(order) = flag("--settings=") {
+            settings::debug(app, order);
+        } else if let Some((target, hotkey)) = flag("--hotkey=").and_then(|h| h.split_once(':')) {
+            let (app, target, hotkey) = (app.clone(), target.to_string(), hotkey.to_string());
+            std::thread::spawn(move || recorder::apply(&app, &target, &hotkey));
+        } else {
+            return false;
+        }
+        true
     }
 
     fn config_path(app: &AppHandle) -> Option<PathBuf> {
