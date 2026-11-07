@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Shortcuts } from "./Shortcuts";
 
 type Provider = { id: string; kind: string; base_url: string; requires_key: boolean; has_key: boolean };
@@ -50,7 +51,16 @@ export function Settings() {
     const first = location.hash.split(":")[1] ?? "";
     setTimeout(() => scrollTo(first), 100);
     const unlisten = listen<string>("settings://open", (e) => (reload(), scrollTo(e.payload)));
-    return () => void unlisten.then((f) => f());
+    // Sin semáforo: Esc o ⌘W cierran. El grabador de atajos se queda sus teclas (preventDefault).
+    const onKey = (e: KeyboardEvent) => {
+      const plain = !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;
+      if (!e.defaultPrevented && ((e.key === "Escape" && plain) || (e.key === "w" && e.metaKey))) {
+        e.preventDefault();
+        getCurrentWindow().close();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => (window.removeEventListener("keydown", onKey), void unlisten.then((f) => f()));
   }, [reload]);
   if (!view || !t) return null;
   const num = (k: keyof Timings) => (e: React.ChangeEvent<HTMLInputElement>) => setT({ ...t, [k]: Number(e.target.value) });
@@ -59,6 +69,8 @@ export function Settings() {
 
   return (
     <div className="settings">
+      {/* Sin barra de título visible: esta franja arrastra la ventana. */}
+      <div className="titlebar" data-tauri-drag-region />
       <section id="permisos">
         <h2>Permiso de Accesibilidad</h2>
         {view.trusted ? (

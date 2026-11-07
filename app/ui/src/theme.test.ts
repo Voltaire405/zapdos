@@ -1,0 +1,51 @@
+// Contraste AA (4,5:1) del tema sobre el peor fondo: el tinte grafito de `--panel` sobre un
+// fondo de escritorio blanco (la vibrancy solo puede oscurecerlo más).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const css = readFileSync(new URL("./style.css", import.meta.url), "utf8");
+const root = css.match(/:root\s*{([^}]*)}/)![1];
+const token = (name: string) => root.match(new RegExp(`--${name}:\\s*([^;]+);`))![1].trim();
+
+type Rgba = [number, number, number, number];
+const parse = (c: string): Rgba => {
+  const hex = c.match(/^#([0-9a-f]{6})$/i);
+  if (hex) return [0, 2, 4].map((i) => parseInt(hex[1].slice(i, i + 2), 16)).concat(1) as Rgba;
+  const [r, g, b, a = "1"] = c.match(/^rgb\(([^)]*)\)$/)![1].split(/[\s/]+/);
+  return [+r, +g, +b, +a];
+};
+const over = ([r, g, b, a]: Rgba, [R, G, B]: Rgba): Rgba => [
+  r * a + R * (1 - a),
+  g * a + G * (1 - a),
+  b * a + B * (1 - a),
+  1,
+];
+const lum = ([r, g, b]: Rgba) => {
+  const ch = (v: number) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b);
+};
+const contrast = (a: Rgba, b: Rgba) => {
+  const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+};
+
+const white: Rgba = [255, 255, 255, 1];
+const panel = over(parse(token("panel")), white);
+const selected = over(parse(token("selected")), panel);
+
+for (const fg of ["fg", "muted", "accent"]) {
+  test(`--${fg} sobre el panel cumple AA sobre un fondo blanco`, () => {
+    const c = contrast(parse(token(fg)), panel);
+    assert.ok(c >= 4.5, `${c.toFixed(2)}:1`);
+  });
+}
+
+test("--fg sobre la fila seleccionada cumple AA", () => {
+  const c = contrast(parse(token("fg")), selected);
+  assert.ok(c >= 4.5, `${c.toFixed(2)}:1`);
+});
+
+test("el contraste se mide de verdad: blanco sobre blanco no pasa", () => {
+  assert.ok(contrast(white, white) < 1.01);
+});
