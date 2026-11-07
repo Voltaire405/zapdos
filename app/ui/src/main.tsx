@@ -1,0 +1,160 @@
+import { StrictMode, useCallback, useEffect, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+// Sin HTML crudo: el resultado del LLM no puede inyectar marcado en un WebView con IPC.
+import Markdown from "react-markdown";
+import { Launcher } from "./Launcher";
+import { Settings } from "./Settings";
+import "./style.css";
+
+type Phase = "streaming" | "done" | "error";
+
+/// Menú de acciones (⌘K): `id` es el argumento del comando `menu` de Rust.
+const ACTIONS = [
+  { id: "paste", label: "Paste" },
+  { id: "copy_response", label: "Copy Response" },
+  { id: "retry", label: "Retry" },
+  { id: "copy_input", label: "Copiar la entrada" },
+];
+
+/// Vista de resultado: solo recibe eventos de stream y estado desde Rust. Sigue montada
+/// tras el launcher para no perder eventos; `active` dice si las teclas son suyas y
+/// `review` (⌘Enter en el launcher) quita la acción primaria.
+function ResultView({ active, review }: { active: boolean; review: boolean }) {
+  const [title, setTitle] = useState("");
+  const [text, setText] = useState("");
+  const [error, setError] = useState("");
+  const [phase, setPhase] = useState<Phase>("streaming");
+  // Índice seleccionado del menú de acciones; `null` = cerrado.
+  const [menu, setMenu] = useState<number | null>(null);
+  const phaseRef = useRef(phase);
+  phaseRef.current = phase;
+  const menuRef = useRef(menu);
+  menuRef.current = menu;
+  const props = useRef({ active, review });
+  props.current = { active, review };
+
+  useEffect(() => {
+    const unlisten = [
+      listen<string>("invocation://start", (e) => {
+        setTitle(e.payload);
+        setText("");
+        setError("");
+        setPhase("streaming");
+        setMenu(null);
+      }),
+      listen<string>("invocation://delta", (e) => setText((t) => t + e.payload)),
+      listen("invocation://done", () => setPhase("done")),
+      listen<string>("invocation://error", (e) => {
+        setError(e.payload);
+        setPhase("error");
+      }),
+    ];
+    const onKey = (e: KeyboardEvent) => {
+      if (!props.current.active) return;
+      const open = menuRef.current;
+      if (open !== null) {
+        e.preventDefault();
+        const n = ACTIONS.length;
+        if (e.key === "ArrowDown") setMenu((open + 1) % n);
+        else if (e.key === "ArrowUp") setMenu((open + n - 1) % n);
+        else if (e.key === "Escape" || (e.key === "k" && e.metaKey)) setMenu(null);
+        else if (e.key === "Enter") {
+          setMenu(null);
+          invoke("menu", { action: ACTIONS[open].id });
+        }
+        return;
+      }
+      if (e.key === "k" && e.metaKey && phaseRef.current === "done") {
+        e.preventDefault();
+        setMenu(0);
+        return;
+      }
+      // Enter solo actúa con el resultado completo: nunca se pega a medias.
+      if (e.key === "Enter" && phaseRef.current === "done" && !props.current.review) {
+        e.preventDefault();
+        invoke("primary");
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        invoke("cancel");
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      unlisten.forEach((p) => p.then((f) => f()));
+    };
+  }, []);
+
+  return (
+    <main>
+      <header>{title}</header>
+      <section className="result">
+        {error ? <p className="error">{error}</p> : <Markdown>{text}</Markdown>}
+      </section>
+      {menu !== null && (
+        <ul className="menu" role="listbox">
+          {ACTIONS.map((a, i) => (
+            <li
+              key={a.id}
+              role="option"
+              aria-selected={i === menu}
+              onMouseEnter={() => setMenu(i)}
+              onClick={() => {
+                setMenu(null);
+                invoke("menu", { action: a.id });
+              }}
+            >
+              {a.label}
+            </li>
+          ))}
+        </ul>
+      )}
+      <footer>
+        {phase === "streaming" && "Generando…  Esc cancela"}
+        {phase === "done" &&
+          `${review ? "" : "↵ Acción primaria   "}⌘K Acciones   Esc descarta`}
+        {phase === "error" && "Esc cierra"}
+      </footer>
+    </main>
+  );
+}
+
+/// Una ventana, dos vistas: el launcher y la vista de resultado.
+function Root() {
+  const [view, setView] = useState<"launcher" | "result">("result");
+  const [review, setReview] = useState(false);
+  const launched = useRef(false);
+  const onOpen = useCallback(() => setView("launcher"), []);
+  useEffect(() => {
+    // El atajo de un comando abre directamente la vista de resultado, con acción primaria.
+    const unlisten = listen("invocation://start", () => {
+      if (!launched.current) setReview(false);
+      launched.current = false;
+      setView("result");
+    });
+    return () => void unlisten.then((f) => f());
+  }, []);
+  const onLaunch = useCallback((r: boolean) => {
+    launched.current = true;
+    setReview(r);
+    setView("result");
+  }, []);
+  return (
+    <>
+      <div hidden={view !== "launcher"}>
+        <Launcher onOpen={onOpen} onLaunch={onLaunch} />
+      </div>
+      <div hidden={view !== "result"}>
+        <ResultView active={view === "result"} review={view === "result" && review} />
+      </div>
+    </>
+  );
+}
+
+createRoot(document.getElementById("root")!).render(
+  <StrictMode>
+    {location.hash.startsWith("#settings") ? <Settings /> : <Root />}
+  </StrictMode>,
+);

@@ -1,0 +1,242 @@
+# Pruebas manuales y guiadas
+
+## Fase 0 — gate del spike en macOS (ticket 05)
+
+Requisitos: la firma «Zapdos Dev» (`./scripts/setup-firma-macos.sh`), el permiso de Accesibilidad concedido al spike y, para la terminal que ejecuta el script, el permiso de Accesibilidad y de Automatización (System Events, TextEdit, Script Editor, Chrome, VS Code).
+
+```sh
+./scripts/gate-fase0.sh                 # todo
+./scripts/gate-fase0.sh textedit chrome # solo algunos casos
+RUNS=50 ./scripts/gate-fase0.sh clipboard
+```
+
+El script compila, firma y lanza el spike con `launchd`, conduce cada app con `osascript`, y escribe el resumen en `target/gate/resultado.md` y el log del spike en `target/gate/spike.log`.
+
+| Caso | Cómo se prueba |
+|---|---|
+| TextEdit | Automático: lee el documento por AppleScript |
+| Chrome (textarea, contenteditable) | Automático: HTML local, lectura con ⌘A ⌘C |
+| VS Code | Automático: archivo temporal, se guarda y se lee del disco |
+| Slack | Guiado: escribes y seleccionas texto en el cuadro de mensaje **sin enviarlo** y pulsas ⌃⌥U |
+| Terminal | Guiado: solo lectura; el script te pide documentar qué pasa al pegar |
+| Pages / Word | No instalados: se marcan como omitidos |
+| Clipboard | Automático: RTF + PNG + tipo propio, huella sha256 por tipo antes y después de `RUNS` ejecuciones |
+| Latencias | p95 de `captura_ms` por estrategia (objetivo: `ax` < 150 ms, `copia_simulada` < 400 ms) |
+
+Comportamientos conocidos:
+
+- La copia simulada sin selección puede emitir el «beep» del sistema en algunas apps. Es aceptable en v1.
+- La prueba de clipboard sobrescribe el contenido actual del clipboard con datos de prueba.
+
+## Fase 1 — spike con un comando de `commands.toml` (ticket 06)
+
+El spike recibe la ruta de `commands.toml` y, opcionalmente, el id del comando (por defecto, el primero). Sin argumentos sigue en el modo de la Fase 0 (mayúsculas), que es el que usa `gate-fase0.sh`. Los proveedores con `requires_key = true` leen su key del llavero (ticket 07, ver abajo).
+
+Ejemplo para Ollama local (`ollama pull llama3.2`):
+
+```toml
+[launcher]
+hotkey = "Alt+Space"
+
+[tray]
+visible = true
+
+[[provider]]
+id = "ollama"
+kind = "openai_compat"
+base_url = "http://localhost:11434/v1"
+requires_key = false
+
+[[command]]
+id = "corregir"
+title = "Corregir ortografía"
+input = ["selection", "clipboard"]   # {{input}} = la primera fuente no vacía
+output = "paste"
+provider = "ollama"
+model = "llama3.2"
+temperature = 0.2
+system = "Corrige la ortografía y la gramática. Responde solo con el texto corregido."
+prompt = "{{input}}"
+```
+
+```sh
+cargo build && codesign --force --sign "Zapdos Dev" target/debug/zapdos-spike
+target/debug/zapdos-spike commands.toml corregir
+```
+
+Selecciona texto en TextEdit y pulsa ⌃⌥U: los deltas salen en la terminal y, al terminar, la respuesta reemplaza la selección y el clipboard se restaura. La línea del log añade `fuente=` y `llm_ms=`. Sin selección ni texto en el clipboard el resultado es `NoInput` y no se llama al LLM. Un error de configuración se informa con su línea y el spike sale con código 2.
+
+Verificación automática sin Ollama: `cargo test -p zapdos-core` incluye una Invocación de extremo a extremo contra un servidor OpenAI-compatible falso en `127.0.0.1` (fixtures SSE en `crates/zapdos-core/fixtures/`).
+
+Manual (requiere Ollama): la Invocación real en TextEdit.
+
+## Fase 1 — Anthropic y keys en el llavero (ticket 07)
+
+Las keys viven en el llavero de macOS como generic password, service `zapdos`, account `<provider.id>`:
+
+```sh
+target/debug/zapdos-spike key anthropic   # pide la key sin eco y la guarda
+# equivalente: security add-generic-password -U -s zapdos -a anthropic -w
+```
+
+Proveedor Anthropic en `commands.toml` (`base_url` incluye `/v1`, como en `openai_compat`):
+
+```toml
+[[provider]]
+id = "anthropic"
+kind = "anthropic"
+base_url = "https://api.anthropic.com/v1"
+
+[[command]]
+id = "corregir"
+title = "Corregir ortografía"
+provider = "anthropic"
+model = "claude-haiku-5-5"
+system = "Corrige la ortografía y la gramática. Responde solo con el texto corregido."
+prompt = "{{input}}"
+```
+
+Si el proveedor requiere key y no está en el llavero, el spike sale con código 2 y un mensaje que indica cómo guardarla, sin llamar a la red.
+
+La primera lectura de la key por un binario nuevo (cada `cargo build` lo cambia) abre el diálogo del llavero de macOS: pulsa «Permitir siempre». Mientras el diálogo esté abierto, la llamada queda bloqueada.
+
+Prueba real (manual, gasta tokens, nunca en CI): una petición corta a Anthropic (`claude-haiku-5-5`) y otra a OpenAI (`gpt-4o-mini`) a través de los adapters, con las keys del llavero:
+
+```sh
+cargo test -p zapdos-core --test e2e_real -- --ignored
+```
+
+Fixtures: `crates/zapdos-core/fixtures/anthropic.sse` es un stream real grabado con `curl` (id del mensaje saneado a `msg_01FIXTURE`); `anthropic-error.sse` está escrito a mano según la documentación, porque un error a mitad de stream no se puede provocar.
+
+## Fase 1 — Invocación robusta (ticket 08)
+
+Con el spike en modo comando (`target/debug/zapdos-spike commands.toml <id>`):
+
+- **Cancelar:** pulsa ⌃⌥U otra vez mientras salen los deltas. El log muestra `cancelando…` y `resultado=Cancelled`; no se pega nada y el clipboard queda como estaba. La Invocación corre en un hilo aparte para que el atajo siga llegando. El stream se corta al recibir el siguiente trozo (como mucho, el timeout de inactividad).
+- **Errores:** el resultado es `LlmFailed("…")` con un mensaje corto y el código: `key inválida (401)`, `rate limit (429)`, `proveedor caído (5xx)`, `tiempo agotado`, `sin conexión` u `HTTP <código>` en otro caso. Un evento de error dentro del stream muestra solo su `type` (`error del proveedor: api_error`). El cuerpo de la respuesta nunca llega al mensaje ni al log: el 401 de OpenAI repite parte de la key. Para ver `sin conexión`, para Ollama y pulsa ⌃⌥U.
+- **Post-proceso:** el resultado se pega sin espacios sobrantes. Con `strip_code_fence = true` en el comando, se quita un bloque ```` ``` ```` que envuelva toda la respuesta.
+
+Timeouts: 10 s de conexión y 60 s de inactividad del stream (`llm::Timeouts`, configurables en Ajustes y en `llm::connect`). En reqwest blocking, el `timeout` del cliente vale para cada lectura, así que actúa como timeout de inactividad, no total.
+
+Verificación automática (`cargo test -p zapdos-core`): mensajes por estado HTTP, conexión rechazada, timeout de inactividad (no total), cancelación del adapter contra un servidor falso en `127.0.0.1`, y en la Invocación con fakes: cancelación sin pegar, restauración del clipboard ante cualquier fallo, trim y `strip_code_fence`.
+
+Manual: la cancelación con el atajo y el pegado desde el hilo aparte (los puertos de macOS fuera del hilo principal) en TextEdit con Ollama.
+
+## Fase 2 — app Tauri: atajo de comando y vista de resultado (ticket 09)
+
+Compilar la app (debug) y firmarla. `cargo build` a secas compila la app en modo desarrollo (carga `devUrl`); el `.app` con la UI embebida sale del CLI de Tauri:
+
+```sh
+pnpm --dir app/ui install
+(cd app && ui/node_modules/.bin/tauri build --debug --bundles app)
+codesign --force --deep --sign "Zapdos Dev" target/debug/bundle/macos/Zapdos.app
+```
+
+`commands.toml` se lee de `~/Library/Application Support/com.voltaire405.zapdos/commands.toml` (el `app_config_dir` de Tauri). Para pruebas, la variable `ZAPDOS_CONFIG` da otra ruta (solo en builds de depuración; la release lee siempre `app_config_dir`). Los atajos van en cada `[[command]]` (`hotkey = "Ctrl+Alt+U"`, sintaxis de `tauri-plugin-global-shortcut`); un atajo inválido se informa en el log y se omite.
+
+```sh
+open --env ZAPDOS_CONFIG=$PWD/commands.toml --stdout /tmp/zapdos.log --stderr /tmp/zapdos.log \
+  target/debug/bundle/macos/Zapdos.app
+```
+
+E2E automático contra Anthropic (`claude-haiku-5-5`, sin `temperature`), conduciendo TextEdit:
+
+```sh
+./scripts/e2e-fase2.sh
+```
+
+Comprueba: activación Accessory (sin Dock ni ⌘Tab), instancia única, atajo → vista de resultado con foco → Return pega y el clipboard queda idéntico, `output = "copy"` → Return copia sin tocar el documento, y Esc durante el stream no pega nada y deja el clipboard idéntico. Ticket 11: ⌘K → Copy Response copia sin tocar el documento; clic fuera durante el stream oculta la ventana, un atajo de comando en vuelo se ignora y el atajo del launcher reabre el resultado, que Return pega en Script Editor (la app activa al reabrir, con Automatización concedida); un comando con un resultado pendiente lo descarta. Resumen en `target/e2e2/resultado.md` y log de la app en `target/e2e2/app.log`.
+
+«Con foco» significa que el panel es la ventana clave (ticket 17): la app al frente sigue siendo la de origen, y el script lo lee de la línea de depuración `zapdos: ventana key=true app_activa=false` del log. Sin teclas ni key (sirve desde una shell de agente): `./scripts/e2e-fase2.sh --panel` abre y cierra el launcher con el hook `--icono=launcher` y comprueba `key=true`, que no se oculta por pérdida de foco y que TextEdit sigue al frente; después abre Ajustes (`--icono=settings`) y comprueba `zapdos: ajustes key=true`; la cierra como Esc/⌘W (`--settings=close`, que solo la oculta) y al reabrirla sigue siendo clave sin crear otra ventana.
+
+Pasos manuales, una sola vez:
+
+- **Accesibilidad para Zapdos.app:** System Settings → Privacy & Security → Accessibility → activa «Zapdos». El script lo detecta y lo pide. Con la firma «Zapdos Dev» sobrevive a las recompilaciones.
+- **Llavero:** la primera lectura de la key por Zapdos abre el diálogo del llavero: pulsa **Always Allow**.
+- **Notificaciones:** la primera notificación («Resultado copiado al portapapeles») puede pedir permiso.
+
+Manual (sin script): la vista sobre una app en pantalla completa y en el tercio superior del monitor del cursor, Chrome como destino y el aviso cuando el destino no recupera el foco (cubierto con fakes en `cargo test -p zapdos-core`). Del menú ⌘K, Retry y copiar la entrada solo están cubiertos con fakes.
+
+## Fase 2 — icono de estado (ticket 12)
+
+E2E automático, sin red ni teclado ni permisos:
+
+```sh
+./scripts/e2e-icono.sh            # SKIP_BUILD=1 reutiliza el .app compilado
+```
+
+En depuración, cada cambio del icono escribe en el log `zapdos: icono estado=… visible=… tooltip=«…» menu=…`, y `Zapdos.app/Contents/MacOS/zapdos --icono=<id>` pulsa un ítem del menú en la instancia en marcha (`pause`, `reload`, `recent:<id>`, `cancel`, `quit`…). El script comprueba: los iconos de estado (el rayo como template image, 18/36 px, un dibujo por estado), el icono en ≤ 1 s, el atajo real en tooltip y menú, pausar y reanudar los atajos, `attention` con «Error en commands.toml (línea N)» sin perder los atajos válidos, `[tray] visible = false` salvo en `attention`, un comando lanzado desde el menú (`running` → `idle` y en recientes), «Iniciar con la sesión» (crea y borra el LaunchAgent), los interruptores de Ajustes → General (`--settings=visible:<0|1>` escribe `[tray] visible` y respeta `attention`; `--settings=autostart:<0|1>` queda sincronizado con el menú) y Salir. Resumen en `target/e2e-icono/resultado.md`.
+
+Los iconos se regeneran con `python3 scripts/iconos-estado.py` (Pillow), que también deja la lámina de revisión `target/capturas/iconos-estado.png` (los cuatro estados sobre una barra clara y otra oscura).
+
+## Tema grafito (ticket 18)
+
+`./scripts/capturas.sh` (SKIP_BUILD=1 reutiliza el .app) guarda en `target/capturas/` el launcher sobre un fondo claro y otro oscuro, la vista de resultado (proveedor local falso), Ajustes y el icono de estado en sus cuatro estados. Necesita permiso de Grabación de pantalla para la terminal y Accesibilidad para System Events. El contraste AA de la paleta lo comprueba `pnpm test` (`theme.test.ts`); `iconos-estado.py` termina comprobando tamaños, que son monocromos (template) y un dibujo por estado.
+
+Manual (sin script):
+
+- El icono en modo claro, oscuro y resaltado (menú abierto).
+- Un reciente lanzado desde el menú pega en la app activa (requiere Accesibilidad y una key).
+- Salir con un stream en vuelo deja el clipboard intacto: lanza `largo` de `e2e-fase2.sh`, pulsa Salir durante el stream y compara el clipboard.
+- «Acerca de» y «Abrir commands.toml».
+
+No corras este e2e a la vez que otro (`e2e-fase2.sh`): comparten bundle id, instancia única y `pkill -x zapdos`.
+
+## Fase 3 — endurecimiento: caché de estrategia, recarga en caliente y logs (ticket 15)
+
+```sh
+./scripts/e2e-fase2.sh --recarga   # sin key, Accesibilidad ni teclas
+```
+
+Con la app en marcha, añade un `[[command]]` con atajo a `commands.toml` (aparece `atajo … → nuevo` y `configuración cargada` en ≤ 1 s), lo rompe (`commands.toml, línea N: …; se mantiene la configuración anterior`, evento `config://invalid` para el icono) y lo restaura. Después comprueba que el log rotativo `~/Library/Logs/com.voltaire405.zapdos/zapdos.log` existe y no contiene keys ni los textos del e2e. El e2e completo (`./scripts/e2e-fase2.sh`) también lo ejecuta, tras pegar y copiar, así que ahí se busca además el texto real capturado. El log rota a `zapdos.log.1` al pasar de 1 MiB (test en `zapdos-core`).
+
+Caché de estrategia: cubierta con fakes (`cargo test -p zapdos-core estrategia`). Manual: selecciona texto en VS Code y lanza un comando dos veces; la segunda línea `app=com.microsoft.VSCode` no tiene etapa `ax:` y termina en `cache=copia_simulada`, con `captura_ms` menor.
+
+## Fase 2 — Ajustes: keys, tiempos y permiso (ticket 13)
+
+Ajustes se abre con ⌘, en el launcher o con «Ajustes…» en el menú del icono. Secciones: permiso de Accesibilidad, proveedores (guardar y probar la key), atajos (ticket 14), `commands.toml` con «Abrir en editor» y tiempos (restauración del clipboard, timeout de conexión y de inactividad). Los tiempos se guardan en `settings.json`, junto a `commands.toml`, y se aplican desde la siguiente Invocación, sin reiniciar. «Probar» hace `GET {base_url}/models` con la key del llavero (no gasta tokens) y muestra el mismo error corto que una Invocación.
+
+El WebView manda la key para guardarla, pero solo recibe si existe (`has_key`), y saber si existe no lee el valor, así que no abre el diálogo del llavero.
+
+Lo comprueba `./scripts/e2e-icono.sh`, que funciona desde el shell del agente:
+
+- **Key:** guarda una key FALSA con `zapdos --settings=save_key:e2e-fake:<key>` y comprueba que queda en el llavero. Los payloads que pide el WebView (`ajustes payload=…` en el log de depuración) pasan de `has_key:false` a `has_key:true` y ni ellos ni los logs contienen la key. La entrada se borra al terminar.
+- **Probar:** la prueba contra un servidor local devuelve `key inválida (401)`, y el servidor recibió la key del llavero.
+- **Tiempos:** con un idle de 1 s guardado en caliente, la misma prueba da `tiempo agotado` en ~1 s.
+- **Permiso:** en depuración, `ZAPDOS_AX_FILE` sustituye a `AXIsProcessTrusted` (`1` concedido, `0` revocado). Con `0`, el icono pasa a `attention` en ≤ 5 s (sondeo cada 2 s), y al arrancar con `0` se abre Ajustes en la sección Permisos. El botón abre *Privacidad y seguridad → Accesibilidad*.
+
+Manual (sin script):
+
+- Revocar de verdad el permiso de Zapdos en Ajustes del Sistema con la app abierta: el icono pasa a `attention` en ≤ 5 s.
+- «Probar» con las keys reales: la primera lectura de una key guardada con `security` abre el diálogo del llavero.
+- ⌘, desde el launcher.
+- Un retardo de restauración editado se nota en la siguiente Invocación.
+
+## Fase 2 — grabador de atajos (ticket 14)
+
+Va dentro de `./scripts/e2e-icono.sh` (sin teclado, red ni permisos). En depuración, `zapdos --hotkey=<launcher|id>:<atajo>` guarda un atajo en la instancia en marcha por el mismo camino que el grabador, y `ZAPDOS_SYMBOLIC_HOTKEYS=<json>` sustituye los atajos del sistema (`com.apple.symbolichotkeys`) por un fixture: el script nunca toca los ajustes reales. Comprueba: el atajo nuevo se aplica al instante y se registra una sola vez (el watcher no lo repite), `commands.toml` conserva comentarios (también el de línea), sin modificador / ⌘Q / duplicado se rechazan sin escribir, ⌃⌥Space ocupado por el sistema revierte con el motivo y pone el icono en `attention` («Atajo ⌃⌥Space en uso por otra app»), ⌘Space con Spotlight activo pide la guía y sin Spotlight se registra, y un arranque con el atajo del launcher en conflicto abre Ajustes en «Atajos» con el grabador del launcher enfocado.
+
+Las reglas y la edición del TOML tienen tests (`cargo test -p zapdos hotkey`, `cargo test -p zapdos-core config`), y la traducción de teclas `pnpm --dir app/ui test`.
+
+Limitación: macOS deja registrar un atajo que ya usa otra app (`RegisterEventHotKey` no falla), así que «en uso por otra aplicación» solo se detecta para los atajos del sistema conocidos (Spotlight y cambio de fuente de entrada) o si el registro devuelve error.
+
+Manual (sin script):
+
+- Ajustes («Ajustes…» del menú o ⌘, en el launcher) → clic en un atajo → pulsar la combinación: se ve con ⌃⌥⇧⌘ y el atajo nuevo funciona sin reiniciar.
+- Con Spotlight activo, «Usar ⌘Space» muestra la guía y «Abrir ajustes de Teclado» abre System Settings → Keyboard. Tras desactivar Spotlight, «Usar ⌘Space» lo guarda y ⌘Space abre el launcher.
+- Pulsar ⌘Q mientras graba: comprobar que no cierra Zapdos (el menú por defecto de Tauri podría atraparlo antes que el WebView).
+
+### Fase 2 — launcher con el teclado real (manual)
+
+Las teclas simuladas por System Events no llegan al campo de búsqueda del panel no activante, así que `e2e-fase2.sh` no escribe en el launcher (se puede forzar con `LAUNCHER_TYPING=1`). Con el teclado real:
+
+```sh
+open --env ZAPDOS_CONFIG=$PWD/target/e2e2/commands.toml target/debug/bundle/macos/Zapdos.app
+```
+
+1. En TextEdit, escribe `hola zapdos` y selecciónalo.
+2. ⌃⌥K → escribe `may` → Return (ejecuta «Mayúsculas») → Return (pega). Esperado: `HOLA ZAPDOS`.
+3. ⌃⌥K → escribe `eco` → Tab → escribe un argumento → Return → Return. Esperado: el argumento procesado en TextEdit.
+4. Comprueba que `recents.json` (en el directorio de datos de la app) lista los comandos usados.
+
+Verificado a mano el 2026-11-07 (paso 2).

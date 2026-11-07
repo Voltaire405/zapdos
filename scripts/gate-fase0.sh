@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+# Gate de la Fase 0 (ticket 05): ejecuta la matriz del spike en macOS de forma
+# automática con osascript y resume estrategia, latencias p95 y fidelidad del
+# clipboard. Las apps que no se pueden conducir por script (Slack, Terminal)
+# se prueban con una confirmación guiada.
+#
+# Uso: ./scripts/gate-fase0.sh [textedit|chrome|vscode|slack|terminal|clipboard]...
+#      (sin argumentos ejecuta todo)
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+source scripts/lib.sh
+OUT=target/gate
+LOG="$PWD/$OUT/spike.log"  # absoluta: launchd resuelve rutas relativas desde /
+REPORT="$OUT/resultado.md"
+RUNS="${RUNS:-20}"
+mkdir -p "$OUT"
+
+# Lee el texto de la app enfocada con ⌘A ⌘C (usa el clipboard: solo fuera de la prueba de clipboard).
+read_focused() { select_all; sleep 0.2; osa 'tell application "System Events" to keystroke "c" using command down'; sleep 0.3; pbpaste; }
+
+start_spike() {
+  say "Compilando, firmando y arrancando el spike con launchd"
+  cargo build -q
+  codesign --force --sign "Zapdos Dev" "$BIN" 2>/dev/null
+  stop_spike
+  : > "$LOG"
+  launchctl submit -l "$LABEL" -o "$LOG" -e "$LOG" -- "$BIN"
+  wait_until 5 grep -q "residente" "$LOG" 2>/dev/null || true
+  grep -q "permiso de Accesibilidad concedido" "$LOG" \
+    || { echo "El spike no arrancó con permiso de Accesibilidad. Log:"; cat "$LOG"; exit 1; }
+}
+
+# Comprueba una ejecución: compara el texto final con el esperado y anota el reporte del log.
+check() { # nombre, texto_final, esperado, lineas_antes
+  local name="$1" got="$2" want="$3" before="$4" rep="-"
+  [[ "$(log_lines)" -gt "$before" ]] && rep=$(last_report)
+  if [[ "$got" == "$want" ]]; then row "$name" "✅" "$rep"; else row "$name" "❌ («${got}»)" "$rep"; fi
+}
+
+# ── TextEdit: AX, lectura directa del documento ─────────────────────────────
+run_textedit() { # n
+  local n="$1" i before got fails=0
+  open -a TextEdit; until pgrep -xq TextEdit; do sleep 0.2; done; sleep 1
+  for ((i = 1; i <= n; i++)); do
+    osascript -e 'tell application "TextEdit" to activate' \
+      -e 'tell application "TextEdit" to make new document with properties {text:"hola zapdos"}' >/dev/null
+    sleep 0.4; select_all; sleep 0.2
+    before=$(log_lines); hotkey; sleep 1
+    got=$(osa 'tell application "TextEdit" to get text of front document')
+    osa 'tell application "TextEdit" to close front document saving no'
+    if [[ "$n" -eq 1 ]]; then check "TextEdit" "$got" "HOLA ZAPDOS" "$before"
+    elif [[ "$got" != "HOLA ZAPDOS" ]]; then fails=$((fails + 1)); fi
+  done
+  [[ "$n" -gt 1 ]] && row "TextEdit × $n" "$([[ $fails -eq 0 ]] && echo ✅ || echo "❌ $fails fallos")" "reemplazos correctos: $((n - fails))/$n"
+  return 0
+}
+
+# ── Chrome: textarea y contenteditable desde un HTML local ──────────────────
+run_chrome() {
+  local kind html before got
+  for kind in textarea contenteditable; do
+    html="$PWD/$OUT/$kind.html"
+    if [[ $kind == textarea ]]; then
+      printf '<textarea id=e autofocus>hola zapdos</textarea>' > "$html"
+    else
+      printf '<div id=e contenteditable>hola zapdos</div><script>e.focus()</script>' > "$html"
+    fi
+    open -a "Google Chrome" "file://$html"; sleep 2
+    select_all; sleep 0.2
+    before=$(log_lines); hotkey; sleep 1.2
+    got=$(read_focused)
+    check "Chrome ($kind)" "$got" "HOLA ZAPDOS" "$before"
+    osa 'tell application "System Events" to keystroke "w" using command down'
+  done
+}
+
+# ── VS Code: archivo temporal, se guarda y se lee del disco ─────────────────
+run_vscode() {
+  local f="$PWD/$OUT/vscode.txt" before got
+  printf 'hola zapdos' > "$f"
+  open -a "Visual Studio Code" "$f"; sleep 4
+  osa 'tell application "Visual Studio Code" to activate'; sleep 1
+  select_all; sleep 0.2
+  before=$(log_lines); hotkey; sleep 1.2
+  osa 'tell application "System Events" to keystroke "s" using command down'; sleep 0.5
+  got=$(cat "$f")
+  check "VS Code" "$got" "HOLA ZAPDOS" "$before"
+  osa 'tell application "System Events" to keystroke "w" using command down'
+}
+
+# ── Guiado: apps que no se pueden conducir con seguridad por script ─────────
+guided() { # nombre, instrucción
+  local name="$1" before ans
+  say "$name (guiado)"
+  printf '  %s\n  Pulsa ⌃⌥U tú mismo y vuelve aquí.\n' "$2"
+  before=$(log_lines)
+  until [[ "$(log_lines)" -gt "$before" ]]; do sleep 0.5; done
+  printf '  Log: %s\n' "$(last_report)"
+  read -r -p "  ¿Se leyó y reemplazó correctamente? [s/N/d=documentar] " ans
+  case "$ans" in
+    [sS]*) row "$name" "✅" "$(last_report)" ;;
+    [dD]*) read -r -p "  Describe el comportamiento: " ans; row "$name" "📝 $ans" "$(last_report)" ;;
+    *)     row "$name" "❌" "$(last_report)" ;;
+  esac
+}
+
+# ── Clipboard: RTF + PNG + tipo propio, idéntico tras N ejecuciones ─────────
+run_clipboard() {
+  say "Clipboard: $RUNS ejecuciones seguidas en TextEdit con RTF, imagen y tipo propio"
+  clip_set; clip_fingerprint > "$OUT/clip-antes.txt"
+  run_textedit "$RUNS"
+  sleep 1; clip_fingerprint > "$OUT/clip-despues.txt"
+  # Cuentan los tipos con datos antes de la prueba: deben seguir idénticos.
+  # Los tipos derivados por macOS (nil antes) se informan aparte, sin fallar.
+  local lost derived
+  lost=$(grep -v ' nil$' "$OUT/clip-antes.txt" | grep -vxF -f "$OUT/clip-despues.txt" || true)
+  derived=$(awk '$3 == "nil" { print $2 }' "$OUT/clip-antes.txt" | tr '\n' ' ')
+  if [[ -z "$lost" ]]; then
+    row "Clipboard tras $RUNS ejecuciones" "✅" "$(grep -vc ' nil$' "$OUT/clip-antes.txt") tipos con datos idénticos${derived:+; derivados por macOS: $derived}"
+  else
+    row "Clipboard tras $RUNS ejecuciones" "❌" "cambiaron: $(printf '%s' "$lost" | awk '{ print $2 }' | tr '\n' ' ')"
+  fi
+}
+
+# p95 de captura por estrategia (objetivo: ax < 150 ms, copia_simulada < 400 ms).
+latencies() {
+  say "Latencias de captura (p95)"
+  grep -o 'estrategia=[a-z_]* captura_ms=[0-9.]*' "$LOG" | sed 's/estrategia=//; s/captura_ms=//' \
+    | sort -k1,1 -k2,2n | awk '
+      { v[$1, ++n[$1]] = $2 }
+      END { for (s in n) { k = int(0.95 * n[s] + 0.999); if (k < 1) k = 1
+              lim = (s == "ax") ? 150 : (s == "copia_simulada") ? 400 : 0
+              ok = (lim && v[s, k] < lim) ? "✅" : (lim ? "❌" : "-")
+              printf "%s\t%s\t%d muestras, p95=%.1f ms (objetivo < %d ms)\n", s, ok, n[s], v[s, k], lim } }' \
+    | while IFS=$'\t' read -r s ok detail; do row "Latencia $s" "$ok" "$detail"; done
+  # Una espera agotada indica un modificador «pegado» (p. ej. ⌘ sin liberar tras un evento simulado).
+  local stuck total
+  stuck=$(grep -c 'modificadores_sueltos=false' "$LOG" || true)
+  total=$(grep -c 'modificadores_sueltos=' "$LOG" || true)
+  row "Modificadores liberados" "$([[ $stuck -eq 0 ]] && echo ✅ || echo ❌)" "$((total - stuck))/$total esperas sin agotar el timeout"
+}
+
+CASES=("$@"); [[ ${#CASES[@]} -eq 0 ]] && CASES=(textedit chrome vscode slack terminal clipboard)
+printf '# Gate Fase 0 — %s\n\n| Prueba | Resultado | Detalle |\n|---|---|---|\n' "$(date '+%F %T')" > "$REPORT"
+trap stop_spike EXIT
+start_spike
+for c in "${CASES[@]}"; do
+  case "$c" in
+    textedit)  say "TextEdit"; run_textedit 1 ;;
+    chrome)    say "Chrome";   run_chrome ;;
+    vscode)    say "VS Code";  run_vscode ;;
+    slack)     guided "Slack" "Escribe texto en el cuadro de mensaje de Slack (SIN enviarlo) y selecciónalo." ;;
+    terminal)  guided "Terminal (solo lectura)" "Selecciona texto en una ventana de Terminal. Anota qué pasa al pegar (d)." ;;
+    clipboard) run_clipboard ;;
+    *) echo "Caso desconocido: $c"; exit 2 ;;
+  esac
+done
+latencies
+row "Pages / Word" "⏭️" "no instalados en este Mac"
+say "Resumen en $REPORT"

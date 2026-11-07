@@ -1,0 +1,232 @@
+//! Launcher (ticket 10): su atajo captura el destino, muestra la búsqueda y el comando
+//! elegido sigue en la misma ventana como vista de resultado.
+
+use super::{
+    WindowUi, config_path, current_config, hide, llm_for, notify, on_press, present, reopen,
+    report, spawn_invocation,
+};
+use crate::hotkey::symbols;
+use serde::Serialize;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Emitter, Manager};
+use tauri_plugin_global_shortcut::Shortcut;
+use zapdos_core::config::{Config, Inputs, Source};
+use zapdos_core::in_flight::Ticket;
+use zapdos_core::invocation::{Launch, Outcome};
+use zapdos_core::launcher::{Recents, RowState, context, rank, row_state};
+use zapdos_platform::macos::{app_name, ports};
+
+/// El launcher abierto: lo que necesita la búsqueda y el canal por el que llega la elección
+/// (`None` = cerrar sin ejecutar).
+#[derive(Default)]
+pub struct Picking(Mutex<Option<Picker>>);
+
+struct Picker {
+    config: Arc<Config>,
+    inputs: Inputs,
+    recents: Recents,
+    choice: mpsc::Sender<Option<(String, Option<String>)>>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct Row {
+    id: String,
+    title: String,
+    /// Atajo con los símbolos de macOS (`⌃⌥U`).
+    hotkey: Option<String>,
+    provider: String,
+    model: String,
+    state: RowState,
+    /// Acepta argumento: Tab abre el campo.
+    argument: bool,
+}
+
+#[derive(Clone, Serialize)]
+struct Opened {
+    source: String,
+    preview: String,
+    rows: Vec<Row>,
+}
+
+/// Registra el atajo de `[launcher]` (`hotkey_macos` manda sobre `hotkey`).
+pub fn register(app: &AppHandle, config: Arc<Config>) {
+    let hotkey = config.launcher.effective_hotkey().to_string();
+    let shortcut = match hotkey.parse::<Shortcut>() {
+        Ok(s) => s,
+        Err(e) => return eprintln!("zapdos: atajo del launcher `{hotkey}` no válido: {e}"),
+    };
+    let registered = on_press(app, shortcut, move |app| {
+        toggle(app, config.clone(), Instant::now())
+    });
+    match registered {
+        Ok(()) => eprintln!("zapdos: atajo {hotkey} → launcher"),
+        Err(e) => eprintln!("zapdos: no se pudo registrar el launcher `{hotkey}`: {e}"),
+    }
+}
+
+/// Con la ventana visible la oculta: el launcher se cierra y un resultado queda pendiente.
+/// Si no, reabre el resultado pendiente o en vuelo y, si no lo hay, abre el launcher.
+pub fn toggle(app: &AppHandle, config: Arc<Config>, pressed: Instant) {
+    let window = app.get_webview_window("main").expect("ventana main");
+    if window.is_visible().unwrap_or(false) {
+        close_launcher(app.clone(), app.state());
+        return hide(app);
+    }
+    if !reopen(app) {
+        start(app, config, pressed);
+    }
+}
+
+/// Abre el launcher (Esc sobre un resultado pendiente reabierto).
+pub fn open(app: &AppHandle) {
+    if let Some(config) = current_config(app) {
+        start(app, config, Instant::now());
+    }
+}
+
+/// Mientras se elige, la Invocación cuenta como en vuelo: los atajos de comando se ignoran.
+fn start(app: &AppHandle, config: Arc<Config>, pressed: Instant) {
+    spawn_invocation(app, move |app, ticket| {
+        pick_and_run(app, config, ticket, pressed)
+    });
+}
+
+fn pick_and_run(app: &AppHandle, config: Arc<Config>, ticket: Ticket, pressed: Instant) {
+    let ports = ports();
+    let launch = match Launch::begin(&ports) {
+        Ok(launch) => launch,
+        Err(r) => {
+            eprintln!("zapdos: launcher sin destino: {r}");
+            if r.outcome == Outcome::Protected {
+                notify(app, super::PROTECTED);
+            }
+            return;
+        }
+    };
+    let window = app.get_webview_window("main").expect("ventana main");
+    let recents = recents_path(app)
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .map_or_else(Recents::default, |s| Recents::parse(&s));
+    let destination = launch.destination();
+    let name = app_name(destination)
+        .or_else(|| destination.bundle_id.clone())
+        .unwrap_or_default();
+    let (source, preview) = context(&launch.inputs, &name);
+    let (choice_tx, choice) = mpsc::channel();
+    let picker = Picker {
+        config: config.clone(),
+        inputs: launch.inputs.clone(),
+        recents: recents.clone(),
+        choice: choice_tx,
+    };
+    let rows = picker.rows("");
+    *app.state::<Picking>().0.lock().unwrap() = Some(picker);
+    let _ = window.emit(
+        "launcher://open",
+        Opened {
+            source,
+            preview,
+            rows,
+        },
+    );
+    present(&window);
+    eprintln!(
+        "zapdos: launcher visible_ms={:.1}",
+        pressed.elapsed().as_secs_f64() * 1e3
+    );
+    // Cerrar sin elegir suelta `launch`: el guard restaura el clipboard.
+    let Ok(Some((id, argument))) = choice.recv() else {
+        return;
+    };
+    let Some(command) = config.command(&id) else {
+        return;
+    };
+    if let Some(path) = recents_path(app) {
+        let mut recents = recents;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        recents.record(&id, now);
+        let _ = std::fs::write(path, recents.to_json());
+    }
+    // Con la ventana ya visible: si el llavero pregunta, el destino sigue capturado.
+    let llm = match llm_for(app, command, &config) {
+        Ok(llm) => llm,
+        Err(e) => {
+            eprintln!("zapdos: {e}");
+            hide(app);
+            return notify(app, &e);
+        }
+    };
+    let mut ui = WindowUi {
+        app: app.clone(),
+        window: window.clone(),
+        title: command.title.clone(),
+        streaming: ticket.streaming,
+        actions: ticket.actions,
+    };
+    super::status_icon::update(app, |m| m.push_recent(&id, &command.title));
+    let delay = super::settings::get(app).restore_delay();
+    let r = launch.run(command, argument, &*llm, &ticket.cancel, delay, &mut ui);
+    if r.outcome == Outcome::NoInput {
+        hide(app); // la vista de resultado nunca llegó a abrirse
+    }
+    report(app, &window, &r);
+}
+
+/// `recents.json` junto a `commands.toml` (en macOS, la misma carpeta que los datos).
+fn recents_path(app: &AppHandle) -> Option<PathBuf> {
+    Some(config_path(app)?.with_file_name("recents.json"))
+}
+
+impl Picker {
+    fn rows(&self, query: &str) -> Vec<Row> {
+        let commands = &self.config.commands;
+        rank(commands, query, &self.recents)
+            .into_iter()
+            .map(|i| {
+                let c = &commands[i];
+                Row {
+                    id: c.id.get_ref().clone(),
+                    title: c.title.clone(),
+                    hotkey: c.hotkey.as_deref().map(symbols),
+                    provider: c.provider.get_ref().clone(),
+                    model: c.model.clone(),
+                    state: row_state(c, &self.inputs),
+                    argument: c.input.contains(&Source::Argument),
+                }
+            })
+            .collect()
+    }
+}
+
+#[tauri::command]
+pub fn search(state: tauri::State<Picking>, query: String) -> Vec<Row> {
+    state
+        .0
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map_or_else(Vec::new, |p| p.rows(&query))
+}
+
+/// Enter (o ⌘Enter: la vista no ofrece la acción primaria) sobre una fila.
+#[tauri::command]
+pub fn launch(state: tauri::State<Picking>, id: String, argument: Option<String>) {
+    if let Some(p) = state.0.lock().unwrap().take() {
+        let _ = p
+            .choice
+            .send(Some((id, argument.filter(|a| !a.is_empty()))));
+    }
+}
+
+/// Esc con la búsqueda vacía o el atajo con la ventana visible.
+#[tauri::command]
+pub fn close_launcher(app: AppHandle, state: tauri::State<Picking>) {
+    if let Some(p) = state.0.lock().unwrap().take() {
+        hide(&app);
+        let _ = p.choice.send(None);
+    }
+}

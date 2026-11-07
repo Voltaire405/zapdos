@@ -1,0 +1,472 @@
+#!/usr/bin/env bash
+# E2E de la Fase 2 (ticket 09) contra Anthropic real: compila y firma Zapdos.app, la lanza
+# con un commands.toml de prueba y conduce TextEdit con osascript:
+#   1. arranque Accessory e instancia única;
+#   2. atajo → vista de resultado → Return → la respuesta reemplaza la selección y el
+#      clipboard queda intacto;
+#   3. `output = "copy"` → Return deja el resultado en el clipboard sin tocar el documento;
+#   4. Esc durante el stream → no se pega nada y el clipboard queda intacto;
+#   5. launcher (ticket 10): atajo → «upp» → Return → Return reemplaza la selección, el uso
+#      reciente se guarda, Tab escribe el argumento, el atajo hace de toggle y el p95 del
+#      tiempo hasta la ventana visible (lectura por AX en TextEdit).
+#   6. recarga en caliente (ticket 15): un comando nuevo en commands.toml registra su atajo
+#      y llega al launcher sin reiniciar, un archivo inválido mantiene la configuración anterior con su línea, y
+#      el log rotativo no contiene los textos ni keys.
+# Ticket 11:
+#   7. ⌘K → Copy Response deja el resultado en el clipboard sin tocar el documento;
+#   8. clic fuera (a Script Editor) durante el stream oculta la ventana; un atajo de
+#      comando en vuelo se ignora; el atajo del launcher reabre el resultado y Return pega
+#      en Script Editor, la app activa al reabrir, sin tocar TextEdit;
+#   9. un comando con un resultado pendiente terminado lo descarta y arranca.
+# Requiere la key en el llavero (service `zapdos`, account `anthropic`) y Accesibilidad
+# concedida a Zapdos.app (el script lo comprueba y explica cómo).
+#
+# Uso: ./scripts/e2e-fase2.sh            # todo
+#      ./scripts/e2e-fase2.sh --recarga   # solo 5: sin key, Accesibilidad ni teclas
+#      ./scripts/e2e-fase2.sh --panel     # solo el panel clave (ticket 17), sin key ni teclas
+set -euo pipefail
+ONLY_RELOAD=$([[ "${1:-}" == --recarga ]] && echo 1 || true)
+ONLY_PANEL=$([[ "${1:-}" == --panel ]] && echo 1 || true)
+
+cd "$(dirname "$0")/.."
+PREFIX=zapdos
+source scripts/lib.sh
+
+MODEL="${MODEL:-claude-haiku-5-5}"
+APP="$PWD/target/debug/bundle/macos/Zapdos.app"
+BUNDLE_ID=com.voltaire405.zapdos
+OUT=target/e2e2; mkdir -p "$OUT"
+LOG="$PWD/$OUT/app.log"
+REPORT="$OUT/resultado.md"
+TOML="$PWD/$OUT/commands.toml"
+FILE_LOG="$HOME/Library/Logs/$BUNDLE_ID/zapdos.log"
+
+[[ -n "$ONLY_RELOAD$ONLY_PANEL" ]] || require_key anthropic
+
+# Sin `temperature`: claude-haiku-5-5 la rechaza.
+cat > "$TOML" <<EOF
+[launcher]
+hotkey = "Ctrl+Alt+K"
+
+[[provider]]
+id = "anthropic"
+kind = "anthropic"
+
+[[command]]
+id = "mayus"
+title = "Mayúsculas"
+hotkey = "Ctrl+Alt+U"
+input = ["selection"]
+keywords = ["upper"]
+provider = "anthropic"
+model = "$MODEL"
+system = "Devuelve exactamente el texto del usuario en mayúsculas. Sin comillas, sin puntuación añadida, sin nada más."
+prompt = "{{input}}"
+
+[[command]]
+id = "copiar"
+title = "Mayúsculas al clipboard"
+hotkey = "Ctrl+Alt+J"
+input = ["selection"]
+output = "copy"
+provider = "anthropic"
+model = "$MODEL"
+system = "Devuelve exactamente el texto del usuario en mayúsculas. Sin comillas, sin puntuación añadida, sin nada más."
+prompt = "{{input}}"
+
+[[command]]
+id = "largo"
+title = "Respuesta larga"
+hotkey = "Ctrl+Alt+L"
+input = ["selection"]
+provider = "anthropic"
+model = "$MODEL"
+prompt = "Escribe un ensayo de 600 palabras sobre: {{input}}"
+
+[[command]]
+id = "eco"
+title = "Eco del argumento"
+input = ["argument"]
+provider = "anthropic"
+model = "$MODEL"
+system = "Devuelve exactamente el texto del usuario en mayúsculas. Sin comillas, sin puntuación añadida, sin nada más."
+prompt = "{{argument}}"
+EOF
+rm -f "$OUT/recents.json"
+
+frontmost() { osa 'tell application "System Events" to get bundle identifier of first process whose frontmost is true'; }
+at_least() { [[ "$(count "$1")" -ge "$2" ]]; } # patrón, mínimo
+wait_count() { wait_until "$3" at_least "$1" "$2"; } # patrón, mínimo, segundos
+# La ventana es un panel no activante (ticket 17): recibe el teclado sin activar Zapdos, así
+# que la app al frente sigue siendo la de origen. «Con foco» = la última línea `ventana` del
+# log (hook de depuración) dice key=true y Zapdos no está al frente.
+panel_key() { [[ "$(grep '^zapdos: ventana ' "$LOG" | tail -1)" == *key=true* && "$(frontmost)" != "$BUNDLE_ID" ]]; }
+wait_key() { wait_until "$1" panel_key; } # segundos
+hidden() { grep '^zapdos: ventana ' "$LOG" | tail -1 | grep -q oculta; }
+wait_hidden() { wait_until "$1" hidden; } # segundos
+front_is() { [[ "$(frontmost)" == "$1" ]]; }
+wait_front() { wait_until "$2" front_is "$1"; } # bundle id, segundos
+# Otra app como destino al reabrir: el destino se identifica por pid.
+SE=com.apple.ScriptEditor2
+se_doc() { # texto
+  osa "tell application \"Script Editor\" to make new document with properties {contents:\"$1\"}" >/dev/null
+  osa 'tell application "Script Editor" to activate' >/dev/null; sleep 0.5; select_all; sleep 0.2
+}
+se_text()  { osa 'tell application "Script Editor" to get contents of front document'; }
+se_close() { osa 'tell application "Script Editor" to close front document saving no' >/dev/null || true; }
+
+# 6. Recarga en caliente y log rotativo (no necesita Accesibilidad ni la key).
+check_reload() {
+  say "Recarga en caliente de commands.toml"
+  cp "$TOML" "$OUT/commands.orig.toml"
+  alive() { pgrep -xq zapdos && echo "app viva" || echo "app muerta (¿otro e2e hizo pkill?)"; }
+  local loads; loads=$(count "configuración cargada"); local launchers; launchers=$(count "→ launcher")
+  cat >> "$TOML" <<'EOT'
+
+[[command]]
+id = "nuevo"
+title = "Nuevo"
+hotkey = "Ctrl+Alt+N"
+provider = "anthropic"
+model = "m"
+prompt = "{{input}}"
+EOT
+  if wait_count "configuración cargada" $((loads + 1)) 5 && grep -q "atajo Ctrl+Alt+N → nuevo" "$LOG" \
+     && [[ "$(count "→ launcher")" -gt "$launchers" ]]; then
+    row "Comando nuevo sin reiniciar" "✅" "$(grep 'atajo Ctrl+Alt+N' "$LOG" | tail -1)"
+  else
+    row "Comando nuevo sin reiniciar" "❌" "$(alive); $(tail -1 "$LOG")"
+  fi
+  printf '\n[[command]]\nid = 3\n' >> "$TOML"
+  local bad; bad=$(grep -n '^id = 3$' "$TOML" | cut -d: -f1)
+  loads=$(count "configuración cargada")
+  if wait_count "se mantiene la configuración anterior" 1 5 \
+     && grep -q "línea $bad:.*se mantiene la configuración anterior" "$LOG" \
+     && [[ "$(count "configuración cargada")" == "$loads" ]]; then
+    row "Archivo inválido" "✅" "$(grep 'se mantiene' "$LOG" | tail -1)"
+  else
+    row "Archivo inválido" "❌ (esperaba la línea $bad)" "$(alive); $(tail -1 "$LOG")"
+  fi
+  cp "$OUT/commands.orig.toml" "$TOML"
+  wait_count "configuración cargada" $((loads + 1)) 5 \
+    && row "Vuelta a la config original" "✅" "" || row "Vuelta a la config original" "❌" "$(alive); $(tail -1 "$LOG")"
+  local leaks; leaks=$(grep -c -i -E 'sk-ant|hola zapdos|relámpagos' "$FILE_LOG" 2>/dev/null || true)
+  if [[ -s "$FILE_LOG" && "${leaks:-0}" == 0 ]]; then
+    row "Log rotativo sin textos" "✅" "$FILE_LOG ($(wc -c < "$FILE_LOG" | tr -d ' ') bytes)"
+  else
+    row "Log rotativo sin textos" "❌" "$FILE_LOG: ${leaks:-?} coincidencias o vacío"
+  fi
+}
+
+say "Compilando Zapdos.app (debug) y firmándola con «Zapdos Dev»"
+[[ -d app/ui/node_modules ]] || pnpm --dir app/ui install --frozen-lockfile
+(cd app && ui/node_modules/.bin/tauri build --debug --bundles app) >"$OUT/build.log" 2>&1 \
+  || { tail -30 "$OUT/build.log"; exit 1; }
+codesign --force --deep --sign "Zapdos Dev" "$APP" 2>/dev/null
+
+say "Arrancando Zapdos"
+stop_spike   # el spike también registra ⌃⌥U
+stop_app; : > "$LOG"
+KEYS="$PWD/$OUT/keys"; make_test_keys "$KEYS"
+trap 'stop_app; forget_test_keys "$KEYS"' EXIT
+trap 'printf "\n  ❌ el script se cortó en la línea %s: %s\n" "$LINENO" "$BASH_COMMAND"' ERR
+open --env "ZAPDOS_CONFIG=$TOML" --env "ZAPDOS_TEST_KEYS_DIR=$KEYS" --stdout "$LOG" --stderr "$LOG" "$APP"
+wait_count "zapdos: residente" 1 15 || { echo "Zapdos no arrancó. Log:"; cat "$LOG"; exit 1; }
+# La configuración se carga en el hilo del watcher, después de `residente`.
+wait_count "configuración cargada" 1 10 || { echo "Zapdos no cargó commands.toml. Log:"; cat "$LOG"; exit 1; }
+if [[ -n "$ONLY_RELOAD" ]]; then
+  printf '# E2E recarga — %s\n\n| Prueba | Resultado | Detalle |\n|---|---|---|\n' "$(date '+%F %T')" > "$REPORT"
+  check_reload; cat "$REPORT"; exit 0
+fi
+# Panel (ticket 17): el hook `--icono=launcher` abre y cierra el launcher sin teclas.
+if [[ -n "$ONLY_PANEL" ]]; then
+  printf '# E2E panel — %s\n\n| Prueba | Resultado | Detalle |\n|---|---|---|\n' "$(date '+%F %T')" > "$REPORT"
+  open -a TextEdit; until pgrep -xq TextEdit; do sleep 0.2; done
+  osa 'tell application "TextEdit" to activate' >/dev/null; wait_front com.apple.TextEdit 5 || true
+  "$APP/Contents/MacOS/zapdos" --icono=launcher
+  if wait_key 5 && sleep 1.5 && panel_key; then
+    row "Panel clave sin activar Zapdos" "✅" "$(grep '^zapdos: ventana ' "$LOG" | tail -1); frente $(frontmost)"
+  else
+    row "Panel clave sin activar Zapdos" "❌" "frente $(frontmost); $(grep '^zapdos: ventana ' "$LOG" | tail -2 | tr '\n' ' ')"
+  fi
+  "$APP/Contents/MacOS/zapdos" --icono=launcher
+  if wait_hidden 3 && [[ "$(frontmost)" == com.apple.TextEdit ]]; then
+    row "Toggle oculta el panel" "✅" "frente $(frontmost)"
+  else
+    row "Toggle oculta el panel" "❌" "frente $(frontmost); $(tail -1 "$LOG")"
+  fi
+  "$APP/Contents/MacOS/zapdos" --icono=launcher; wait_key 5 || true
+  hidden=$(count "oculta al perder el foco")
+  osa 'tell application "Finder" to activate' >/dev/null   # pérdida de foco real
+  if wait_count "oculta al perder el foco" $((hidden + 1)) 3 && wait_front com.apple.finder 2; then
+    row "Pérdida de foco oculta el panel" "✅" "frente $(frontmost)"
+  else
+    row "Pérdida de foco oculta el panel" "❌" "frente $(frontmost); $(tail -1 "$LOG")"
+  fi
+  osa 'tell application "TextEdit" to activate' >/dev/null; wait_front com.apple.TextEdit 5 || true
+  "$APP/Contents/MacOS/zapdos" --icono=settings
+  if wait_count "ajustes key=true" 1 5 && [[ "$(frontmost)" == com.apple.TextEdit ]]; then
+    row "Ajustes recibe el teclado" "✅" "$(grep 'ajustes key=' "$LOG" | tail -1); frente $(frontmost)"
+  else
+    row "Ajustes recibe el teclado" "❌" "frente $(frontmost); $(grep 'ajustes key=' "$LOG" | tail -1)"
+  fi
+  # Cerrar (como Esc/⌘W) oculta; reabrir reutiliza la misma ventana y sigue siendo clave.
+  "$APP/Contents/MacOS/zapdos" --settings=close
+  wait_count "ajustes ocultos" 1 5 || true
+  "$APP/Contents/MacOS/zapdos" --icono=settings
+  if wait_count "ajustes key=true" 2 5 && [[ "$(count 'ajustes creados')" == 1 ]]; then
+    row "Cerrar Ajustes oculta y reabre" "✅" "$(count 'ajustes ocultos') ocultos, $(count 'ajustes creados') creada"
+  else
+    row "Cerrar Ajustes oculta y reabre" "❌" "$(grep -E 'ajustes (key|ocultos|creados)' "$LOG" | tail -3 | tr '\n' ' ')"
+  fi
+  cat "$REPORT"; ! grep -q '❌' "$REPORT"; exit
+fi
+if grep -q "falta el permiso de Accesibilidad" "$LOG"; then
+  cat <<EOF
+
+Falta el permiso de Accesibilidad para Zapdos.app (paso manual, una sola vez):
+  System Settings → Privacy & Security → Accessibility → activa «Zapdos»
+  (si no aparece, pulsa «+» y elige $APP).
+Mientras la firme «Zapdos Dev», el permiso sobrevive a las recompilaciones.
+Después vuelve a ejecutar: ./scripts/e2e-fase2.sh
+EOF
+  exit 1
+fi
+
+printf '# E2E Fase 2 (anthropic, %s) — %s\n\n| Prueba | Resultado | Detalle |\n|---|---|---|\n' "$MODEL" "$(date '+%F %T')" > "$REPORT"
+
+# 1. Accessory (sin Dock ni ⌘Tab) e instancia única.
+policy=$(jxa "ObjC.import('AppKit'); \$.NSRunningApplication.runningApplicationsWithBundleIdentifier('$BUNDLE_ID').firstObject.activationPolicy")
+row "Sin Dock ni ⌘Tab" "$([[ "$policy" == 1 ]] && echo ✅ || echo ❌)" "activationPolicy=$policy (1 = Accessory)"
+open -n "$APP"; sleep 3
+n=$(pgrep -x zapdos | wc -l | tr -d ' ')
+row "Instancia única" "$([[ "$n" == 1 ]] && echo ✅ || echo ❌)" "$n proceso(s) tras lanzar una segunda instancia"
+
+
+# 2. Return pega la respuesta sobre la selección y restaura el clipboard.
+say "Atajo → vista de resultado → Return (pegar)"
+clip_set; clip_fingerprint > "$OUT/clip-antes.txt"
+new_doc "hola zapdos"
+ready=$(count "resultado listo"); reports=$(count "^zapdos: app=")
+key 32 "control down, option down"   # ⌃⌥U
+if wait_count "resultado listo" $((ready + 1)) 60 && wait_key 2; then
+  key 36                               # Return
+  wait_count "^zapdos: app=" $((reports + 1)) 10 || true
+  sleep 1.5                            # retardo de restauración del clipboard
+  got=$(doc_text); rep=$(last_report)
+  if [[ "$(printf '%s' "$got" | tr -d '[:space:][:punct:]')" == "HOLAZAPDOS" && "$rep" == *resultado=Pasted* ]]; then
+    row "Return pega" "✅" "$rep"
+  else
+    row "Return pega" "❌ («${got}»)" "$rep"
+  fi
+else
+  row "Return pega" "❌" "la vista de resultado no apareció con foco (frente: $(frontmost)); $(tail -1 "$LOG")"
+fi
+close_doc
+clip_intact "Clipboard tras pegar"
+
+# 3. output = "copy": Return deja el resultado en el clipboard.
+say "output = copy → Return (copiar)"
+new_doc "hola zapdos"
+ready=$(count "resultado listo"); reports=$(count "^zapdos: app=")
+key 38 "control down, option down"   # ⌃⌥J
+if wait_count "resultado listo" $((ready + 1)) 60 && wait_key 2; then
+  key 36
+  wait_count "^zapdos: app=" $((reports + 1)) 10 || true
+  got=$(doc_text); clip=$(pbpaste); rep=$(last_report)
+  if [[ "$got" == "hola zapdos" && "$(printf '%s' "$clip" | tr -d '[:space:][:punct:]')" == "HOLAZAPDOS" && "$rep" == *resultado=Copied* ]]; then
+    row "Return copia" "✅" "$rep"
+  else
+    row "Return copia" "❌ (doc «${got}», clipboard «${clip:0:40}»)" "$rep"
+  fi
+else
+  row "Return copia" "❌" "la vista de resultado no apareció con foco (frente: $(frontmost)); $(tail -1 "$LOG")"
+fi
+close_doc
+
+# 4. Esc durante el stream: no se pega nada y el clipboard queda intacto.
+say "Esc durante el stream"
+clip_set; clip_fingerprint > "$OUT/clip-antes.txt"
+new_doc "los relámpagos"
+reports=$(count "^zapdos: app=")
+key 37 "control down, option down"   # ⌃⌥L
+if wait_key 30; then
+  sleep 2; key 53                      # Esc
+  wait_count "^zapdos: app=" $((reports + 1)) 70 || true
+  sleep 1
+  got=$(doc_text); rep=$(last_report)
+  if [[ "$got" == "los relámpagos" && "$rep" == *resultado=Cancelled* ]]; then
+    row "Esc cancela" "✅" "$rep"
+  else
+    row "Esc cancela" "❌ («${got:0:40}»)" "$rep"
+  fi
+else
+  row "Esc cancela" "❌" "la vista de resultado no tomó el foco; $(tail -1 "$LOG")"
+fi
+close_doc
+clip_intact "Clipboard tras Esc"
+# 5. Launcher.
+launcher() { key 40 "control down, option down"; }   # ⌃⌥K
+type_text() { osa "tell application \"System Events\" to keystroke \"$1\""; }
+
+# Escribir en el launcher: las teclas simuladas por System Events no llegan al campo de
+# búsqueda del panel no activante (con el teclado real sí; verificado a mano el 2026-11-07).
+# Se ejecutan solo con LAUNCHER_TYPING=1; por defecto quedan como verificación manual.
+if [[ -n "${LAUNCHER_TYPING:-}" ]]; then
+say "Launcher → «upp» → Return → Return (pegar)"
+clip_set; clip_fingerprint > "$OUT/clip-antes.txt"
+new_doc "hola zapdos"
+opened=$(count "launcher visible_ms"); ready=$(count "resultado listo"); reports=$(count "^zapdos: app=")
+launcher
+if wait_count "launcher visible_ms" $((opened + 1)) 5 && wait_key 3; then
+  type_text upp; sleep 0.3; key 36   # Return ejecuta «Mayúsculas»
+  if wait_count "resultado listo" $((ready + 1)) 60; then
+    key 36                           # Return pega
+    wait_count "^zapdos: app=" $((reports + 1)) 10 || true
+    sleep 1.5
+  fi
+  got=$(doc_text); rep=$(last_report)
+  if [[ "$(printf '%s' "$got" | tr -d '[:space:][:punct:]')" == "HOLAZAPDOS" && "$rep" == *resultado=Pasted* ]]; then
+    row "Launcher pega" "✅" "$rep"
+  else
+    row "Launcher pega" "❌ («${got}»)" "$rep"
+  fi
+else
+  row "Launcher pega" "❌" "el launcher no apareció con foco (frente: $(frontmost)); $(tail -1 "$LOG")"
+fi
+close_doc
+clip_intact "Clipboard tras el launcher"
+if grep -q '"mayus"' "$OUT/recents.json" 2>/dev/null; then
+  row "Uso reciente" "✅" "$(cat "$OUT/recents.json")"
+else
+  row "Uso reciente" "❌" "sin $OUT/recents.json con «mayus»"
+fi
+
+say "Launcher → «eco» → Tab → argumento → Return → Return"
+new_doc ""
+ready=$(count "resultado listo"); reports=$(count "^zapdos: app=")
+launcher
+if wait_key 5; then
+  type_text eco; sleep 0.3; key 48; type_text "hola zapdos"; key 36   # Tab, argumento, Return
+  if wait_count "resultado listo" $((ready + 1)) 60; then
+    key 36
+    wait_count "^zapdos: app=" $((reports + 1)) 10 || true
+    sleep 1
+  fi
+  got=$(doc_text); rep=$(last_report)
+  if [[ "$(printf '%s' "$got" | tr -d '[:space:][:punct:]')" == "HOLAZAPDOS" && "$rep" == *fuente=Argument* ]]; then
+    row "Argumento tras Tab" "✅" "$rep"
+  else
+    row "Argumento tras Tab" "❌ («${got}»)" "$rep"
+  fi
+else
+  row "Argumento tras Tab" "❌" "el launcher no tomó el foco; $(tail -1 "$LOG")"
+fi
+close_doc
+
+else
+  row "Launcher: escribir y pegar" "⏭️ manual" "TESTING.md → Fase 2: launcher con el teclado real"
+fi
+say "Toggle y p95 hasta la ventana visible (10 aperturas sobre una selección de TextEdit)"
+new_doc "medir la latencia"
+toggled=0
+for _ in $(seq 10); do
+  opened=$(count "launcher visible_ms")
+  launcher; wait_count "launcher visible_ms" $((opened + 1)) 5 || true
+  wait_key 2 || true
+  sleep 0.3; launcher                # la misma tecla lo cierra
+  wait_hidden 2 && [[ "$(frontmost)" == com.apple.TextEdit ]] && toggled=$((toggled + 1))
+  sleep 0.3
+done
+close_doc
+row "El atajo hace de toggle" "$([[ $toggled == 10 ]] && echo ✅ || echo ❌)" "$toggled/10 cierres devolvieron el foco a TextEdit"
+p95=$(grep -o 'launcher visible_ms=[0-9.]*' "$LOG" | tail -10 | cut -d= -f2 | sort -n \
+  | awk '{a[NR] = $1} END {i = int(NR * 0.95 + 0.999); print a[i > NR ? NR : i]}')
+row "p95 hasta la ventana visible (AX)" "$(awk -v p="${p95:-999}" 'BEGIN {print (p < 100) ? "✅" : "❌"}')" \
+  "${p95:-?} ms (objetivo < 100 ms; copia simulada < 450 ms: a mano en Chrome)"
+
+# 7. ⌘K → Copy Response.
+say "⌘K → Copy Response"
+new_doc "hola zapdos"
+ready=$(count "resultado listo"); reports=$(count "^zapdos: app=")
+key 32 "control down, option down"   # ⌃⌥U
+if wait_count "resultado listo" $((ready + 1)) 60 && wait_key 2; then
+  key 40 "command down"; sleep 0.3     # ⌘K
+  key 125; sleep 0.2; key 36           # ↓ (Copy Response) y Return
+  wait_count "^zapdos: app=" $((reports + 1)) 10 || true
+  got=$(doc_text); clip=$(pbpaste); rep=$(last_report)
+  if [[ "$got" == "hola zapdos" && "$(printf '%s' "$clip" | tr -d '[:space:][:punct:]')" == "HOLAZAPDOS" && "$rep" == *resultado=Copied* ]]; then
+    row "⌘K Copy Response" "✅" "$rep"
+  else
+    row "⌘K Copy Response" "❌ (doc «${got}», clipboard «${clip:0:40}»)" "$rep"
+  fi
+else
+  row "⌘K Copy Response" "❌" "la vista de resultado no apareció con foco (frente: $(frontmost)); $(tail -1 "$LOG")"
+fi
+close_doc
+
+# 8. Clic fuera durante el stream → pendiente; atajo en vuelo ignorado; el launcher reabre.
+say "Clic fuera durante el stream y reabrir con el atajo del launcher"
+new_doc "los relámpagos"
+ready=$(count "resultado listo"); reports=$(count "^zapdos: app=")
+key 37 "control down, option down"   # ⌃⌥L
+if wait_key 30; then
+  sleep 1
+  hidden=$(count "oculta al perder el foco")
+  se_doc "destino"                     # activar otra app = clic fuera
+  ignored=$(count "atajo ignorado")
+  key 32 "control down, option down"   # ⌃⌥U en vuelo
+  sleep 1
+  if [[ "$(count "oculta al perder el foco")" -gt "$hidden" && "$(count "atajo ignorado")" -gt "$ignored" && "$(count "^zapdos: app=")" == "$reports" ]]; then
+    row "Atajo en vuelo ignorado" "✅" "ventana oculta, stream sigue, sin nueva Invocación"
+  else
+    row "Atajo en vuelo ignorado" "❌" "ocultas=$hidden; $(tail -2 "$LOG" | tr '\n' ' ')"
+  fi
+  wait_count "resultado listo" $((ready + 1)) 90 || true
+  launcher                             # reabre el resultado pendiente
+  if wait_key 5; then
+    sleep 0.5; key 36
+    wait_count "^zapdos: app=" $((reports + 1)) 10 || true
+    sleep 1.5
+    front=$(frontmost); got=$(se_text); first=$(doc_text); rep=$(last_report)
+    if [[ "$front" == "$SE" && "$got" != "destino" && ${#got} -gt 100 && "$first" == "los relámpagos" && "$rep" == *resultado=Pasted* ]]; then
+      row "Reabrir y pegar" "✅" "pegó en Script Editor (activa al reabrir); $rep"
+    else
+      row "Reabrir y pegar" "❌ (frente $front, Script Editor «${got:0:40}», TextEdit «${first:0:40}»)" "$rep"
+    fi
+  else
+    row "Reabrir y pegar" "❌" "el launcher no reabrió la vista (frente: $(frontmost)); $(tail -1 "$LOG")"
+  fi
+  se_close
+else
+  row "Reabrir y pegar" "❌" "la vista de resultado no tomó el foco; $(tail -1 "$LOG")"
+fi
+close_doc
+
+# 9. Un comando con un resultado pendiente terminado lo descarta.
+say "Comando nuevo con un resultado pendiente"
+new_doc "hola zapdos"
+ready=$(count "resultado listo"); reports=$(count "^zapdos: app=")
+key 32 "control down, option down"   # ⌃⌥U
+if wait_count "resultado listo" $((ready + 1)) 60; then
+  osa 'tell application "TextEdit" to activate' >/dev/null; sleep 0.5; select_all
+  key 38 "control down, option down"   # ⌃⌥J
+  wait_count "^zapdos: app=" $((reports + 1)) 10 || true
+  first=$(grep '^zapdos: app=' "$LOG" | tail -1)
+  if [[ "$first" == *resultado=Cancelled* ]] && wait_count "resultado listo" $((ready + 2)) 60; then
+    key 36
+    wait_count "^zapdos: app=" $((reports + 2)) 10 || true
+    row "Comando descarta el pendiente" "$([[ "$(last_report)" == *resultado=Copied* ]] && echo ✅ || echo ❌)" "$(last_report)"
+  else
+    row "Comando descarta el pendiente" "❌" "${first:-sin informe}"
+  fi
+else
+  row "Comando descarta el pendiente" "❌" "no hubo resultado; $(tail -1 "$LOG")"
+fi
+close_doc
+
+check_reload
+grep -q "sk-ant" "$LOG" && row "Keys en el log" "❌" "revisa $LOG" || true
+
+say "Resumen en $REPORT"
+cat "$REPORT"
