@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_global_shortcut::GlobalShortcutExt;
 use tauri_plugin_opener::OpenerExt;
@@ -66,9 +66,12 @@ pub fn paused(app: &AppHandle) -> bool {
 pub fn loaded(app: &AppHandle, config: &Arc<Config>) {
     *app.state::<Tray>().config.lock().unwrap() = Some(config.clone());
     let launcher = &config.launcher;
-    let hotkey = launcher.hotkey_macos.clone().or(launcher.hotkey.clone());
+    let hotkey = (launcher.hotkey_macos.as_deref())
+        .or(launcher.hotkey.as_deref())
+        .unwrap_or(super::launcher::DEFAULT_HOTKEY)
+        .to_string();
     update(app, |m| {
-        m.launcher_hotkey = hotkey;
+        m.launcher_hotkey = Some(hotkey);
         m.visible = config.tray.visible;
         m.alert("config", None);
     });
@@ -139,10 +142,13 @@ pub fn on_menu(app: &AppHandle, id: &str) {
     eprintln!("zapdos: menú {id}");
     let config = app.state::<Tray>().config.lock().unwrap().clone();
     match id {
-        // ponytail: el launcher (10) y Ajustes (13) aún no existen; solo se emite el evento.
-        "launcher" | "settings" => {
-            let _ = app.emit(&format!("tray://{id}"), ());
+        "launcher" => {
+            if let Some(config) = config {
+                super::launcher::toggle(app, config, Instant::now());
+            }
         }
+        // ponytail: Ajustes llega en el ticket 13; por ahora, el aviso del launcher.
+        "settings" => super::launcher::open_settings(app.clone()),
         "cancel" => {
             hide(app);
             send(&app.state::<Current>(), Action::Cancel);
@@ -154,8 +160,6 @@ pub fn on_menu(app: &AppHandle, id: &str) {
                 eprintln!("zapdos: atajos en pausa");
             }
             update(app, |m| m.paused = pause);
-            // ponytail: al reanudar solo vuelven los atajos de comando; el del launcher (10)
-            // tendrá que registrarse aquí también.
             if let (false, Some(config)) = (pause, &config) {
                 register(app, config);
             }
@@ -193,6 +197,7 @@ pub fn on_menu(app: &AppHandle, id: &str) {
 /// restaure el clipboard. Espera en otro hilo: la Invocación necesita el principal.
 fn quit(app: &AppHandle) {
     let _ = app.global_shortcut().unregister_all();
+    super::launcher::close_launcher(app.clone(), app.state());
     send(&app.state::<Current>(), Action::Cancel);
     let app = app.clone();
     std::thread::spawn(move || {

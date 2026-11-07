@@ -7,6 +7,7 @@ mod tray;
 
 #[cfg(target_os = "macos")]
 mod app {
+    mod launcher;
     mod status_icon;
 
     use std::path::PathBuf;
@@ -18,7 +19,7 @@ mod app {
     use zapdos_core::config::{Command, Config};
     use zapdos_core::llm::{LlmProvider, connect};
     use zapdos_core::ports::Permissions;
-    use zapdos_core::spike::{Action, Outcome, Ports, RESTORE_DELAY, Ui, invoke};
+    use zapdos_core::spike::{Action, Outcome, Ports, RESTORE_DELAY, Report, Ui, invoke};
     use zapdos_platform::macos::{MacOs, float_over_fullscreen};
 
     /// Variable de entorno con la ruta de `commands.toml` (pruebas); si no, `app_config_dir`.
@@ -51,7 +52,15 @@ mod app {
                 None,
             ))
             .manage(Current::default())
-            .invoke_handler(tauri::generate_handler![primary, cancel])
+            .manage(launcher::Picking::default())
+            .invoke_handler(tauri::generate_handler![
+                primary,
+                cancel,
+                launcher::search,
+                launcher::launch,
+                launcher::close_launcher,
+                launcher::open_settings
+            ])
             .setup(|app| {
                 app.set_activation_policy(tauri::ActivationPolicy::Accessory);
                 let window = app.get_webview_window("main").expect("ventana main");
@@ -110,8 +119,9 @@ mod app {
         }
     }
 
-    /// Registra los atajos de los comandos de `config`.
+    /// Registra el atajo del launcher y los de los comandos de `config`.
     fn register(app: &AppHandle, config: &Arc<Config>) {
+        launcher::register(app, config.clone());
         for (i, command) in config.commands.iter().enumerate() {
             let Some(hotkey) = &command.hotkey else {
                 continue;
@@ -192,7 +202,12 @@ mod app {
             clipboard: &MacOs,
             keyboard: &MacOs,
         };
-        let report = invoke(&ports, command, &*llm, cancel, RESTORE_DELAY, &mut ui);
+        let r = invoke(&ports, command, &*llm, cancel, RESTORE_DELAY, &mut ui);
+        report(app, &window, &r);
+    }
+
+    /// Registra la Invocación terminada y avisa de su desenlace.
+    fn report(app: &AppHandle, window: &WebviewWindow, report: &Report) {
         eprintln!("zapdos: {report}");
         match &report.outcome {
             Outcome::NoInput => notify(app, "No hay texto seleccionado"),
