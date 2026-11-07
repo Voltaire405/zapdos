@@ -11,5 +11,6 @@ La spec original reemplazaba la selección automáticamente al terminar el strea
 
 - El atajo de un comando y el del launcher siguen la misma secuencia: captura → mostrar con foco → stream → acción → restaurar foco → pegar.
 - Si la ventana pierde el foco, se oculta y conserva el resultado pendiente (el stream continúa). El atajo del launcher la reabre en la vista de resultado.
+- Mecanismo en macOS (ticket 17): «tomar el foco» es **recibir el teclado**, no activar la app. Desde macOS 14 la activación es cooperativa y una app Accessory no puede quitarle el frente a otra, así que la ventana es un `NSPanel` no activante que puede ser key (cambio de clase en `zapdos_platform::macos::into_panel`); la app de origen sigue al frente y recupera el teclado al ocultarse el panel.
 - Desaparece `confirm` del TOML y `output` pasa a significar la acción primaria de Enter.
 - Fase 0 sigue pegando automáticamente (`to_uppercase()`): el spike valida la mecánica de captura y pegado, no la UX.

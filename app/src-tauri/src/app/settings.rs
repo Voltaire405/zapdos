@@ -219,15 +219,27 @@ pub fn open(app: &AppHandle, section: Option<&str>) {
                     .inner_size(600.0, 640.0)
                     .build()
                 {
-                    Ok(w) => w,
+                    // Como el launcher: recibe el teclado sin activar Zapdos (ticket 17).
+                    // ponytail: la TaoWindow cambiada no libera sus ivars al cerrarse; una
+                    // pequeña fuga por apertura, volver a la clase original si importa.
+                    // SAFETY: hilo principal y ventana recién creada.
+                    Ok(w) => match w.ns_window() {
+                        Ok(ns) => {
+                            unsafe { zapdos_platform::macos::into_panel(ns) };
+                            w
+                        }
+                        Err(_) => w,
+                    },
                     Err(e) => return eprintln!("zapdos: no se pudo abrir Ajustes: {e}"),
                 }
             }
         };
-        let _ = handle.show();
-        let _ = window.show();
-        let _ = window.set_focus();
+        let _ = window.show(); // sin `handle.show()` ni `set_focus()`: piden activar la app
         eprintln!("zapdos: ajustes abiertos sección={section}");
+        if cfg!(debug_assertions) {
+            let key = window.is_focused().unwrap_or(false);
+            eprintln!("zapdos: ajustes key={key}");
+        }
     });
 }
 

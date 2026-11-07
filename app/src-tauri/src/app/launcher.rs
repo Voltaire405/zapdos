@@ -2,8 +2,8 @@
 //! elegido sigue en la misma ventana como vista de resultado.
 
 use super::{
-    CACHE, REOPENED, WindowUi, config_path, hide, llm_for, notify, place_in_upper_third, reopen,
-    report, yield_focus,
+    CACHE, REOPENED, WindowUi, config_path, hide, llm_for, notify, present, reopen, report,
+    yield_focus,
 };
 use serde::Serialize;
 use std::path::PathBuf;
@@ -172,10 +172,7 @@ fn pick_and_run(
             rows,
         },
     );
-    place_in_upper_third(&window);
-    let _ = app.show();
-    let _ = window.show();
-    let _ = window.set_focus();
+    present(&window);
     eprintln!(
         "zapdos: launcher visible_ms={:.1}",
         pressed.elapsed().as_secs_f64() * 1e3

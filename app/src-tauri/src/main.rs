@@ -41,7 +41,7 @@ mod app {
     use zapdos_core::spike::{
         Action, FOCUS_POLL, FOCUS_TIMEOUT, Outcome, Ports, Report, StrategyCache, Ui, invoke,
     };
-    use zapdos_platform::macos::{MacOs, float_over_fullscreen};
+    use zapdos_platform::macos::{MacOs, float_over_fullscreen, into_panel};
 
     /// Variable de entorno con la ruta de `commands.toml` (pruebas); si no, `app_config_dir`.
     const CONFIG_ENV: &str = "ZAPDOS_CONFIG";
@@ -124,7 +124,10 @@ mod app {
                 }
                 let window = app.get_webview_window("main").expect("ventana main");
                 // SAFETY: `setup` corre en el hilo principal y la ventana existe.
-                unsafe { float_over_fullscreen(window.ns_window()?) };
+                unsafe {
+                    into_panel(window.ns_window()?);
+                    float_over_fullscreen(window.ns_window()?);
+                }
                 // Clic fuera: se oculta sin cancelar; el resultado queda pendiente (ADR-0001).
                 let blurred = window.clone();
                 window.on_window_event(move |e| {
@@ -245,11 +248,7 @@ mod app {
         REOPENED.store(true, Ordering::Relaxed);
         eprintln!("zapdos: resultado reabierto");
         // Sin `invocation://start`: la vista conserva el texto mientras está oculta.
-        let window = app.get_webview_window("main").expect("ventana main");
-        place_in_upper_third(&window);
-        let _ = app.show();
-        let _ = window.show();
-        let _ = window.set_focus();
+        present(&app.get_webview_window("main").expect("ventana main"));
         true
     }
 
@@ -264,7 +263,7 @@ mod app {
     /// (hasta `FOCUS_TIMEOUT`) a que deje de ser la app activa antes de capturar.
     fn yield_focus(app: &AppHandle) {
         if MacOs.capture().is_some_and(|d| is_own(&d)) {
-            hide(app);
+            let _ = app.hide(); // otra ventana de Zapdos (no el panel) está activa
             let t = std::time::Instant::now();
             while MacOs.capture().is_some_and(|d| is_own(&d)) && t.elapsed() < FOCUS_TIMEOUT {
                 std::thread::sleep(FOCUS_POLL);
@@ -390,10 +389,7 @@ mod app {
             let title = self.title.clone();
             status_icon::update(&self.app, move |m| m.stream(&title, true));
             let _ = self.window.emit("invocation://start", &self.title);
-            place_in_upper_third(&self.window);
-            let _ = self.app.show();
-            let _ = self.window.show();
-            let _ = self.window.set_focus();
+            present(&self.window);
         }
 
         fn delta(&mut self, text: &str) {
@@ -409,6 +405,18 @@ mod app {
             eprintln!("zapdos: resultado listo");
             // Los comandos `primary`/`cancel` ya ocultaron la ventana.
             self.actions.recv().unwrap_or(Action::Cancel)
+        }
+    }
+
+    /// Muestra el panel como ventana clave en el tercio superior sin activar Zapdos: sin
+    /// `app.show()` ni `set_focus()`, que piden activar la app (ADR-0001).
+    fn present(window: &WebviewWindow) {
+        place_in_upper_third(window);
+        let _ = window.show();
+        if cfg!(debug_assertions) {
+            let active = MacOs.capture().is_some_and(|d| is_own(&d));
+            let key = window.is_focused().unwrap_or(false);
+            eprintln!("zapdos: ventana key={key} app_activa={active}");
         }
     }
 
@@ -428,9 +436,12 @@ mod app {
         let _ = window.set_position(PhysicalPosition::new(x, y));
     }
 
-    /// Oculta Zapdos entero: macOS devuelve el foco a la app anterior.
+    /// Oculta el panel: el teclado vuelve solo a la app de origen, que nunca dejó el frente.
     fn hide(app: &AppHandle) {
-        let _ = app.hide();
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.hide();
+            eprintln!("zapdos: ventana oculta");
+        }
     }
 
     /// Enter: la acción primaria. La ventana se oculta antes de devolver el foco al destino.

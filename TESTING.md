@@ -147,6 +147,8 @@ E2E automático contra Anthropic (`claude-haiku-5-5`, sin `temperature`), conduc
 
 Comprueba: activación Accessory (sin Dock ni ⌘Tab), instancia única, atajo → vista de resultado con foco → Return pega y el clipboard queda idéntico, `output = "copy"` → Return copia sin tocar el documento, y Esc durante el stream no pega nada y deja el clipboard idéntico. Ticket 11: ⌘K → Copy Response copia sin tocar el documento; clic fuera durante el stream oculta la ventana, un atajo de comando en vuelo se ignora y el atajo del launcher reabre el resultado, que Return pega en Script Editor (la app activa al reabrir, con Automatización concedida); un comando con un resultado pendiente lo descarta. Resumen en `target/e2e2/resultado.md` y log de la app en `target/e2e2/app.log`.
 
+«Con foco» significa que el panel es la ventana clave (ticket 17): la app al frente sigue siendo la de origen, y el script lo lee de la línea de depuración `zapdos: ventana key=true app_activa=false` del log. Sin teclas ni key (sirve desde una shell de agente): `./scripts/e2e-fase2.sh --panel` abre y cierra el launcher con el hook `--tray=launcher` y comprueba `key=true`, que no se oculta por pérdida de foco y que TextEdit sigue al frente; después abre Ajustes (`--tray=settings`) y comprueba `zapdos: ajustes key=true`.
+
 Pasos manuales, una sola vez:
 
 - **Accesibilidad para Zapdos.app:** System Settings → Privacy & Security → Accessibility → activa «Zapdos». El script lo detecta y lo pide. Con la firma «Zapdos Dev» sobrevive a las recompilaciones.

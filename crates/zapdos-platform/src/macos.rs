@@ -32,7 +32,7 @@ impl FocusTracker for MacOs {
     }
 
     fn restore(&self, destination: &Destination) -> bool {
-        // Desde macOS 14 la activación es cooperativa: funciona porque Zapdos es la app activa.
+        // El panel no activante deja el destino al frente: esto solo confirma (ADR-0001).
         NSRunningApplication::runningApplicationWithProcessIdentifier(destination.pid)
             .is_some_and(|app| app.activateWithOptions(NSApplicationActivationOptions::empty()))
     }
@@ -209,6 +209,44 @@ pub fn run_event_loop() {
     app.run();
 }
 
+objc2::define_class!(
+    /// `NSPanel` que puede ser ventana clave aun sin borde (por defecto un panel sin borde no
+    /// lo es). Sin ivars: el objeto conserva la memoria de la `TaoWindow` original.
+    #[unsafe(super(objc2_app_kit::NSPanel, objc2_app_kit::NSWindow, objc2_app_kit::NSResponder, objc2_foundation::NSObject))]
+    #[thread_kind = objc2::MainThreadOnly]
+    #[name = "ZapdosPanel"]
+    struct ZapdosPanel;
+
+    impl ZapdosPanel {
+        #[unsafe(method(canBecomeKeyWindow))]
+        fn can_become_key_window(&self) -> bool {
+            true
+        }
+    }
+);
+
+/// Convierte la ventana en un panel no activante: recibe el teclado sin activar Zapdos (la
+/// activación es cooperativa desde macOS 14), así la app de origen sigue al frente y recupera
+/// el teclado al ocultarse.
+///
+/// # Safety
+/// `ns_window` debe ser un `NSWindow` vivo y la llamada debe hacerse en el hilo principal.
+pub unsafe fn into_panel(ns_window: *mut std::ffi::c_void) {
+    use objc2::{ClassType, msg_send, sel};
+    use objc2_app_kit::{NSPanel, NSWindowStyleMask};
+    use objc2_foundation::NSObjectProtocol;
+    // SAFETY: NSPanel no añade ivars a NSWindow (test `panel_cabe_en_una_ventana`).
+    unsafe { objc2::ffi::object_setClass(ns_window.cast(), ZapdosPanel::class()) };
+    let panel = unsafe { &*ns_window.cast::<NSPanel>() };
+    panel.setStyleMask(panel.styleMask() | NSWindowStyleMask::NonactivatingPanel);
+    // El cambio de clase se salta el init de NSPanel, que sincroniza esta marca con el
+    // WindowServer; sin ella la máscara no evita la activación (privada, de tauri-nspanel).
+    let prevents = sel!(_setPreventsActivation:);
+    if panel.respondsToSelector(prevents) {
+        let _: () = unsafe { msg_send![panel, _setPreventsActivation: true] };
+    }
+}
+
 /// Hace que la ventana aparezca en el Space actual y sobre las apps en pantalla completa.
 ///
 /// # Safety
@@ -225,6 +263,22 @@ pub unsafe fn float_over_fullscreen(ns_window: *mut std::ffi::c_void) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `into_panel` cambia la clase de una `TaoWindow` viva: solo es seguro si NSPanel no
+    /// añade ivars que pisen los de tao.
+    #[test]
+    fn panel_cabe_en_una_ventana() {
+        use objc2::ClassType;
+        use objc2_app_kit::{NSPanel, NSWindow};
+        assert_eq!(
+            NSPanel::class().instance_size(),
+            NSWindow::class().instance_size()
+        );
+        assert_eq!(
+            ZapdosPanel::class().instance_size(),
+            NSWindow::class().instance_size()
+        );
+    }
 
     /// Toca el clipboard real del usuario: `cargo test -p zapdos-platform -- --ignored`.
     #[test]
