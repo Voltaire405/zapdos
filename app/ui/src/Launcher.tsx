@@ -6,7 +6,7 @@ import { initial, onKey, typed, type Row, type State } from "./keys";
 type Opened = { source: string; preview: string; rows: Row[] };
 
 /** Atajo en formato accelerator («Ctrl+Alt+U») con los símbolos de macOS. */
-const symbols = (hotkey: string) =>
+export const symbols = (hotkey: string) =>
   hotkey
     .split("+")
     .map((k) => ({ ctrl: "⌃", control: "⌃", alt: "⌥", option: "⌥", shift: "⇧", cmd: "⌘", super: "⌘", command: "⌘" })[k.toLowerCase()] ?? k)

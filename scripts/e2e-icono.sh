@@ -20,13 +20,19 @@ OUT=target/e2e-icono; mkdir -p "$OUT"
 LOG="$PWD/$OUT/app.log"
 REPORT="$OUT/resultado.md"
 TOML="$PWD/$OUT/commands.toml"
+# Atajos del sistema simulados (com.apple.symbolichotkeys en JSON; solo en depuración).
+SYM="$PWD/$OUT/symbolichotkeys.json"
+system_hotkeys() { # spotlight(0|1) fuente_de_entrada(true|false)
+  printf '{"AppleSymbolicHotKeys": {"60": {"enabled": false}, "61": {"enabled": %s}, "64": {"enabled": %s}, "65": {"enabled": false}}}' "$2" "$1" > "$SYM"
+}
+system_hotkeys 0 false
 
 # Un servidor que acepta y no responde: el stream queda en vuelo hasta cerrarlo.
 STALL_PORT=8799
 FAKE_PORT=8798
 # Permiso de Accesibilidad simulado (solo depuración): «1» concedido, «0» revocado.
 AX="$PWD/$OUT/ax"; echo 1 > "$AX"
-launch() { open --env "ZAPDOS_CONFIG=$TOML" --env "ZAPDOS_AX_FILE=$AX" --stdout "$LOG" --stderr "$LOG" "$APP"; }
+launch() { open --env "ZAPDOS_CONFIG=$TOML" --env "ZAPDOS_AX_FILE=$AX" --env "ZAPDOS_SYMBOLIC_HOTKEYS=$SYM" --stdout "$LOG" --stderr "$LOG" "$APP"; }
 valid() { # visible
   cat > "$TOML" <<EOF
 [launcher]
@@ -241,6 +247,64 @@ line=$(wait_log "$n" 'ajustes abiertos sección=permisos' 100)
 pay=$(wait_log "$n" '"trusted":false' 50)
 [[ -n "$line" && -n "$pay" ]] && row "Onboarding al arrancar" "✅" "Ajustes en Permisos, trusted=false" || row "Onboarding al arrancar" "❌" "${line:-no se abrió}"
 echo 1 > "$AX"; wait_log "$n" 'permiso de Accesibilidad concedido' 60 >/dev/null
+
+say "Grabador de atajos (zapdos --hotkey=<destino>:<atajo>)"
+valid true
+# Comentarios del usuario que la escritura debe conservar.
+sed -i '' -e '1s/^/# mis atajos\n/' -e 's/^hotkey = "Ctrl+Alt+U"$/hotkey = "Ctrl+Alt+U"  # mío/' "$TOML"
+click reload; sleep 0.5
+# Guarda un atajo y espera su línea `atajo <destino> = <atajo>: <estado> …`.
+hk() { # nombre, destino:atajo, estado esperado
+  local before; before=$(count '^zapdos: atajo .* = ')
+  "$APP/Contents/MacOS/zapdos" "--hotkey=$2" >/dev/null 2>&1 || true
+  local i line=""
+  for ((i = 0; i < 50; i++)); do
+    line=$(grep '^zapdos: atajo .* = ' "$LOG" | tail -n +"$((before + 1))" | head -1 || true)
+    [[ -n "$line" ]] && break; sleep 0.1
+  done
+  row "$1" "$([[ "$line" == *": $3 "* ]] && echo ✅ || echo ❌)" "${line:-sin respuesta}"
+}
+before=$(cat "$TOML")
+hk "Launcher → ⌃⌥J" launcher:Ctrl+Alt+J ok
+expected=$(printf '%s' "$before" | sed 's/^hotkey = "Alt+Space"$/hotkey = "Ctrl+Alt+J"/')
+[[ "$(cat "$TOML")" == "$expected" ]] && row "TOML: solo cambia el valor" "✅" "comentarios intactos" \
+  || row "TOML: solo cambia el valor" "❌" "$(diff <(printf '%s' "$expected") "$TOML" | tr '\n' ' ')"
+sleep 2.5   # el watcher sondea cada segundo: no debe registrar otra vez
+n=$(count 'atajo Ctrl+Alt+J → launcher')
+row "Registrado una vez" "$([[ $n == 1 ]] && echo ✅ || echo ❌)" "$n registros tras 2,5 s"
+[[ "$(last_tray)" == *"⌃⌥J abre el launcher"* ]] && row "Tooltip al instante" "✅" "⌃⌥J" || row "Tooltip al instante" "❌" "$(last_tray)"
+sha=$(shasum "$TOML")
+hk "Sin modificador" launcher:K rejected
+hk "Reservado ⌘Q" launcher:Cmd+Q rejected
+hk "Duplicado" launcher:Ctrl+Alt+U rejected
+grep -q '«Mayúsculas»' "$LOG" && row "Motivo del duplicado" "✅" "ya lo usa «Mayúsculas»" || row "Motivo del duplicado" "❌" ""
+system_hotkeys 1 true
+regs=$(count 'atajo .* → launcher')
+hk "En uso por el sistema" launcher:Ctrl+Alt+Space rejected
+[[ "$(last_tray)" == *"estado=attention"*"Atajo ⌃⌥Space en uso por otra app"* ]] \
+  && row "Conflicto → attention" "✅" "$(last_tray)" || row "Conflicto → attention" "❌" "$(last_tray)"
+hk "⌘Space con Spotlight" launcher:Cmd+Space spotlight
+[[ "$(shasum "$TOML")" == "$sha" ]] && row "Rechazos sin escribir" "✅" "sha igual" || row "Rechazos sin escribir" "❌" "commands.toml cambió"
+[[ $(count 'atajo .* → launcher') == "$regs" ]] \
+  && row "Sigue el anterior" "✅" "⌃⌥J, sin re-registrar" || row "Sigue el anterior" "❌" ""
+system_hotkeys 0 true
+hk "⌘Space sin Spotlight" launcher:Cmd+Space ok
+grep -q 'atajo Cmd+Space → launcher' "$LOG" && [[ "$(last_tray)" == *estado=idle* ]] \
+  && row "⌘Space registrado" "✅" "$(last_tray)" || row "⌘Space registrado" "❌" "$(last_tray)"
+hk "Atajo de un comando" mayus:Ctrl+Alt+M ok
+grep -q '^hotkey = "Ctrl+Alt+M"  # mío$' "$TOML" && grep -q 'atajo Ctrl+Alt+M → mayus' "$LOG" \
+  && row "Comentario de línea" "✅" 'hotkey = "Ctrl+Alt+M"  # mío' || row "Comentario de línea" "❌" "$(grep -n Ctrl+Alt+M "$TOML")"
+
+say "Arranque con el atajo del launcher en conflicto"
+stop_app; : > "$LOG"
+valid true; sed -i '' 's/^hotkey = "Alt+Space"$/hotkey = "Ctrl+Alt+Space"/' "$TOML"
+system_hotkeys 0 true
+launch
+for ((i = 0; i < 100; i++)); do grep -q 'ajustes abiertos' "$LOG" 2>/dev/null && break; sleep 0.1; done
+grep -q 'ajustes abiertos sección=atajos' "$LOG" && row "Ajustes con el grabador" "✅" "sección=atajos" || row "Ajustes con el grabador" "❌" "$(grep -m1 'en uso' "$LOG" || true)"
+grep -q 'grabador on' "$LOG" && row "Enfocar no suelta atajos" "❌" "grabador on sin clic" || row "Enfocar no suelta atajos" "✅" "sin grabador on"
+for ((i = 0; i < 30; i++)); do [[ "$(last_tray)" == *estado=attention* ]] && break; sleep 0.1; done
+[[ "$(last_tray)" == *"Atajo ⌃⌥Space en uso por otra app"* ]] && row "Arranque → attention" "✅" "$(last_tray)" || row "Arranque → attention" "❌" "$(last_tray)"
 
 say "Salir"
 click quit

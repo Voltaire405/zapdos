@@ -205,3 +205,17 @@ Manual (sin script):
 - «Probar» con las keys reales: la primera lectura de una key guardada con `security` abre el diálogo del llavero.
 - ⌘, desde el launcher.
 - Un retardo de restauración editado se nota en la siguiente Invocación.
+
+## Fase 2 — grabador de atajos (ticket 14)
+
+Va dentro de `./scripts/e2e-icono.sh` (sin teclado, red ni permisos). En depuración, `zapdos --hotkey=<launcher|id>:<atajo>` guarda un atajo en la instancia en marcha por el mismo camino que el grabador, y `ZAPDOS_SYMBOLIC_HOTKEYS=<json>` sustituye los atajos del sistema (`com.apple.symbolichotkeys`) por un fixture: el script nunca toca los ajustes reales. Comprueba: el atajo nuevo se aplica al instante y se registra una sola vez (el watcher no lo repite), `commands.toml` conserva comentarios (también el de línea), sin modificador / ⌘Q / duplicado se rechazan sin escribir, ⌃⌥Space ocupado por el sistema revierte con el motivo y pone el icono en `attention` («Atajo ⌃⌥Space en uso por otra app»), ⌘Space con Spotlight activo pide la guía y sin Spotlight se registra, y un arranque con el atajo del launcher en conflicto abre Ajustes en «Atajos» con el grabador del launcher enfocado.
+
+Las reglas y la edición del TOML tienen tests (`cargo test -p zapdos hotkey`, `cargo test -p zapdos-core config`), y la traducción de teclas `pnpm --dir app/ui test`.
+
+Limitación: macOS deja registrar un atajo que ya usa otra app (`RegisterEventHotKey` no falla), así que «en uso por otra aplicación» solo se detecta para los atajos del sistema conocidos (Spotlight y cambio de fuente de entrada) o si el registro devuelve error.
+
+Manual (sin script):
+
+- Ajustes («Ajustes…» del menú o ⌘, en el launcher) → clic en un atajo → pulsar la combinación: se ve con ⌃⌥⇧⌘ y el atajo nuevo funciona sin reiniciar.
+- Con Spotlight activo, «Usar ⌘Space» muestra la guía y «Abrir ajustes de Teclado» abre System Settings → Keyboard. Tras desactivar Spotlight, «Usar ⌘Space» lo guarda y ⌘Space abre el launcher.
+- Pulsar ⌘Q mientras graba: comprobar que no cierra Zapdos (el menú por defecto de Tauri podría atraparlo antes que el WebView).
