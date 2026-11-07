@@ -13,6 +13,8 @@ pub struct Destination {
 pub trait FocusTracker {
     /// Guarda el destino: la app activa en este momento.
     fn capture(&self) -> Option<Destination>;
+    /// Devuelve el foco al destino (activa su app).
+    fn restore(&self, destination: &Destination) -> bool;
 }
 
 pub trait SelectionReader {
@@ -27,6 +29,8 @@ pub trait ClipboardStore {
     fn read_text(&self) -> Option<String>;
     /// Escritura temporal para pegar: va marcada como transitoria para los gestores de historial.
     fn write_text(&self, text: &str) -> bool;
+    /// Escritura normal, sin marca transitoria: lo que el usuario copia y conserva.
+    fn copy_text(&self, text: &str) -> bool;
     /// Copia todos los ítems y tipos del clipboard.
     fn snapshot(&self) -> ClipboardSnapshot;
     /// Sustituye el clipboard por `snapshot`.

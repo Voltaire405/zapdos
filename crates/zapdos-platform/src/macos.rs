@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 
 use objc2::runtime::ProtocolObject;
 use objc2_app_kit::{
-    NSPasteboard, NSPasteboardItem, NSPasteboardTypeString, NSPasteboardWriting, NSWorkspace,
+    NSApplicationActivationOptions, NSPasteboard, NSPasteboardItem, NSPasteboardTypeString,
+    NSPasteboardWriting, NSRunningApplication, NSWorkspace,
 };
 use objc2_application_services::{
     AXError, AXIsProcessTrustedWithOptions, AXUIElement, kAXTrustedCheckOptionPrompt,
@@ -28,6 +29,12 @@ impl FocusTracker for MacOs {
             bundle_id: app.bundleIdentifier().map(|s| s.to_string()),
             pid: app.processIdentifier(),
         })
+    }
+
+    fn restore(&self, destination: &Destination) -> bool {
+        // Desde macOS 14 la activación es cooperativa: funciona porque Zapdos es la app activa.
+        NSRunningApplication::runningApplicationWithProcessIdentifier(destination.pid)
+            .is_some_and(|app| app.activateWithOptions(NSApplicationActivationOptions::empty()))
     }
 }
 
@@ -65,12 +72,16 @@ impl ClipboardStore for MacOs {
     }
 
     fn write_text(&self, text: &str) -> bool {
+        // Marca transitoria (nspasteboard.org): Maccy y compañía no registran esta escritura.
+        self.copy_text(text)
+            && NSPasteboard::generalPasteboard()
+                .setData_forType(Some(&NSData::new()), &NSString::from_str(TRANSIENT_TYPE))
+    }
+
+    fn copy_text(&self, text: &str) -> bool {
         let pb = NSPasteboard::generalPasteboard();
         pb.clearContents();
-        // Marca transitoria (nspasteboard.org): Maccy y compañía no registran esta escritura.
-        let written =
-            unsafe { pb.setString_forType(&NSString::from_str(text), NSPasteboardTypeString) };
-        written && pb.setData_forType(Some(&NSData::new()), &NSString::from_str(TRANSIENT_TYPE))
+        unsafe { pb.setString_forType(&NSString::from_str(text), NSPasteboardTypeString) }
     }
 
     fn snapshot(&self) -> ClipboardSnapshot {
@@ -191,6 +202,19 @@ pub fn run_event_loop() {
     app.run();
 }
 
+/// Hace que la ventana aparezca en el Space actual y sobre las apps en pantalla completa.
+///
+/// # Safety
+/// `ns_window` debe ser un `NSWindow` vivo y la llamada debe hacerse en el hilo principal.
+pub unsafe fn float_over_fullscreen(ns_window: *mut std::ffi::c_void) {
+    use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior};
+    let window = unsafe { &*ns_window.cast::<NSWindow>() };
+    window.setCollectionBehavior(
+        NSWindowCollectionBehavior::CanJoinAllSpaces
+            | NSWindowCollectionBehavior::FullScreenAuxiliary,
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -208,16 +232,16 @@ mod tests {
             ],
             vec![("public.png".into(), vec![0x89, b'P', b'N', b'G'])],
         ];
-        assert!(MacOs.restore(&rich));
+        assert!(ClipboardStore::restore(&MacOs, &rich));
         let roundtrip = MacOs.snapshot();
         // macOS añade tipos derivados (p. ej. UTF-16); restaurarlos de nuevo no cambia nada.
-        assert!(MacOs.restore(&roundtrip));
+        assert!(ClipboardStore::restore(&MacOs, &roundtrip));
         let again = MacOs.snapshot();
 
         assert!(MacOs.write_text("temporal"));
         let transient = MacOs.snapshot();
 
-        MacOs.restore(&original);
+        ClipboardStore::restore(&MacOs, &original);
         assert_eq!(again, roundtrip);
         assert_eq!(roundtrip.len(), rich.len());
         for (got, want) in roundtrip.iter().zip(&rich) {

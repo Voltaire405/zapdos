@@ -121,3 +121,36 @@ Timeouts: 10 s de conexión y 60 s de inactividad del stream (`llm::Timeouts`, c
 Verificación automática (`cargo test -p zapdos-core`): mensajes por estado HTTP, conexión rechazada, timeout de inactividad (no total), cancelación del adapter contra un servidor falso en `127.0.0.1`, y en la Invocación con fakes: cancelación sin pegar, restauración del clipboard ante cualquier fallo, trim y `strip_code_fence`.
 
 Manual: la cancelación con el atajo y el pegado desde el hilo aparte (los puertos de macOS fuera del hilo principal) en TextEdit con Ollama.
+
+## Fase 2 — app Tauri: atajo de comando y vista de resultado (ticket 09)
+
+Compilar la app (debug) y firmarla. `cargo build` a secas compila la app en modo desarrollo (carga `devUrl`); el `.app` con la UI embebida sale del CLI de Tauri:
+
+```sh
+pnpm --dir app/ui install
+(cd app && ui/node_modules/.bin/tauri build --debug --bundles app)
+codesign --force --deep --sign "Zapdos Dev" target/debug/bundle/macos/Zapdos.app
+```
+
+`commands.toml` se lee de `~/Library/Application Support/com.voltaire405.zapdos/commands.toml` (el `app_config_dir` de Tauri). Para pruebas, la variable `ZAPDOS_CONFIG` da otra ruta. Los atajos van en cada `[[command]]` (`hotkey = "Ctrl+Alt+U"`, sintaxis de `tauri-plugin-global-shortcut`); un atajo inválido se informa en el log y se omite.
+
+```sh
+open --env ZAPDOS_CONFIG=$PWD/commands.toml --stdout /tmp/zapdos.log --stderr /tmp/zapdos.log \
+  target/debug/bundle/macos/Zapdos.app
+```
+
+E2E automático contra Anthropic (`claude-haiku-5-5`, sin `temperature`), conduciendo TextEdit:
+
+```sh
+./scripts/e2e-fase2.sh
+```
+
+Comprueba: activación Accessory (sin Dock ni ⌘Tab), instancia única, atajo → vista de resultado con foco → Return pega y el clipboard queda idéntico, `output = "copy"` → Return copia sin tocar el documento, y Esc durante el stream no pega nada y deja el clipboard idéntico. Resumen en `target/e2e2/resultado.md` y log de la app en `target/e2e2/app.log`.
+
+Pasos manuales, una sola vez:
+
+- **Accesibilidad para Zapdos.app:** System Settings → Privacy & Security → Accessibility → activa «Zapdos». El script lo detecta y lo pide. Con la firma «Zapdos Dev» sobrevive a las recompilaciones.
+- **Llavero:** la primera lectura de la key por Zapdos abre el diálogo del llavero: pulsa **Always Allow**.
+- **Notificaciones:** la primera notificación («Resultado copiado al portapapeles») puede pedir permiso.
+
+Manual (sin script): la vista sobre una app en pantalla completa y en el tercio superior del monitor del cursor, Chrome como destino y el aviso cuando el destino no recupera el foco (cubierto con fakes en `cargo test -p zapdos-core`).
