@@ -2,6 +2,6 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "La vista de resultado solo escucha eventos e invoca primary/cancel.",
-  "windows": ["main"],
+  "windows": ["main", "settings"],
   "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
 }

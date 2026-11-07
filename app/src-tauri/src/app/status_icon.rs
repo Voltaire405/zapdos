@@ -157,8 +157,7 @@ pub fn on_menu(app: &AppHandle, id: &str) {
                 super::launcher::toggle(app, config, Instant::now());
             }
         }
-        // ponytail: Ajustes llega en el ticket 13; por ahora, el aviso del launcher.
-        "settings" => super::launcher::open_settings(app.clone()),
+        "settings" => super::settings::open(app, None),
         "cancel" => {
             hide(app);
             app.state::<Live>().send(Action::Cancel);

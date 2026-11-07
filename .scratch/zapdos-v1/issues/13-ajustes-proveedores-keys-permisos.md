@@ -14,8 +14,8 @@ Al arrancar sin permiso de Accesibilidad se muestra un onboarding con un botón 
 
 **Status:** ready-for-agent
 
-- [ ] Guardar una key y pulsar «Probar» confirma la conexión o muestra el error mapeado
-- [ ] El WebView solo recibe «hay key» o «no hay key»; nunca el valor
-- [ ] Sin permiso, el onboarding abre el panel correcto de Ajustes del Sistema
-- [ ] Revocar el permiso con la app abierta pone el icono en `attention` en ≤ 5 s
-- [ ] Los retardos y timeouts editados se aplican sin reiniciar
+- [x] Guardar una key y pulsar «Probar» confirma la conexión o muestra el error mapeado
+- [x] El WebView solo recibe «hay key» o «no hay key»; nunca el valor
+- [x] Sin permiso, el onboarding abre el panel correcto de Ajustes del Sistema
+- [x] Revocar el permiso con la app abierta pone el icono en `attention` en ≤ 5 s
+- [x] Los retardos y timeouts editados se aplican sin reiniciar
