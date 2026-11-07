@@ -95,8 +95,11 @@ fn apply(app: &AppHandle, model: &Model) -> tauri::Result<()> {
         let (id, label) = (item.id.as_str(), item.label.as_str());
         match &item.kind {
             Kind::Action(hotkey) => {
-                let built = MenuItem::with_id(app, id, label, true, hotkey.as_deref())
-                    .or_else(|_| MenuItem::with_id(app, id, label, true, None::<&str>))?;
+                let built =
+                    MenuItem::with_id(app, id, label, true, hotkey.as_deref()).or_else(|_| {
+                        eprintln!("zapdos: atajo {hotkey:?} no válido en el menú");
+                        MenuItem::with_id(app, id, label, true, None::<&str>)
+                    })?;
                 menu.append(&built)?
             }
             Kind::Note => menu.append(&MenuItem::with_id(app, id, label, false, None::<&str>)?)?,

@@ -106,6 +106,11 @@ expect "Attention con la línea" reload 'estado=attention visible=true tooltip=�
 valid true
 expect "Recuperación" reload 'estado=idle'
 
+say "Cambio del atajo del launcher"
+sed -i '' 's/^hotkey = "Alt+Space"/hotkey = "Ctrl+Alt+Space"/' "$TOML"
+expect "Atajo actualizado" reload 'tooltip=«Zapdos · ⌃⌥Space abre el launcher» menu=Abrir launcher [Ctrl+Alt+Space]'
+valid true; click reload
+
 say "[tray] visible = false"
 valid false
 expect "Oculto" reload 'estado=idle visible=false'
@@ -130,6 +135,9 @@ say "Salir"
 click quit
 for ((i = 0; i < 70; i++)); do pgrep -xq zapdos || break; sleep 0.1; done
 pgrep -xq zapdos && row "Salir" "❌" "sigue en marcha" || row "Salir" "✅" "proceso terminado"
+
+grep -q 'no válido en el menú' "$LOG" && row "Atajos en el menú" "❌" "$(grep 'no válido en el menú' "$LOG" | head -1)" \
+  || row "Atajos en el menú" "✅" "muda aceptó todos los aceleradores"
 
 say "Resumen en $REPORT"
 cat "$REPORT"
