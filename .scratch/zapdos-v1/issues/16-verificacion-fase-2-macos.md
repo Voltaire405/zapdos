@@ -28,3 +28,5 @@ Queda para el humano (visual o hardware):
 - [ ] Ventana sobre una app en pantalla completa y en el monitor del cursor
 - [ ] Copia simulada en Chrome/VS Code con el teclado real (p95 < 450 ms hasta la ventana)
 - [ ] ⌘V en el campo de key de Ajustes y grabar un atajo con el teclado real
+
+2026-11-07: revisión de código (`simplify` + `code-review`) aplicada y fusionada (3f96cde, db241f4): sin actuar sobre diálogos protegidos, sin ⌘C/⌘V con modificadores pulsados, rearme único de atajos, Ajustes oculto en vez de destruido, vocabulario del glosario, README con limitaciones. Verificado: `e2e-fase2.sh` 17/17, `e2e-icono.sh` 120/120, gate Fase 0 9/9, e2e Fase 1 3/3.

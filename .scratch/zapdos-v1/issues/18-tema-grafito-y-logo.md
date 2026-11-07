@@ -17,10 +17,12 @@ Parent: `.scratch/zapdos-v1/spec.md`
 - [x] Paleta grafito + acento dorado en variables CSS, aplicada a las tres vistas, con contraste de texto AA
 - [x] Icono de estado = logo en color en los cuatro estados, distinguibles a 18 pt, en modo claro y oscuro de la barra de menús
 - [x] `./scripts/e2e-fase2.sh` y `./scripts/e2e-icono.sh` siguen en verde
-- [ ] Captura de pantalla de cada vista guardada para revisión (`screencapture` desde script)
+- [x] Captura de pantalla de cada vista guardada para revisión (`screencapture` desde script)
 
 ## Comments
 
 2026-11-07: resuelto (merge 4c8ba06). vibrancy `hudWindow`, sin barra de título ni botones, acento `#f4bc35`, logo en color en los 4 estados (lámina en `target/capturas/iconos-estado.png` de zapdos-t18). `e2e-fase2.sh` 17/17, `e2e-icono.sh` 55/55, `--panel` key=true. Pendiente: ejecutar `scripts/capturas.sh` tras reiniciar la terminal con el permiso de Grabación de pantalla.
 
 2026-11-07 (usuario): la barra de menús usa solo el rayo interno, monocromo y como template image (el logo completo sigue siendo el icono de la app). Ajustes añade «General» con «Mostrar en la barra de menús» e «Iniciar con la sesión». Se implementa junto a los arreglos de la revisión de código (rama fix/code-review).
+
+2026-11-07: capturas generadas con `scripts/capturas.sh` (target/capturas/). Rayo monocromo como template en la barra de menús y sección «General» en Ajustes fusionados en db241f4. Las capturas reales de «idle» y «running» coinciden porque el script captura antes del cambio de estado; el cambio lo verifica `e2e-icono.sh`.
