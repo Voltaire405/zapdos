@@ -30,7 +30,7 @@ Comportamientos conocidos:
 
 ## Fase 1 — spike con un comando de `commands.toml` (ticket 06)
 
-El spike recibe la ruta de `commands.toml` y, opcionalmente, el id del comando (por defecto, el primero). Sin argumentos sigue en el modo de la Fase 0 (mayúsculas), que es el que usa `gate-fase0.sh`. Por ahora solo admite proveedores con `requires_key = false`; las keys llegan con el ticket 07.
+El spike recibe la ruta de `commands.toml` y, opcionalmente, el id del comando (por defecto, el primero). Sin argumentos sigue en el modo de la Fase 0 (mayúsculas), que es el que usa `gate-fase0.sh`. Los proveedores con `requires_key = true` leen su key del llavero (ticket 07, ver abajo).
 
 Ejemplo para Ollama local (`ollama pull llama3.2`):
 
@@ -69,6 +69,44 @@ Selecciona texto en TextEdit y pulsa ⌃⌥U: los deltas salen en la terminal y,
 Verificación automática sin Ollama: `cargo test -p zapdos-core` incluye una Invocación de extremo a extremo contra un servidor OpenAI-compatible falso en `127.0.0.1` (fixtures SSE en `crates/zapdos-core/fixtures/`).
 
 Manual (requiere Ollama): la Invocación real en TextEdit.
+
+## Fase 1 — Anthropic y keys en el llavero (ticket 07)
+
+Las keys viven en el llavero de macOS como generic password, service `zapdos`, account `<provider.id>`:
+
+```sh
+target/debug/zapdos-spike key anthropic   # pide la key sin eco y la guarda
+# equivalente: security add-generic-password -U -s zapdos -a anthropic -w
+```
+
+Proveedor Anthropic en `commands.toml` (`base_url` incluye `/v1`, como en `openai_compat`):
+
+```toml
+[[provider]]
+id = "anthropic"
+kind = "anthropic"
+base_url = "https://api.anthropic.com/v1"
+
+[[command]]
+id = "corregir"
+title = "Corregir ortografía"
+provider = "anthropic"
+model = "claude-haiku-5-5"
+system = "Corrige la ortografía y la gramática. Responde solo con el texto corregido."
+prompt = "{{input}}"
+```
+
+Si el proveedor requiere key y no está en el llavero, el spike sale con código 2 y un mensaje que indica cómo guardarla, sin llamar a la red.
+
+La primera lectura de la key por un binario nuevo (cada `cargo build` lo cambia) abre el diálogo del llavero de macOS: pulsa «Permitir siempre». Mientras el diálogo esté abierto, la llamada queda bloqueada.
+
+Prueba real (manual, gasta tokens, nunca en CI): una petición corta a Anthropic (`claude-haiku-5-5`) y otra a OpenAI (`gpt-4o-mini`) a través de los adapters, con las keys del llavero:
+
+```sh
+cargo test -p zapdos-core --test e2e_real -- --ignored
+```
+
+Fixtures: `crates/zapdos-core/fixtures/anthropic.sse` es un stream real grabado con `curl` (id del mensaje saneado a `msg_01FIXTURE`); `anthropic-error.sse` está escrito a mano según la documentación, porque un error a mitad de stream no se puede provocar.
 
 ## Fase 1 — Invocación robusta (ticket 08)
 
