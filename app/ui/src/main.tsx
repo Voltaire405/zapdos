@@ -5,6 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 // Sin HTML crudo: el resultado del LLM no puede inyectar marcado en un WebView con IPC.
 import Markdown from "react-markdown";
 import { Launcher } from "./Launcher";
+import { Settings } from "./Settings";
 import "./style.css";
 
 type Phase = "streaming" | "done" | "error";
@@ -154,6 +155,6 @@ function Root() {
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <Root />
+    {location.hash.startsWith("#settings") ? <Settings /> : <Root />}
   </StrictMode>,
 );
