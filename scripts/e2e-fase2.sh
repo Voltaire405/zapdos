@@ -101,6 +101,16 @@ key() { # código, modificadores
 }
 frontmost() { osa 'tell application "System Events" to get bundle identifier of first process whose frontmost is true'; }
 count() { grep -c "$1" "$LOG" 2>/dev/null || true; }
+# El diálogo del llavero (SecurityAgent) queda al frente: si el script sigue, Zapdos
+# captura y pega sobre él. Se espera a que el usuario lo responda.
+wait_keychain_dialog() {
+  local warned=""
+  # El diálogo no cambia la app «al frente»: se detecta por sus ventanas.
+  while [[ "$(osa 'tell application "System Events" to count windows of (every process whose bundle identifier is "com.apple.SecurityAgent")' 2>/dev/null | tr -cd '1-9')" != "" ]]; do
+    [[ -z "$warned" ]] && { say "Diálogo del llavero abierto: escribe tu contraseña y pulsa Always Allow. Espero…"; warned=1; }
+    sleep 1
+  done
+}
 wait_count() { # patrón, mínimo, segundos
   local i; for ((i = 0; i < $3 * 10; i++)); do [[ "$(count "$1")" -ge "$2" ]] && return 0; sleep 0.1; done; return 1
 }
@@ -193,9 +203,10 @@ codesign --force --deep --sign "Zapdos Dev" "$APP" 2>/dev/null
 say "Arrancando Zapdos"
 stop_spike   # el spike también registra ⌃⌥U
 stop_app; : > "$LOG"
-trap stop_app EXIT
+KEYS="$PWD/$OUT/keys"; make_test_keys "$KEYS"
+trap 'stop_app; forget_test_keys "$KEYS"' EXIT
 trap 'printf "\n  ❌ el script se cortó en la línea %s: %s\n" "$LINENO" "$BASH_COMMAND"' ERR
-open --env "ZAPDOS_CONFIG=$TOML" --stdout "$LOG" --stderr "$LOG" "$APP"
+open --env "ZAPDOS_CONFIG=$TOML" --env "ZAPDOS_TEST_KEYS_DIR=$KEYS" --stdout "$LOG" --stderr "$LOG" "$APP"
 wait_count "zapdos: residente" 1 15 || { echo "Zapdos no arrancó. Log:"; cat "$LOG"; exit 1; }
 if [[ -n "$ONLY_RELOAD" ]]; then
   printf '# E2E recarga — %s\n\n| Prueba | Resultado | Detalle |\n|---|---|---|\n' "$(date '+%F %T')" > "$REPORT"
@@ -256,16 +267,6 @@ open -n "$APP"; sleep 3
 n=$(pgrep -x zapdos | wc -l | tr -d ' ')
 row "Instancia única" "$([[ "$n" == 1 ]] && echo ✅ || echo ❌)" "$n proceso(s) tras lanzar una segunda instancia"
 
-# El diálogo del llavero (SecurityAgent) queda al frente: si el script sigue, Zapdos
-# captura y pega sobre él. Se espera a que el usuario lo responda.
-wait_keychain_dialog() {
-  local warned=""
-  while [[ "$(frontmost)" == com.apple.SecurityAgent ]]; do
-    [[ -z "$warned" ]] && { say "Diálogo del llavero abierto: escribe tu contraseña y pulsa Always Allow. Espero…"; warned=1; }
-    sleep 1
-  done
-}
-sleep 2; wait_keychain_dialog
 
 # 2. Return pega la respuesta sobre la selección y restaura el clipboard.
 say "Atajo → vista de resultado → Return (pegar)"

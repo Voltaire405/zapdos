@@ -42,6 +42,17 @@ start_spike() {
     || { echo "El spike no arrancó con permiso de Accesibilidad. Log:"; cat "$LOG"; exit 1; }
 }
 # Quita el job y espera a que launchd lo dé de baja (remove es asíncrono).
+# Copia las keys reales del llavero a archivos 0600 en `dir` para la app de depuración
+# (ZAPDOS_TEST_KEYS_DIR): cada compilación cambia el cdhash y el llavero volvería a pedir la
+# contraseña. `security` ya está autorizado en el ítem, así que no abre diálogos.
+make_test_keys() { # dir
+  local dir="${1:?}" id
+  (umask 077; mkdir -p "$dir")
+  for id in anthropic openai; do
+    (umask 077; security find-generic-password -s zapdos -a "$id" -w > "$dir/$id" 2>/dev/null) || rm -f "$dir/$id"
+  done
+}
+forget_test_keys() { rm -f "${1:?}/anthropic" "${1:?}/openai"; rmdir "${1:?}" 2>/dev/null || true; }
 stop_spike() {
   launchctl remove "$LABEL" 2>/dev/null || true
   local i; for ((i = 0; i < 50; i++)); do launchctl list "$LABEL" >/dev/null 2>&1 || return 0; sleep 0.1; done

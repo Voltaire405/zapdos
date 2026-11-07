@@ -32,7 +32,8 @@ STALL_PORT=8799
 FAKE_PORT=8798
 # Permiso de Accesibilidad simulado (solo depuración): «1» concedido, «0» revocado.
 AX="$PWD/$OUT/ax"; echo 1 > "$AX"
-launch() { open --env "ZAPDOS_CONFIG=$TOML" --env "ZAPDOS_AX_FILE=$AX" --env "ZAPDOS_SYMBOLIC_HOTKEYS=$SYM" --stdout "$LOG" --stderr "$LOG" "$APP"; }
+KEYS="$PWD/$OUT/keys"
+launch() { open --env "ZAPDOS_CONFIG=$TOML" --env "ZAPDOS_TEST_KEYS_DIR=$KEYS" --env "ZAPDOS_AX_FILE=$AX" --env "ZAPDOS_SYMBOLIC_HOTKEYS=$SYM" --stdout "$LOG" --stderr "$LOG" "$APP"; }
 valid() { # visible
   cat > "$TOML" <<EOF
 [launcher]
@@ -110,8 +111,8 @@ stop_spike; stop_app; : > "$LOG"
 FAKE_ACCOUNT=e2e-fake
 SEC_ACCOUNT=e2e-sec
 forget_key() { local a; for a in "$FAKE_ACCOUNT" "$SEC_ACCOUNT"; do security delete-generic-password -s zapdos -a "$a" >/dev/null 2>&1 || true; done; }
-cleanup() { stop_app; forget_key; [[ -n "${fake:-}" ]] && kill "$fake" 2>/dev/null; rm -f "$OUT/settings.json"; }
-forget_key; rm -f "$OUT/settings.json"
+cleanup() { stop_app; forget_test_keys "$KEYS"; forget_key; [[ -n "${fake:-}" ]] && kill "$fake" 2>/dev/null; rm -f "$OUT/settings.json"; }
+forget_key; rm -f "$OUT/settings.json"; make_test_keys "$KEYS"
 trap cleanup EXIT
 valid true
 t0=$(perl -MTime::HiRes=time -e 'printf "%d", time*1000')
