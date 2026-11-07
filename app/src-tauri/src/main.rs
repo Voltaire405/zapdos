@@ -3,13 +3,15 @@
 //! La Invocación vive en `zapdos-core`; aquí solo se conectan Tauri y los puertos de macOS.
 //! El WebView solo recibe eventos `invocation://*`: ni keys ni HTTP.
 
+mod tray;
+
 #[cfg(target_os = "macos")]
 mod app {
+    mod status_icon;
+
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex, mpsc};
-    use tauri::menu::{Menu, MenuItem};
-    use tauri::tray::TrayIconBuilder;
     use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewWindow};
     use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
     use tauri_plugin_notification::NotificationExt;
@@ -29,11 +31,25 @@ mod app {
     pub fn run() {
         tauri::Builder::default()
             // Primero: una segunda instancia termina sin crear otro icono.
-            .plugin(tauri_plugin_single_instance::init(|_, _, _| {
+            .plugin(tauri_plugin_single_instance::init(|app, argv, _| {
+                // Solo en depuración: `zapdos --tray=<id>` pulsa ese ítem del menú (e2e).
+                let item = argv.iter().find_map(|a| a.strip_prefix("--tray="));
+                if let (true, Some(id)) = (cfg!(debug_assertions), item) {
+                    let (app, id) = (app.clone(), id.to_string());
+                    let _ = app
+                        .clone()
+                        .run_on_main_thread(move || status_icon::on_menu(&app, &id));
+                    return;
+                }
                 eprintln!("zapdos: ya hay una instancia en marcha");
             }))
             .plugin(tauri_plugin_global_shortcut::Builder::new().build())
             .plugin(tauri_plugin_notification::init())
+            .plugin(tauri_plugin_opener::init())
+            .plugin(tauri_plugin_autostart::init(
+                tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+                None,
+            ))
             .manage(Current::default())
             .invoke_handler(tauri::generate_handler![primary, cancel])
             .setup(|app| {
@@ -41,16 +57,7 @@ mod app {
                 let window = app.get_webview_window("main").expect("ventana main");
                 // SAFETY: `setup` corre en el hilo principal y la ventana existe.
                 unsafe { float_over_fullscreen(window.ns_window()?) };
-                let quit = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
-                TrayIconBuilder::new()
-                    .icon(app.default_window_icon().expect("icono").clone())
-                    .menu(&Menu::with_items(app, &[&quit])?)
-                    .on_menu_event(|app, e| {
-                        if e.id() == "quit" {
-                            app.exit(0)
-                        }
-                    })
-                    .build(app)?;
+                status_icon::install(app.handle())?;
                 if MacOs.accessibility_trusted(true) {
                     eprintln!("zapdos: permiso de Accesibilidad concedido");
                 } else {
@@ -71,23 +78,40 @@ mod app {
         }
     }
 
-    /// Lee `commands.toml` y registra el atajo de cada comando. Un error se avisa y Zapdos
-    /// sigue residente sin atajos.
+    /// Lee `commands.toml` y registra el atajo de cada comando. Si no es válido, el icono
+    /// pasa a `attention` y siguen los atajos de la última configuración válida.
     fn register_commands(app: &AppHandle) {
         let Some(path) = config_path(app) else {
             return notify(app, "No se encontró la carpeta de configuración");
         };
-        let config = match std::fs::read_to_string(&path)
-            .map_err(|e| e.to_string())
-            .and_then(|src| Config::parse(&src).map_err(|e| e.to_string()))
-        {
+        let config = match std::fs::read_to_string(&path) {
+            Err(e) => Err((format!("No se pudo leer commands.toml: {e}"), e.to_string())),
+            Ok(src) => Config::parse(&src).map_err(|e| {
+                let reason = match e.line {
+                    Some(n) => format!("Error en commands.toml (línea {n})"),
+                    None => "Error en commands.toml".into(),
+                };
+                (reason, e.to_string())
+            }),
+        };
+        let config = match config {
             Ok(config) => Arc::new(config),
-            Err(e) => {
+            Err((reason, e)) => {
                 eprintln!("zapdos: {}: {e}", path.display());
-                return notify(app, &format!("commands.toml no válido: {e}"));
+                notify(app, &format!("commands.toml no válido: {e}"));
+                return status_icon::update(app, |m| m.alert("config", Some(reason)));
             }
         };
         eprintln!("zapdos: configuración {}", path.display());
+        status_icon::loaded(app, &config);
+        if !status_icon::paused(app) {
+            let _ = app.global_shortcut().unregister_all();
+            register(app, &config);
+        }
+    }
+
+    /// Registra los atajos de los comandos de `config`.
+    fn register(app: &AppHandle, config: &Arc<Config>) {
         for (i, command) in config.commands.iter().enumerate() {
             let Some(hotkey) = &command.hotkey else {
                 continue;
@@ -126,10 +150,17 @@ mod app {
         let cancel = Arc::new(AtomicBool::new(false));
         let (tx, rx) = mpsc::channel();
         *current = Some((cancel.clone(), tx));
+        let command = &config.commands[index];
+        let title = command.title.clone();
+        status_icon::update(app, |m| {
+            m.used(command.id.get_ref(), &title);
+            m.running = Some(title.clone());
+        });
         let app = app.clone();
         std::thread::spawn(move || {
             run_invocation(&app, &config.commands[index], &config, &cancel, rx);
             *app.state::<Current>().0.lock().unwrap() = None;
+            status_icon::update(&app, |m| m.running = None);
         });
     }
 
