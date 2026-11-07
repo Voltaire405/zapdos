@@ -107,3 +107,17 @@ cargo test -p zapdos-core --test e2e_real -- --ignored
 ```
 
 Fixtures: `crates/zapdos-core/fixtures/anthropic.sse` es un stream real grabado con `curl` (id del mensaje saneado a `msg_01FIXTURE`); `anthropic-error.sse` está escrito a mano según la documentación, porque un error a mitad de stream no se puede provocar.
+
+## Fase 1 — Invocación robusta (ticket 08)
+
+Con el spike en modo comando (`target/debug/zapdos-spike commands.toml <id>`):
+
+- **Cancelar:** pulsa ⌃⌥U otra vez mientras salen los deltas. El log muestra `cancelando…` y `resultado=Cancelled`; no se pega nada y el clipboard queda como estaba. La Invocación corre en un hilo aparte para que el atajo siga llegando. El stream se corta al recibir el siguiente trozo (como mucho, el timeout de inactividad).
+- **Errores:** el resultado es `LlmFailed("…")` con un mensaje corto y el código: `key inválida (401)`, `rate limit (429)`, `proveedor caído (5xx)`, `tiempo agotado`, `sin conexión` u `HTTP <código>` en otro caso. Un evento de error dentro del stream muestra solo su `type` (`error del proveedor: api_error`). El cuerpo de la respuesta nunca llega al mensaje ni al log: el 401 de OpenAI repite parte de la key. Para ver `sin conexión`, para Ollama y pulsa ⌃⌥U.
+- **Post-proceso:** el resultado se pega sin espacios sobrantes. Con `strip_code_fence = true` en el comando, se quita un bloque ```` ``` ```` que envuelva toda la respuesta.
+
+Timeouts: 10 s de conexión y 60 s de inactividad del stream (`llm::Timeouts`, configurables con `OpenAiCompat::with_timeouts`). En reqwest blocking, el `timeout` del cliente vale para cada lectura, así que actúa como timeout de inactividad, no total.
+
+Verificación automática (`cargo test -p zapdos-core`): mensajes por estado HTTP, conexión rechazada, timeout de inactividad (no total), cancelación del adapter contra un servidor falso en `127.0.0.1`, y en la Invocación con fakes: cancelación sin pegar, restauración del clipboard ante cualquier fallo, trim y `strip_code_fence`.
+
+Manual: la cancelación con el atajo y el pegado desde el hilo aparte (los puertos de macOS fuera del hilo principal) en TextEdit con Ollama.

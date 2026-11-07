@@ -3,17 +3,18 @@
 //! - `zapdos-spike`: Fase 0, pasa la selección a mayúsculas.
 //! - `zapdos-spike key <provider.id>`: guarda la API key en el llavero.
 //! - `zapdos-spike <commands.toml> [id]`: ejecuta el comando `id` (o el primero) con su LLM
-//!   y muestra los deltas en stderr.
+//!   y muestra los deltas en stderr. Pulsar ⌃⌥U otra vez durante el stream lo cancela.
 
 #[cfg(target_os = "macos")]
 fn main() {
     use global_hotkey::hotkey::{Code, HotKey, Modifiers};
     use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
-    use std::io::Write;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use zapdos_core::config::Config;
     use zapdos_core::llm::connect;
     use zapdos_core::ports::Permissions;
-    use zapdos_core::spike::{Outcome, Ports, RESTORE_DELAY, run_command, run_uppercase};
+    use zapdos_core::spike::RESTORE_DELAY;
     use zapdos_platform::macos::{MacOs, run_event_loop};
 
     // Con ruta a commands.toml se ejecuta un comando; sin ella, la Fase 0 (mayúsculas).
@@ -83,42 +84,81 @@ fn main() {
     let manager = GlobalHotKeyManager::new().expect("no se pudo crear el gestor de atajos");
     manager.register(hotkey).expect("no se pudo registrar ⌃⌥U");
 
+    // La Invocación corre en otro hilo para que el atajo siga llegando: pulsarlo en vuelo cancela.
+    let command = Arc::new(command);
+    let running = Arc::new(AtomicBool::new(false));
+    let cancel = Arc::new(AtomicBool::new(false));
     GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
         if event.id != hotkey.id() || event.state != HotKeyState::Pressed {
             return;
         }
-        if !MacOs.accessibility_trusted(false) {
-            eprintln!("zapdos-spike: sin permiso de Accesibilidad");
+        if running.swap(true, Ordering::SeqCst) {
+            cancel.store(true, Ordering::SeqCst);
+            eprintln!("zapdos-spike: cancelando…");
+            return;
         }
-        let p = &MacOs;
-        let ports = Ports {
-            focus: p,
-            selection: p,
-            clipboard: p,
-            keyboard: p,
-        };
-        let report = match &command {
-            None => run_uppercase(&ports, restore_delay),
-            Some((command, llm)) => {
-                let mut on_delta = |d: &str| {
-                    eprint!("{d}");
-                    let _ = std::io::stderr().flush();
-                };
-                let report = run_command(&ports, command, &**llm, restore_delay, &mut on_delta);
-                // Tras los deltas, el informe empieza en su propia línea.
-                eprintln!();
-                report
-            }
-        };
-        if report.outcome == Outcome::NoInput {
-            eprintln!("zapdos-spike: No hay texto seleccionado");
-        }
-        eprintln!("zapdos-spike: {report}");
+        cancel.store(false, Ordering::SeqCst);
+        let (command, running, cancel) = (command.clone(), running.clone(), cancel.clone());
+        std::thread::spawn(move || {
+            invoke(command.as_ref().as_ref(), &cancel, restore_delay);
+            running.store(false, Ordering::SeqCst);
+        });
     }));
 
     eprintln!("zapdos-spike: residente; pulsa ⌃⌥U con texto seleccionado (Ctrl+C para salir)");
     run_event_loop();
     drop(manager);
+}
+
+/// Una Invocación completa con su informe en stderr.
+#[cfg(target_os = "macos")]
+fn invoke(
+    command: Option<&(
+        zapdos_core::config::Command,
+        Box<dyn zapdos_core::llm::LlmProvider + Send + Sync>,
+    )>,
+    cancel: &std::sync::atomic::AtomicBool,
+    restore_delay: std::time::Duration,
+) {
+    use std::io::Write;
+    use zapdos_core::ports::Permissions;
+    use zapdos_core::spike::{Outcome, Ports, run_command, run_uppercase};
+    use zapdos_platform::macos::MacOs;
+
+    if !MacOs.accessibility_trusted(false) {
+        eprintln!("zapdos-spike: sin permiso de Accesibilidad");
+    }
+    let p = &MacOs;
+    let ports = Ports {
+        focus: p,
+        selection: p,
+        clipboard: p,
+        keyboard: p,
+    };
+    let report = match command {
+        None => run_uppercase(&ports, restore_delay),
+        Some((command, llm)) => {
+            let mut on_delta = |d: &str| {
+                eprint!("{d}");
+                let _ = std::io::stderr().flush();
+            };
+            let report = run_command(
+                &ports,
+                command,
+                &**llm,
+                cancel,
+                restore_delay,
+                &mut on_delta,
+            );
+            // Tras los deltas, el informe empieza en su propia línea.
+            eprintln!();
+            report
+        }
+    };
+    if report.outcome == Outcome::NoInput {
+        eprintln!("zapdos-spike: No hay texto seleccionado");
+    }
+    eprintln!("zapdos-spike: {report}");
 }
 
 /// `zapdos-spike key <provider.id>`: lee la key de stdin sin eco y la guarda en el llavero
