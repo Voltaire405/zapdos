@@ -94,7 +94,7 @@ fi
 
 printf '# E2E icono de estado — %s\n\n| Prueba | Resultado | Detalle |\n|---|---|---|\n' "$(date '+%F %T')" > "$REPORT"
 
-say "Template images"
+say "Iconos de estado"
 for s in idle running paused attention; do
   w1=$(sips -g pixelWidth app/src-tauri/icons/tray/$s.png | awk '/pixelWidth/{print $2}')
   w2=$(sips -g pixelWidth "app/src-tauri/icons/tray/$s@2x.png" | awk '/pixelWidth/{print $2}')

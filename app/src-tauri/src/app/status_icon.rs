@@ -40,7 +40,8 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
     });
     TrayIconBuilder::with_id(ID)
         .icon(icon(Status::Idle))
-        .icon_as_template(true)
+        // El logo en color, no un template image (ticket 18).
+        .icon_as_template(false)
         .show_menu_on_left_click(true)
         .on_menu_event(|app, e| on_menu(app, e.id().as_ref()))
         .build(app)?;
@@ -153,8 +154,6 @@ fn apply(app: &AppHandle, model: &Model) -> tauri::Result<()> {
     }
     let status = model.status();
     tray.set_icon(Some(icon(status)))?;
-    // `set_icon` pierde la marca de template en macOS.
-    tray.set_icon_as_template(true)?;
     tray.set_tooltip(Some(model.tooltip()))?;
     tray.set_menu(Some(menu))?;
     tray.set_visible(model.shown())?;
