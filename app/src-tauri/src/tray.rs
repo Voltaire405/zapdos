@@ -45,6 +45,11 @@ impl Model {
         self.visible || self.status() == Status::Attention
     }
 
+    /// `running` solo mientras el stream está activo: un resultado pendiente no está en vuelo.
+    pub fn stream(&mut self, title: &str, active: bool) {
+        self.running = active.then(|| title.to_string());
+    }
+
     /// Un comando recién lanzado pasa al frente de los recientes.
     pub fn used(&mut self, id: &str, title: &str) {
         self.recent.retain(|(i, _)| i != id);
@@ -190,6 +195,17 @@ mod tests {
         let msg = "\"commands.toml, línea 12: falta `model`\"";
         assert_eq!(config_alert(msg), "Error en commands.toml (línea 12)");
         assert_eq!(config_alert("no existe"), "Error en commands.toml");
+    }
+
+    #[test]
+    fn un_resultado_pendiente_terminado_deja_el_icono_en_idle() {
+        let mut m = Model::default();
+        m.stream("Corregir", true);
+        assert_eq!(m.status(), Status::Running);
+        // El stream terminó y el resultado espera a Enter: ya no está en vuelo.
+        m.stream("Corregir", false);
+        assert_eq!(m.status(), Status::Idle);
+        assert_eq!(m.tooltip(), "Zapdos");
     }
 
     #[test]

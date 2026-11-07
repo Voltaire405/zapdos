@@ -1,7 +1,7 @@
 //! El icono de estado en la barra de menús: aplica el `tray::Model` a la bandeja de Tauri y
 //! atiende su menú. Se crea una vez; después solo cambian icono, tooltip, menú y visibilidad.
 
-use super::{CONFIG_INVALID, Current, hide, register_commands, send, start};
+use super::{CONFIG_INVALID, hide, register_commands, start};
 use crate::tray::{Kind, Model, Status, config_alert, dump};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -13,6 +13,7 @@ use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_global_shortcut::GlobalShortcutExt;
 use tauri_plugin_opener::OpenerExt;
 use zapdos_core::config::{Config, LiveConfig};
+use zapdos_core::live::Live;
 use zapdos_core::spike::Action;
 
 const ID: &str = "zapdos";
@@ -160,7 +161,7 @@ pub fn on_menu(app: &AppHandle, id: &str) {
         "settings" => super::launcher::open_settings(app.clone()),
         "cancel" => {
             hide(app);
-            send(&app.state::<Current>(), Action::Cancel);
+            app.state::<Live>().send(Action::Cancel);
         }
         "pause" => {
             let pause = !paused(app);
@@ -211,11 +212,11 @@ pub fn on_menu(app: &AppHandle, id: &str) {
 fn quit(app: &AppHandle) {
     let _ = app.global_shortcut().unregister_all();
     super::launcher::close_launcher(app.clone(), app.state());
-    send(&app.state::<Current>(), Action::Cancel);
+    app.state::<Live>().send(Action::Cancel);
     let app = app.clone();
     std::thread::spawn(move || {
         let deadline = Instant::now() + Duration::from_secs(5);
-        while app.state::<Current>().0.lock().unwrap().is_some() && Instant::now() < deadline {
+        while app.state::<Live>().is_live() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(20));
         }
         app.exit(0);

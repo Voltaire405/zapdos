@@ -51,6 +51,27 @@ footer {
 pre {
   overflow-x: auto;
 }
+.menu {
+  position: absolute;
+  right: 12px;
+  bottom: 44px;
+  min-width: 200px;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.25);
+}
+.menu li {
+  padding: 6px 10px;
+  border-radius: 5px;
+  cursor: default;
+}
+.menu li[aria-selected="true"] {
+  background: var(--line);
+}
 #root > div {
   height: 100%;
 }

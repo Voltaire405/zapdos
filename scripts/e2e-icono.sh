@@ -18,6 +18,8 @@ LOG="$PWD/$OUT/app.log"
 REPORT="$OUT/resultado.md"
 TOML="$PWD/$OUT/commands.toml"
 
+# Un servidor que acepta y no responde: el stream queda en vuelo hasta cerrarlo.
+STALL_PORT=8799
 valid() { # visible
   cat > "$TOML" <<EOF
 [launcher]
@@ -29,14 +31,14 @@ visible = $1
 [[provider]]
 id = "local"
 kind = "openai_compat"
-base_url = "http://127.0.0.1:9/v1"
+base_url = "http://127.0.0.1:$STALL_PORT/v1"
 requires_key = false
 
 [[command]]
 id = "mayus"
 title = "Mayúsculas"
 hotkey = "Ctrl+Alt+U"
-input = ["selection"]
+input = ["selection", "clipboard"]
 provider = "local"
 model = "x"
 prompt = "{{input}}"
@@ -118,8 +120,15 @@ broken
 expect "Visible en attention" reload 'estado=attention visible=true'
 valid true; click reload
 
-say "Comando desde el menú (sin selección: termina enseguida)"
+say "Comando desde el menú (entrada del clipboard; el proveedor no responde)"
+clip_saved=$(pbpaste 2>/dev/null || true)
+printf 'hola' | pbcopy
+nc -l "$STALL_PORT" >/dev/null 2>&1 & stall=$!
+sleep 0.3
 expect "Running" recent:mayus 'Cancelar: Mayúsculas'
+click cancel
+kill "$stall" 2>/dev/null || true; wait "$stall" 2>/dev/null || true
+printf '%s' "$clip_saved" | pbcopy
 for ((i = 0; i < 100; i++)); do [[ "$(last_tray)" == *estado=idle* ]] && break; sleep 0.1; done
 line=$(last_tray)
 [[ "$line" == *estado=idle* && "$line" == *"| Mayúsculas |"* ]] && row "Reciente en el menú" "✅" "$line" || row "Reciente en el menú" "❌" "$line"

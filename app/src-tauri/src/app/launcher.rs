@@ -2,17 +2,19 @@
 //! elegido sigue en la misma ventana como vista de resultado.
 
 use super::{
-    CACHE, Current, WindowUi, config_path, hide, llm_for, notify, place_in_upper_third, report,
+    CACHE, REOPENED, WindowUi, config_path, hide, llm_for, notify, place_in_upper_third, reopen,
+    report, yield_focus,
 };
 use serde::Serialize;
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use zapdos_core::config::{Config, Inputs, Source};
 use zapdos_core::launcher::{Recents, RowState, context, rank, row_state};
+use zapdos_core::live::Live;
 use zapdos_core::spike::{Action, Launch, Outcome, Ports, RESTORE_DELAY};
 use zapdos_platform::macos::{MacOs, app_name};
 
@@ -23,6 +25,10 @@ pub const DEFAULT_HOTKEY: &str = "Alt+Space";
 /// (`None` = cerrar sin ejecutar).
 #[derive(Default)]
 pub struct Picking(Mutex<Option<Picker>>);
+
+/// La configuración del atajo, para abrir el launcher sin pulsarlo (Esc sobre un pendiente).
+#[derive(Default)]
+pub struct Loaded(Mutex<Option<Arc<Config>>>);
 
 struct Picker {
     config: Arc<Config>,
@@ -52,6 +58,7 @@ struct Opened {
 
 /// Registra el atajo de `[launcher]` (`hotkey_macos` manda sobre `hotkey`).
 pub fn register(app: &AppHandle, config: Arc<Config>) {
+    *app.state::<Loaded>().0.lock().unwrap() = Some(config.clone());
     let l = &config.launcher;
     let hotkey = l
         .hotkey_macos
@@ -76,26 +83,47 @@ pub fn register(app: &AppHandle, config: Arc<Config>) {
     }
 }
 
-/// Con la ventana visible la oculta (como Esc); si no, abre el launcher.
+/// Con la ventana visible la oculta: el launcher se cierra y un resultado queda pendiente.
+/// Si no, reabre el resultado pendiente o en vuelo y, si no lo hay, abre el launcher.
 pub fn toggle(app: &AppHandle, config: Arc<Config>, pressed: Instant) {
     let window = app.get_webview_window("main").expect("ventana main");
     if window.is_visible().unwrap_or(false) {
         close_launcher(app.clone(), app.state());
-        return super::cancel(app.clone(), app.state());
+        return hide(app);
     }
-    let state = app.state::<Current>();
-    let mut current = state.0.lock().unwrap();
-    if current.is_some() {
-        // ponytail: el ticket 11 reabre aquí la vista de resultado en vuelo o pendiente.
+    if !reopen(app) {
+        start(app, config, pressed);
+    }
+}
+
+/// Abre el launcher (Esc sobre un resultado pendiente reabierto).
+pub fn open(app: &AppHandle) {
+    let config = app.state::<Loaded>().0.lock().unwrap().clone();
+    if let Some(config) = config {
+        start(app, config, Instant::now());
+    }
+}
+
+/// Mientras se elige, la Invocación cuenta como en vuelo: los atajos de comando se ignoran.
+fn start(app: &AppHandle, config: Arc<Config>, pressed: Instant) {
+    let Some(ticket) = app.state::<Live>().begin() else {
         return notify(app, "Ya hay una invocación en curso");
-    }
-    let cancel = Arc::new(AtomicBool::new(false));
-    let (tx, actions) = mpsc::channel();
-    *current = Some((cancel.clone(), tx));
+    };
+    REOPENED.store(false, Ordering::Relaxed);
     let app = app.clone();
     std::thread::spawn(move || {
-        pick_and_run(&app, config, &cancel, actions, pressed);
-        *app.state::<Current>().0.lock().unwrap() = None;
+        let live = app.state::<Live>();
+        let _turn = live.turn();
+        yield_focus(&app);
+        pick_and_run(
+            &app,
+            config,
+            &ticket.cancel,
+            ticket.streaming.clone(),
+            ticket.actions,
+            pressed,
+        );
+        live.end(ticket.id);
     });
 }
 
@@ -103,6 +131,7 @@ fn pick_and_run(
     app: &AppHandle,
     config: Arc<Config>,
     cancel: &AtomicBool,
+    streaming: Arc<AtomicBool>,
     actions: mpsc::Receiver<Action>,
     pressed: Instant,
 ) {
@@ -179,12 +208,10 @@ fn pick_and_run(
         app: app.clone(),
         window: window.clone(),
         title: command.title.clone(),
+        streaming,
         actions,
     };
-    super::status_icon::update(app, |m| {
-        m.used(&id, &command.title);
-        m.running = Some(command.title.clone());
-    });
+    super::status_icon::update(app, |m| m.used(&id, &command.title));
     let r = launch.run(command, argument, &*llm, cancel, RESTORE_DELAY, &mut ui);
     super::status_icon::update(app, |m| m.running = None);
     if r.outcome == Outcome::NoInput {
