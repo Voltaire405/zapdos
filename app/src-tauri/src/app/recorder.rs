@@ -32,7 +32,22 @@ pub fn recording() -> bool {
 pub struct Entry {
     target: String,
     title: String,
+    /// Tal como está en `commands.toml` (`Ctrl+Alt+U`).
     hotkey: Option<String>,
+    /// El atajo con los símbolos de macOS (`⌃⌥U`), para mostrarlo.
+    label: Option<String>,
+}
+
+impl Entry {
+    fn new(target: String, title: String, hotkey: Option<String>) -> Entry {
+        let label = hotkey.as_deref().map(symbols);
+        Entry {
+            target,
+            title,
+            hotkey,
+            label,
+        }
+    }
 }
 
 /// Resultado de guardar: `ok`, `unchanged`, `spotlight` (mostrar la guía) o `rejected`.
@@ -42,26 +57,17 @@ pub struct Applied {
     message: String,
 }
 
-fn launcher_hotkey(config: &Config) -> String {
-    let l = &config.launcher;
-    (l.hotkey_macos.as_deref())
-        .or(l.hotkey.as_deref())
-        .unwrap_or(super::launcher::DEFAULT_HOTKEY)
-        .to_string()
-}
-
 /// El launcher y cada comando, con su atajo actual.
 fn entries(config: &Config) -> Vec<Entry> {
-    let launcher = Entry {
-        target: LAUNCHER.into(),
-        title: "Launcher".into(),
-        hotkey: Some(launcher_hotkey(config)),
-    };
-    let commands = config.commands.iter().map(|c| Entry {
-        target: c.id.get_ref().clone(),
-        title: c.title.clone(),
-        hotkey: c.hotkey.clone(),
-    });
+    let launcher = Entry::new(
+        LAUNCHER.into(),
+        "Launcher".into(),
+        Some(config.launcher.effective_hotkey().to_string()),
+    );
+    let commands = config
+        .commands
+        .iter()
+        .map(|c| Entry::new(c.id.get_ref().clone(), c.title.clone(), c.hotkey.clone()));
     std::iter::once(launcher).chain(commands).collect()
 }
 
@@ -105,7 +111,7 @@ pub fn apply(app: &AppHandle, target: &str, hotkey: &str) -> Applied {
     };
     let command = (target != LAUNCHER).then_some(target);
     let current = match command {
-        None => Some(launcher_hotkey(&config)),
+        None => Some(config.launcher.effective_hotkey().to_string()),
         Some(id) => match config.command(id) {
             Some(c) => c.hotkey.clone(),
             None => return result("rejected", format!("El comando `{id}` no existe")),

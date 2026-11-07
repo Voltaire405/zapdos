@@ -359,7 +359,7 @@ mod app {
             .provider(command.provider.get_ref())
             .expect("validado al cargar");
         let id = provider.id.get_ref();
-        let key = settings::read_key(provider)?;
+        let key = zapdos_platform::keychain::read_key(provider)?;
         connect(provider, key, settings::get(app).timeouts())
             .map_err(|e| format!("{e} (llavero: service zapdos, account {id})"))
     }
@@ -398,15 +398,20 @@ mod app {
         }
     }
 
-    /// Muestra el panel como ventana clave en el tercio superior sin activar Zapdos: sin
-    /// `app.show()` ni `set_focus()`, que piden activar la app (ADR-0001).
-    fn present(window: &WebviewWindow) {
-        place_in_upper_third(window);
+    /// Muestra un panel (la ventana main o Ajustes) como ventana clave sin activar Zapdos:
+    /// sin `app.show()` ni `set_focus()`, que piden activar la app (ADR-0001). La main va al
+    /// tercio superior; Ajustes, donde la deje macOS.
+    pub fn present(window: &WebviewWindow) {
+        let main = window.label() == "main";
+        if main {
+            place_in_upper_third(window);
+        }
         let _ = window.show();
         if cfg!(debug_assertions) {
+            let name = if main { "ventana" } else { "ajustes" };
             let active = MacOs.capture().is_some_and(|d| is_own(&d));
             let key = window.is_focused().unwrap_or(false);
-            eprintln!("zapdos: ventana key={key} app_activa={active}");
+            eprintln!("zapdos: {name} key={key} app_activa={active}");
         }
     }
 

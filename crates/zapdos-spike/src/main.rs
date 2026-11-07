@@ -42,15 +42,7 @@ fn main() {
             .provider(command.provider.get_ref())
             .expect("validado al cargar");
         let id = provider.id.get_ref();
-        // Solo «no existe» cuenta como falta de key; otro error (diálogo denegado…) se informa tal cual.
-        let key = match provider.requires_key {
-            false => None,
-            true => match keyring::Entry::new("zapdos", id).and_then(|e| e.get_password()) {
-                Ok(key) => Some(key),
-                Err(keyring::Error::NoEntry) => None,
-                Err(e) => fail(format!("no se pudo leer la key de `{id}` del llavero: {e}")),
-            },
-        };
+        let key = zapdos_platform::keychain::read_key(provider).unwrap_or_else(|e| fail(e));
         let llm = connect(provider, key, Timeouts::default())
             .unwrap_or_else(|e| fail(format!("{e}; guárdala con `zapdos-spike key {id}`")));
         eprintln!(
@@ -177,10 +169,10 @@ fn save_key(id: Option<String>) -> ! {
         eprintln!("zapdos-spike: no se leyó ninguna key");
         exit(2)
     }
-    match keyring::Entry::new("zapdos", &id).and_then(|e| e.set_password(key)) {
+    match zapdos_platform::keychain::save_key(&id, key) {
         Ok(()) => eprintln!("zapdos-spike: key de `{id}` guardada en el llavero"),
         Err(e) => {
-            eprintln!("zapdos-spike: no se pudo guardar la key: {e}");
+            eprintln!("zapdos-spike: {e}");
             exit(1)
         }
     }

@@ -4,6 +4,7 @@
 use super::{
     WindowUi, config_path, hide, llm_for, notify, present, reopen, report, spawn_invocation,
 };
+use crate::tray::symbols;
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, mpsc};
@@ -15,9 +16,6 @@ use zapdos_core::invocation::{Launch, Outcome};
 use zapdos_core::launcher::{Recents, RowState, context, rank, row_state};
 use zapdos_core::live::Ticket;
 use zapdos_platform::macos::{app_name, ports};
-
-/// Atajo del launcher si `[launcher]` no indica ninguno.
-pub const DEFAULT_HOTKEY: &str = "Alt+Space";
 
 /// El launcher abierto: lo que necesita la búsqueda y el canal por el que llega la elección
 /// (`None` = cerrar sin ejecutar).
@@ -39,6 +37,7 @@ struct Picker {
 pub struct Row {
     id: String,
     title: String,
+    /// Atajo con los símbolos de macOS (`⌃⌥U`).
     hotkey: Option<String>,
     provider: String,
     model: String,
@@ -57,13 +56,7 @@ struct Opened {
 /// Registra el atajo de `[launcher]` (`hotkey_macos` manda sobre `hotkey`).
 pub fn register(app: &AppHandle, config: Arc<Config>) {
     *app.state::<Loaded>().0.lock().unwrap() = Some(config.clone());
-    let l = &config.launcher;
-    let hotkey = l
-        .hotkey_macos
-        .as_deref()
-        .or(l.hotkey.as_deref())
-        .unwrap_or(DEFAULT_HOTKEY)
-        .to_string();
+    let hotkey = config.launcher.effective_hotkey().to_string();
     let shortcut = match hotkey.parse::<Shortcut>() {
         Ok(s) => s,
         Err(e) => return eprintln!("zapdos: atajo del launcher `{hotkey}` no válido: {e}"),
@@ -232,7 +225,7 @@ impl Picker {
                 Row {
                     id: c.id.get_ref().clone(),
                     title: c.title.clone(),
-                    hotkey: c.hotkey.clone(),
+                    hotkey: c.hotkey.as_deref().map(symbols),
                     provider: c.provider.get_ref().clone(),
                     model: c.model.clone(),
                     state: row_state(c, &self.inputs),

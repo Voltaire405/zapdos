@@ -4,6 +4,7 @@
 export type Row = {
   id: string;
   title: string;
+  /** Con los símbolos de macOS («⌃⌥U»). */
   hotkey: string | null;
   provider: string;
   model: string;

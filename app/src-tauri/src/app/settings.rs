@@ -5,19 +5,17 @@
 use super::status_icon::{self, Tray};
 use super::{config_path, hide};
 use serde::Serialize;
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_opener::OpenerExt;
-use zapdos_core::config::{Config, Provider, ProviderKind};
+use zapdos_core::config::{Config, ProviderKind};
 use zapdos_core::llm::probe;
 use zapdos_core::ports::Permissions;
 use zapdos_core::settings::Settings;
+use zapdos_platform::keychain::{has_key, read_key};
 use zapdos_platform::macos::MacOs;
 
-/// Llavero: service `zapdos`, account = id del proveedor.
-pub const SERVICE: &str = "zapdos";
 const WINDOW: &str = "settings";
 /// Cada cuánto se comprueba el permiso (el icono pasa a `attention` en ≤ 5 s).
 const AX_POLL: Duration = Duration::from_secs(2);
@@ -65,70 +63,12 @@ struct ProviderRow {
     has_key: bool,
 }
 
-/// Si hay key en el llavero, sin leer su valor: la búsqueda solo carga atributos, así no
-/// abre el diálogo del llavero para las keys guardadas con `security`.
-fn has_key(id: &str) -> bool {
-    if keyring::Entry::store_status().is_err() {
-        return false;
-    }
-    let spec = HashMap::from([("service", SERVICE), ("user", id)]);
-    keyring_core::Entry::search(&spec).is_ok_and(|found| !found.is_empty())
-}
-
 /// La última configuración válida, si tiene el proveedor `id`.
 fn with_provider(app: &AppHandle, id: &str) -> Result<Arc<Config>, String> {
     let config = app.state::<Tray>().config.lock().unwrap().clone();
     config
         .filter(|c| c.provider(id).is_some())
         .ok_or_else(|| format!("no hay ningún proveedor `{id}` en commands.toml"))
-}
-
-/// La key del proveedor si la requiere (`None` si no hay). Leerla puede abrir el diálogo
-/// del llavero.
-pub fn read_key(p: &Provider) -> Result<Option<String>, String> {
-    let id = p.id.get_ref();
-    if !p.requires_key {
-        return Ok(None);
-    }
-    // Solo en depuración: los e2e pasan la key en un archivo 0600 (`<dir>/<id>`) porque cada
-    // compilación cambia el cdhash y el llavero volvería a pedir la contraseña.
-    // Si el proveedor no tiene archivo, se sigue con el llavero.
-    if let (true, Ok(dir)) = (cfg!(debug_assertions), std::env::var(TEST_KEYS_ENV))
-        && let Some(key) = key_from_test_dir(std::path::Path::new(&dir), id)
-    {
-        return Ok(Some(key));
-    }
-    match keyring::Entry::new(SERVICE, id).and_then(|e| e.get_password()) {
-        Ok(key) => Ok(Some(key)),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(e) => Err(format!("no se pudo leer la key de `{id}`: {e}")),
-    }
-}
-
-/// Directorio con una key de prueba por proveedor (solo builds de depuración).
-const TEST_KEYS_ENV: &str = "ZAPDOS_TEST_KEYS_DIR";
-
-fn key_from_test_dir(dir: &std::path::Path, id: &str) -> Option<String> {
-    let key = std::fs::read_to_string(dir.join(id)).ok()?;
-    Some(key.trim().to_string()).filter(|k| !k.is_empty())
-}
-
-#[cfg(test)]
-mod test_keys {
-    #[test]
-    fn la_key_de_prueba_se_lee_de_un_archivo_por_proveedor() {
-        let dir = std::env::temp_dir().join(format!("zapdos-keys-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("anthropic"), "sk-ant-FAKE\n").unwrap();
-        std::fs::write(dir.join("vacia"), "\n").unwrap();
-        assert_eq!(
-            super::key_from_test_dir(&dir, "anthropic").as_deref(),
-            Some("sk-ant-FAKE")
-        );
-        assert_eq!(super::key_from_test_dir(&dir, "vacia"), None);
-        assert_eq!(super::key_from_test_dir(&dir, "openai"), None);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
 }
 
 fn trusted() -> bool {
@@ -179,9 +119,7 @@ pub fn save_key(app: AppHandle, id: String, key: String) -> Result<(), String> {
     if key.is_empty() {
         return Err("la key está vacía".into());
     }
-    keyring::Entry::new(SERVICE, &id)
-        .and_then(|e| e.set_password(key))
-        .map_err(|e| format!("no se pudo guardar en el llavero: {e}"))?;
+    zapdos_platform::keychain::save_key(&id, key)?;
     eprintln!("zapdos: key guardada para {id}");
     Ok(())
 }
@@ -268,12 +206,8 @@ pub fn open(app: &AppHandle, section: Option<&str>) {
                 }
             }
         };
-        let _ = window.show(); // sin `handle.show()` ni `set_focus()`: piden activar la app
+        super::present(&window);
         eprintln!("zapdos: ajustes abiertos sección={section}");
-        if cfg!(debug_assertions) {
-            let key = window.is_focused().unwrap_or(false);
-            eprintln!("zapdos: ajustes key={key}");
-        }
     });
 }
 

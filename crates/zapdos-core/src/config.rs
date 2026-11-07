@@ -28,6 +28,18 @@ pub struct Launcher {
     pub hotkey_windows: Option<String>,
 }
 
+/// Atajo del launcher si `[launcher]` no indica ninguno.
+pub const DEFAULT_LAUNCHER_HOTKEY: &str = "Alt+Space";
+
+impl Launcher {
+    /// El atajo del launcher en macOS: `hotkey_macos` manda sobre `hotkey`.
+    pub fn effective_hotkey(&self) -> &str {
+        (self.hotkey_macos.as_deref())
+            .or(self.hotkey.as_deref())
+            .unwrap_or(DEFAULT_LAUNCHER_HOTKEY)
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Tray {
@@ -400,6 +412,16 @@ title = "Eco"
             out,
             COMMENTED.replace(r#""Ctrl+Alt+U"  # mío"#, r#""Cmd+Shift+F13"  # mío"#)
         );
+    }
+
+    #[test]
+    fn el_atajo_efectivo_del_launcher_prefiere_hotkey_macos_y_si_no_alt_space() {
+        let launcher = |src: &str| Config::parse(src).unwrap().launcher;
+        assert_eq!(launcher("").effective_hotkey(), "Alt+Space");
+        let l = launcher("[launcher]\nhotkey = \"Alt+K\"\n");
+        assert_eq!(l.effective_hotkey(), "Alt+K");
+        let l = launcher("[launcher]\nhotkey = \"Alt+K\"\nhotkey_macos = \"Ctrl+K\"\n");
+        assert_eq!(l.effective_hotkey(), "Ctrl+K");
     }
 
     #[test]

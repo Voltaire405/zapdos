@@ -66,11 +66,7 @@ pub fn paused(app: &AppHandle) -> bool {
 /// Registra la configuración recién cargada como la última válida.
 pub fn loaded(app: &AppHandle, config: &Arc<Config>) {
     *app.state::<Tray>().config.lock().unwrap() = Some(config.clone());
-    let launcher = &config.launcher;
-    let hotkey = (launcher.hotkey_macos.as_deref())
-        .or(launcher.hotkey.as_deref())
-        .unwrap_or(super::launcher::DEFAULT_HOTKEY)
-        .to_string();
+    let hotkey = config.launcher.effective_hotkey().to_string();
     update(app, |m| {
         m.launcher_hotkey = Some(hotkey);
         m.visible = config.tray.visible;

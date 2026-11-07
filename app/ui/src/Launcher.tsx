@@ -5,13 +5,6 @@ import { initial, onKey, typed, type Row, type State } from "./keys";
 
 type Opened = { source: string; preview: string; rows: Row[] };
 
-/** Atajo en formato accelerator («Ctrl+Alt+U») con los símbolos de macOS. */
-export const symbols = (hotkey: string) =>
-  hotkey
-    .split("+")
-    .map((k) => ({ ctrl: "⌃", control: "⌃", alt: "⌥", option: "⌥", shift: "⇧", cmd: "⌘", super: "⌘", command: "⌘" })[k.toLowerCase()] ?? k)
-    .join("");
-
 /** Búsqueda de comandos. `onOpen` avisa a la raíz; `onLaunch` pasa a la vista de resultado. */
 export function Launcher({ onOpen, onLaunch }: { onOpen: () => void; onLaunch: (review: boolean) => void }) {
   const [opened, setOpened] = useState<Opened>({ source: "", preview: "", rows: [] });
@@ -77,7 +70,7 @@ export function Launcher({ onOpen, onLaunch }: { onOpen: () => void; onLaunch: (
             <span className="icon">{r.title.charAt(0).toUpperCase()}</span>
             <span className="title">{r.title}</span>
             {r.state === "disabled" && <span className="meta">requiere selección</span>}
-            {r.hotkey && <kbd>{symbols(r.hotkey)}</kbd>}
+            {r.hotkey && <kbd>{r.hotkey}</kbd>}
             <span className="meta">
               {r.provider}/{r.model}
             </span>
