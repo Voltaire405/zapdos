@@ -117,6 +117,8 @@ launch
 for ((i = 0; i < 100; i++)); do grep -q 'estado=idle visible=true' "$LOG" 2>/dev/null && break; sleep 0.05; done
 ms=$(( $(perl -MTime::HiRes=time -e 'printf "%d", time*1000') - t0 ))
 row "Icono al arrancar" "$( ((ms <= 1000)) && echo ✅ || echo ⚠️)" "${ms} ms desde open (incluye lanzar el proceso)"
+# El icono sale antes de cargar commands.toml (hilo del watcher): se espera al atajo real.
+wait_until 10 grep -q 'abre el launcher' "$LOG" || true
 line=$(last_icono)
 [[ "$line" == *"tooltip=«Zapdos · ⌥Space abre el launcher»"* && "$line" == *"Abrir launcher [Alt+Space]"* ]] \
   && row "Idle: atajo real" "✅" "$line" || row "Idle: atajo real" "❌" "$line"

@@ -172,6 +172,8 @@ trap 'stop_app; forget_test_keys "$KEYS"' EXIT
 trap 'printf "\n  ❌ el script se cortó en la línea %s: %s\n" "$LINENO" "$BASH_COMMAND"' ERR
 open --env "ZAPDOS_CONFIG=$TOML" --env "ZAPDOS_TEST_KEYS_DIR=$KEYS" --stdout "$LOG" --stderr "$LOG" "$APP"
 wait_count "zapdos: residente" 1 15 || { echo "Zapdos no arrancó. Log:"; cat "$LOG"; exit 1; }
+# La configuración se carga en el hilo del watcher, después de `residente`.
+wait_count "configuración cargada" 1 10 || { echo "Zapdos no cargó commands.toml. Log:"; cat "$LOG"; exit 1; }
 if [[ -n "$ONLY_RELOAD" ]]; then
   printf '# E2E recarga — %s\n\n| Prueba | Resultado | Detalle |\n|---|---|---|\n' "$(date '+%F %T')" > "$REPORT"
   check_reload; cat "$REPORT"; exit 0

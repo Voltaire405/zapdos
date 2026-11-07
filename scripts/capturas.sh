@@ -98,6 +98,7 @@ say "Arrancando Zapdos"
 stop_app; : > "$LOG"; valid
 open --env "ZAPDOS_CONFIG=$TOML" --stdout "$LOG" --stderr "$LOG" "$APP"
 wait_until 15 grep -q "zapdos: residente" "$LOG" || { cat "$LOG"; exit 1; }
+wait_until 10 grep -q "configuración cargada" "$LOG" || { cat "$LOG"; exit 1; }   # hilo del watcher
 
 # Rectángulo «x,y,w,h» de la ventana de Zapdos de ese tamaño (CGWindowList, sin permisos).
 bounds() { # ancho
