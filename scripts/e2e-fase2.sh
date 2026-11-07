@@ -23,8 +23,10 @@
 #
 # Uso: ./scripts/e2e-fase2.sh            # todo
 #      ./scripts/e2e-fase2.sh --recarga   # solo 5: sin key, Accesibilidad ni teclas
+#      ./scripts/e2e-fase2.sh --panel     # solo el panel clave (ticket 17), sin key ni teclas
 set -euo pipefail
 ONLY_RELOAD=$([[ "${1:-}" == --recarga ]] && echo 1 || true)
+ONLY_PANEL=$([[ "${1:-}" == --panel ]] && echo 1 || true)
 
 cd "$(dirname "$0")/.."
 # Reutiliza los helpers del gate (osa, jxa, say, row, select_all, stop_spike, clip_*…).
@@ -39,7 +41,7 @@ REPORT="$OUT/resultado.md"
 TOML="$PWD/$OUT/commands.toml"
 FILE_LOG="$HOME/Library/Logs/$BUNDLE_ID/zapdos.log"
 
-[[ -n "$ONLY_RELOAD" ]] || security find-generic-password -s zapdos -a anthropic >/dev/null 2>&1 \
+[[ -n "$ONLY_RELOAD$ONLY_PANEL" ]] || security find-generic-password -s zapdos -a anthropic >/dev/null 2>&1 \
   || { echo "Falta la key: security add-generic-password -U -s zapdos -a anthropic -w"; exit 1; }
 
 # Sin `temperature`: claude-haiku-5-5 la rechaza.
@@ -101,6 +103,16 @@ frontmost() { osa 'tell application "System Events" to get bundle identifier of 
 count() { grep -c "$1" "$LOG" 2>/dev/null || true; }
 wait_count() { # patrón, mínimo, segundos
   local i; for ((i = 0; i < $3 * 10; i++)); do [[ "$(count "$1")" -ge "$2" ]] && return 0; sleep 0.1; done; return 1
+}
+# La ventana es un panel no activante (ticket 17): recibe el teclado sin activar Zapdos, así
+# que la app al frente sigue siendo la de origen. «Con foco» = la última línea `ventana` del
+# log (hook de depuración) dice key=true y Zapdos no está al frente.
+panel_key() { [[ "$(grep '^zapdos: ventana ' "$LOG" | tail -1)" == *key=true* && "$(frontmost)" != "$BUNDLE_ID" ]]; }
+wait_key() { # segundos
+  local i; for ((i = 0; i < $1 * 10; i++)); do panel_key && return 0; sleep 0.1; done; return 1
+}
+wait_hidden() { # segundos
+  local i; for ((i = 0; i < $1 * 10; i++)); do grep '^zapdos: ventana ' "$LOG" | tail -1 | grep -q oculta && return 0; sleep 0.1; done; return 1
 }
 wait_front() { # bundle id, segundos
   local i; for ((i = 0; i < $2 * 10; i++)); do [[ "$(frontmost)" == "$1" ]] && return 0; sleep 0.1; done; return 1
@@ -188,6 +200,25 @@ if [[ -n "$ONLY_RELOAD" ]]; then
   printf '# E2E recarga — %s\n\n| Prueba | Resultado | Detalle |\n|---|---|---|\n' "$(date '+%F %T')" > "$REPORT"
   check_reload; cat "$REPORT"; exit 0
 fi
+# Panel (ticket 17): el hook `--tray=launcher` abre y cierra el launcher sin teclas.
+if [[ -n "$ONLY_PANEL" ]]; then
+  printf '# E2E panel — %s\n\n| Prueba | Resultado | Detalle |\n|---|---|---|\n' "$(date '+%F %T')" > "$REPORT"
+  open -a TextEdit; until pgrep -xq TextEdit; do sleep 0.2; done
+  osa 'tell application "TextEdit" to activate' >/dev/null; wait_front com.apple.TextEdit 5 || true
+  "$APP/Contents/MacOS/zapdos" --tray=launcher
+  if wait_key 5 && sleep 1.5 && panel_key; then
+    row "Panel clave sin activar Zapdos" "✅" "$(grep '^zapdos: ventana ' "$LOG" | tail -1); frente $(frontmost)"
+  else
+    row "Panel clave sin activar Zapdos" "❌" "frente $(frontmost); $(grep '^zapdos: ventana ' "$LOG" | tail -2 | tr '\n' ' ')"
+  fi
+  "$APP/Contents/MacOS/zapdos" --tray=launcher
+  if wait_hidden 3 && [[ "$(frontmost)" == com.apple.TextEdit ]]; then
+    row "Toggle oculta el panel" "✅" "frente $(frontmost)"
+  else
+    row "Toggle oculta el panel" "❌" "frente $(frontmost); $(tail -1 "$LOG")"
+  fi
+  cat "$REPORT"; ! grep -q '❌' "$REPORT"; exit
+fi
 if grep -q "falta el permiso de Accesibilidad" "$LOG"; then
   cat <<EOF
 
@@ -217,7 +248,7 @@ clip_set; clip_fingerprint > "$OUT/clip-antes.txt"
 new_doc "hola zapdos"
 ready=$(count "resultado listo"); reports=$(count "^zapdos: app=")
 key 32 "control down, option down"   # ⌃⌥U
-if wait_count "resultado listo" $((ready + 1)) 60 && [[ "$(frontmost)" == "$BUNDLE_ID" ]]; then
+if wait_count "resultado listo" $((ready + 1)) 60 && wait_key 2; then
   key 36                               # Return
   wait_count "^zapdos: app=" $((reports + 1)) 10 || true
   sleep 1.5                            # retardo de restauración del clipboard
@@ -238,7 +269,7 @@ say "output = copy → Return (copiar)"
 new_doc "hola zapdos"
 ready=$(count "resultado listo"); reports=$(count "^zapdos: app=")
 key 38 "control down, option down"   # ⌃⌥J
-if wait_count "resultado listo" $((ready + 1)) 60 && [[ "$(frontmost)" == "$BUNDLE_ID" ]]; then
+if wait_count "resultado listo" $((ready + 1)) 60 && wait_key 2; then
   key 36
   wait_count "^zapdos: app=" $((reports + 1)) 10 || true
   got=$(doc_text); clip=$(pbpaste); rep=$(last_report)
@@ -258,7 +289,7 @@ clip_set; clip_fingerprint > "$OUT/clip-antes.txt"
 new_doc "los relámpagos"
 reports=$(count "^zapdos: app=")
 key 37 "control down, option down"   # ⌃⌥L
-if wait_front "$BUNDLE_ID" 30; then
+if wait_key 30; then
   sleep 2; key 53                      # Esc
   wait_count "^zapdos: app=" $((reports + 1)) 70 || true
   sleep 1
@@ -282,7 +313,7 @@ clip_set; clip_fingerprint > "$OUT/clip-antes.txt"
 new_doc "hola zapdos"
 opened=$(count "launcher visible_ms"); ready=$(count "resultado listo"); reports=$(count "^zapdos: app=")
 launcher
-if wait_count "launcher visible_ms" $((opened + 1)) 5 && wait_front "$BUNDLE_ID" 3; then
+if wait_count "launcher visible_ms" $((opened + 1)) 5 && wait_key 3; then
   type_text upp; sleep 0.3; key 36   # Return ejecuta «Mayúsculas»
   if wait_count "resultado listo" $((ready + 1)) 60; then
     key 36                           # Return pega
@@ -310,7 +341,7 @@ say "Launcher → «eco» → Tab → argumento → Return → Return"
 new_doc ""
 ready=$(count "resultado listo"); reports=$(count "^zapdos: app=")
 launcher
-if wait_front "$BUNDLE_ID" 5; then
+if wait_key 5; then
   type_text eco; sleep 0.3; key 48; type_text "hola zapdos"; key 36   # Tab, argumento, Return
   if wait_count "resultado listo" $((ready + 1)) 60; then
     key 36
@@ -334,9 +365,9 @@ toggled=0
 for _ in $(seq 10); do
   opened=$(count "launcher visible_ms")
   launcher; wait_count "launcher visible_ms" $((opened + 1)) 5 || true
-  wait_front "$BUNDLE_ID" 2 || true
+  wait_key 2 || true
   sleep 0.3; launcher                # la misma tecla lo cierra
-  wait_front com.apple.TextEdit 2 && toggled=$((toggled + 1))
+  wait_hidden 2 && [[ "$(frontmost)" == com.apple.TextEdit ]] && toggled=$((toggled + 1))
   sleep 0.3
 done
 close_doc
@@ -351,7 +382,7 @@ say "⌘K → Copy Response"
 new_doc "hola zapdos"
 ready=$(count "resultado listo"); reports=$(count "^zapdos: app=")
 key 32 "control down, option down"   # ⌃⌥U
-if wait_count "resultado listo" $((ready + 1)) 60 && [[ "$(frontmost)" == "$BUNDLE_ID" ]]; then
+if wait_count "resultado listo" $((ready + 1)) 60 && wait_key 2; then
   key 40 "command down"; sleep 0.3     # ⌘K
   key 125; sleep 0.2; key 36           # ↓ (Copy Response) y Return
   wait_count "^zapdos: app=" $((reports + 1)) 10 || true
@@ -371,7 +402,7 @@ say "Clic fuera durante el stream y reabrir con el atajo del launcher"
 new_doc "los relámpagos"
 ready=$(count "resultado listo"); reports=$(count "^zapdos: app=")
 key 37 "control down, option down"   # ⌃⌥L
-if wait_front "$BUNDLE_ID" 30; then
+if wait_key 30; then
   sleep 1
   hidden=$(count "oculta al perder el foco")
   se_doc "destino"                     # activar otra app = clic fuera
@@ -385,7 +416,7 @@ if wait_front "$BUNDLE_ID" 30; then
   fi
   wait_count "resultado listo" $((ready + 1)) 90 || true
   launcher                             # reabre el resultado pendiente
-  if wait_front "$BUNDLE_ID" 5; then
+  if wait_key 5; then
     sleep 0.5; key 36
     wait_count "^zapdos: app=" $((reports + 1)) 10 || true
     sleep 1.5
