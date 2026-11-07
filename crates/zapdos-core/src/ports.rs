@@ -23,6 +23,8 @@ pub trait SelectionReader {
 pub trait ClipboardStore {
     fn read_text(&self) -> Option<String>;
     fn write_text(&self, text: &str) -> bool;
+    /// Contador que cambia con cada escritura en el clipboard (`changeCount` en macOS).
+    fn change_token(&self) -> u64;
 }
 
 pub trait KeyboardSimulator {
@@ -30,6 +32,8 @@ pub trait KeyboardSimulator {
     fn wait_modifiers_released(&self, timeout: Duration) -> bool;
     /// Simula ⌘V (Ctrl+V en Windows) con flags explícitas.
     fn paste(&self) -> bool;
+    /// Simula ⌘C (Ctrl+C en Windows) con flags explícitas.
+    fn copy(&self) -> bool;
 }
 
 pub trait Permissions {

@@ -66,6 +66,10 @@ impl ClipboardStore for MacOs {
         pb.clearContents();
         unsafe { pb.setString_forType(&NSString::from_str(text), NSPasteboardTypeString) }
     }
+
+    fn change_token(&self) -> u64 {
+        NSPasteboard::generalPasteboard().changeCount() as u64
+    }
 }
 
 const MODIFIERS: CGEventFlags = CGEventFlags::MaskCommand
@@ -75,6 +79,20 @@ const MODIFIERS: CGEventFlags = CGEventFlags::MaskCommand
 
 /// Tecla virtual de «V» (kVK_ANSI_V).
 const KEY_V: u16 = 9;
+/// Tecla virtual de «C» (kVK_ANSI_C).
+const KEY_C: u16 = 8;
+
+/// Pulsa y suelta `key` solo con ⌘, aunque el usuario aún tenga otro modificador pulsado.
+fn post_cmd(key: u16) -> bool {
+    for key_down in [true, false] {
+        let Some(event) = CGEvent::new_keyboard_event(None, key, key_down) else {
+            return false;
+        };
+        CGEvent::set_flags(Some(&event), CGEventFlags::MaskCommand);
+        CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&event));
+    }
+    true
+}
 
 impl KeyboardSimulator for MacOs {
     fn wait_modifiers_released(&self, timeout: Duration) -> bool {
@@ -92,15 +110,11 @@ impl KeyboardSimulator for MacOs {
     }
 
     fn paste(&self) -> bool {
-        for key_down in [true, false] {
-            let Some(event) = CGEvent::new_keyboard_event(None, KEY_V, key_down) else {
-                return false;
-            };
-            // Flags explícitas: solo ⌘, aunque el usuario aún tenga otro modificador pulsado.
-            CGEvent::set_flags(Some(&event), CGEventFlags::MaskCommand);
-            CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&event));
-        }
-        true
+        post_cmd(KEY_V)
+    }
+
+    fn copy(&self) -> bool {
+        post_cmd(KEY_C)
     }
 }
 
