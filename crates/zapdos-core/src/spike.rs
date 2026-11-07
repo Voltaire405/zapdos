@@ -258,12 +258,27 @@ pub fn run_command(
         report.outcome = Outcome::Cancelled;
         return report;
     }
-    match result {
+    match result.map(|text| post_process(&text, command.strip_code_fence)) {
         Ok(text) if !text.is_empty() => paste(p, &mut report, &mut c.restore, &text, restore_delay),
         Ok(_) => report.outcome = Outcome::LlmFailed("respuesta vacía".into()),
         Err(e) => report.outcome = Outcome::LlmFailed(e),
     }
     report
+}
+
+/// Trim y, si se pide, quita un bloque de código que envuelva todo el resultado.
+fn post_process(text: &str, strip_code_fence: bool) -> String {
+    let text = text.trim();
+    let fenced = text
+        .strip_prefix("```")
+        .and_then(|t| t.strip_suffix("```"))
+        // La primera línea es la apertura con el lenguaje opcional.
+        .and_then(|t| t.split_once('\n'))
+        .filter(|(lang, body)| !lang.contains('`') && !body.contains("```"));
+    match fenced {
+        Some((_, body)) if strip_code_fence => body.trim().to_string(),
+        _ => text.to_string(),
+    }
 }
 
 #[cfg(test)]
@@ -638,12 +653,18 @@ mod tests {
 
     #[test]
     fn cualquier_fallo_restaura_el_clipboard_sin_pegar() {
-        let cases: [(Result<&str, &str>, bool, bool, Outcome); 3] = [
+        let cases: [(Result<&str, &str>, bool, bool, Outcome); 4] = [
             (
                 Err("rate limit"),
                 false,
                 true,
                 Outcome::LlmFailed("rate limit".into()),
+            ),
+            (
+                Ok(" \n\t "),
+                false,
+                true,
+                Outcome::LlmFailed("respuesta vacía".into()),
             ),
             (Ok("Hola"), true, true, Outcome::Cancelled),
             (Ok("Hola"), false, false, Outcome::ClipboardWriteFailed),
@@ -660,5 +681,39 @@ mod tests {
             assert_eq!(*f.clipboard.borrow(), original(), "{outcome:?}");
             assert_eq!(e.outcome, outcome);
         }
+    }
+
+    fn pasted_with(reply: &'static str, strip: bool) -> Option<String> {
+        let f = Fakes::with_selection(Some("x"));
+        let llm = FakeLlm::replying(Ok(reply));
+        run_cmd_with(&f, &llm, &command_with("http://x", SOURCES, strip));
+        f.pasted.borrow_mut().pop().flatten()
+    }
+
+    #[test]
+    fn el_resultado_se_pega_sin_espacios_sobrantes() {
+        assert_eq!(
+            pasted_with("\n  Hola, mundo \n\n", false).as_deref(),
+            Some("Hola, mundo")
+        );
+    }
+
+    #[test]
+    fn strip_code_fence_quita_el_bloque_que_envuelve_todo_el_resultado() {
+        let reply = "\n```rust\nfn main() {\n    x();\n}\n```\n";
+        assert_eq!(
+            pasted_with(reply, true).as_deref(),
+            Some("fn main() {\n    x();\n}")
+        );
+        // Sin salto final ni lenguaje.
+        assert_eq!(pasted_with("```\nhola```", true).as_deref(), Some("hola"));
+        // Sin la opción, el bloque se respeta.
+        assert_eq!(
+            pasted_with(reply, false).as_deref(),
+            Some("```rust\nfn main() {\n    x();\n}\n```")
+        );
+        // Un bloque interior no es un envoltorio.
+        let inner = "Usa:\n```\nls\n```\ny listo";
+        assert_eq!(pasted_with(inner, true).as_deref(), Some(inner));
     }
 }
