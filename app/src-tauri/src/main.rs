@@ -34,13 +34,13 @@ mod app {
     use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
     use tauri_plugin_notification::NotificationExt;
     use zapdos_core::config::{Command, Config, LiveConfig};
+    use zapdos_core::invocation::{
+        Action, FOCUS_POLL, FOCUS_TIMEOUT, Outcome, Ports, Report, StrategyCache, Ui, invoke,
+    };
     use zapdos_core::live::Live;
     use zapdos_core::llm::{LlmProvider, connect_with};
     use zapdos_core::log::{MAX_LOG_BYTES, RotatingLog};
     use zapdos_core::ports::{Destination, FocusTracker};
-    use zapdos_core::spike::{
-        Action, FOCUS_POLL, FOCUS_TIMEOUT, Outcome, Ports, Report, StrategyCache, Ui, invoke,
-    };
     use zapdos_platform::macos::{MacOs, float_over_fullscreen, into_panel};
 
     /// Variable de entorno con la ruta de `commands.toml` (pruebas); si no, `app_config_dir`.
@@ -396,7 +396,7 @@ mod app {
             let _ = self.window.emit("invocation://delta", text);
         }
 
-        fn decide(&mut self, _: &str) -> Action {
+        fn decide(&mut self) -> Action {
             // Ya no está en vuelo: un atajo de comando descarta este resultado pendiente.
             self.streaming.store(false, Ordering::Relaxed);
             let title = self.title.clone();

@@ -13,8 +13,8 @@ use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_global_shortcut::GlobalShortcutExt;
 use tauri_plugin_opener::OpenerExt;
 use zapdos_core::config::{Config, LiveConfig};
+use zapdos_core::invocation::Action;
 use zapdos_core::live::Live;
-use zapdos_core::spike::Action;
 
 const ID: &str = "zapdos";
 

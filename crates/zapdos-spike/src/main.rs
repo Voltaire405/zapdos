@@ -12,9 +12,9 @@ fn main() {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
     use zapdos_core::config::Config;
+    use zapdos_core::invocation::RESTORE_DELAY;
     use zapdos_core::llm::connect;
     use zapdos_core::ports::Permissions;
-    use zapdos_core::spike::RESTORE_DELAY;
     use zapdos_platform::macos::{MacOs, run_event_loop};
 
     // Con ruta a commands.toml se ejecuta un comando; sin ella, la Fase 0 (mayúsculas).
@@ -121,8 +121,8 @@ fn invoke(
     restore_delay: std::time::Duration,
 ) {
     use std::io::Write;
+    use zapdos_core::invocation::{Outcome, Ports, StrategyCache};
     use zapdos_core::ports::Permissions;
-    use zapdos_core::spike::{Outcome, Ports, StrategyCache, run_command, run_uppercase};
     use zapdos_platform::macos::MacOs;
 
     if !MacOs.accessibility_trusted(false) {
@@ -198,4 +198,49 @@ fn save_key(id: Option<String>) -> ! {
 #[cfg(not(target_os = "macos"))]
 fn main() {
     eprintln!("zapdos-spike: solo macOS en esta entrega");
+}
+
+/// Fase 0: captura la selección y la reemplaza por su versión en mayúsculas. Tras pegar,
+/// espera `restore_delay` y deja el clipboard como estaba.
+#[cfg(target_os = "macos")]
+fn run_uppercase(
+    p: &zapdos_core::invocation::Ports,
+    restore_delay: std::time::Duration,
+) -> zapdos_core::invocation::Report {
+    match zapdos_core::invocation::Launch::begin(p) {
+        Ok(launch) => launch.replace_selection(|s| s.to_uppercase(), restore_delay),
+        Err(report) => *report,
+    }
+}
+
+/// La Invocación de un comando con pegado automático (sin vista de resultado). Sin entrada
+/// no se llama al LLM; ante un error o si `cancel` se activa no se pega.
+#[cfg(target_os = "macos")]
+fn run_command(
+    p: &zapdos_core::invocation::Ports,
+    command: &zapdos_core::config::Command,
+    llm: &dyn zapdos_core::llm::LlmProvider,
+    cancel: &std::sync::atomic::AtomicBool,
+    restore_delay: std::time::Duration,
+    on_delta: &mut dyn FnMut(&str),
+) -> zapdos_core::invocation::Report {
+    use zapdos_core::invocation::{Action, Ui, invoke};
+    struct AutoPaste<'a>(&'a mut dyn FnMut(&str));
+    impl Ui for AutoPaste<'_> {
+        fn show(&mut self) {}
+        fn delta(&mut self, text: &str) {
+            (self.0)(text)
+        }
+        fn decide(&mut self) -> Action {
+            Action::Primary
+        }
+    }
+    invoke(
+        p,
+        command,
+        llm,
+        cancel,
+        restore_delay,
+        &mut AutoPaste(on_delta),
+    )
 }
