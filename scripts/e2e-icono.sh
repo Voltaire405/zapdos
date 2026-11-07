@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # E2E del icono de estado (ticket 12), sin teclado ni red: compila Zapdos.app en debug, la
-# lanza con un commands.toml de prueba y pulsa ítems del menú con `zapdos --tray=<id>` (solo
+# lanza con un commands.toml de prueba y pulsa ítems del menú con `zapdos --icono=<id>` (solo
 # en depuración; la segunda instancia lo reenvía a la primera). Cada cambio del icono deja en
-# el log una línea `tray estado=… visible=… tooltip=«…» menu=…` que es lo que se comprueba.
+# el log una línea `icono estado=… visible=… tooltip=«…» menu=…` que es lo que se comprueba.
 #
 # Ajustes (ticket 13): `zapdos --settings=<orden>` guarda una key FALSA (account e2e-fake,
 # se borra al salir), la prueba contra un servidor local y simula revocar el permiso.
@@ -70,18 +70,18 @@ EOF
 }
 broken() { printf '[launcher]\nhotkey = "Alt+Space"\nvisible = sí\n' > "$TOML"; }   # línea 3
 
-last_tray() { grep '^zapdos: tray ' "$LOG" | tail -1; }
-click() { "$APP/Contents/MacOS/zapdos" "--tray=$1" >/dev/null 2>&1 || true; }
-# Pulsa un ítem y espera la siguiente línea de tray que contenga el patrón.
+last_icono() { grep '^zapdos: icono ' "$LOG" | tail -1; }
+click() { "$APP/Contents/MacOS/zapdos" "--icono=$1" >/dev/null 2>&1 || true; }
+# Pulsa un ítem y espera la siguiente línea del icono que contenga el patrón.
 expect() { # nombre, ítem, patrón
-  local before; before=$(count '^zapdos: tray ')
+  local before; before=$(count '^zapdos: icono ')
   click "$2"
   local i line=""
   for ((i = 0; i < 50; i++)); do
-    line=$(grep '^zapdos: tray ' "$LOG" | tail -n +"$((before + 1))" | grep -F -- "$3" | tail -1 || true)
+    line=$(grep '^zapdos: icono ' "$LOG" | tail -n +"$((before + 1))" | grep -F -- "$3" | tail -1 || true)
     [[ -n "$line" ]] && break; sleep 0.1
   done
-  row "$1" "$([[ -n "$line" ]] && echo ✅ || echo ❌)" "${line:-$(last_tray)}"
+  row "$1" "$([[ -n "$line" ]] && echo ✅ || echo ❌)" "${line:-$(last_icono)}"
 }
 
 if [[ -z "${SKIP_BUILD:-}" ]]; then
@@ -117,7 +117,9 @@ launch
 for ((i = 0; i < 100; i++)); do grep -q 'estado=idle visible=true' "$LOG" 2>/dev/null && break; sleep 0.05; done
 ms=$(( $(perl -MTime::HiRes=time -e 'printf "%d", time*1000') - t0 ))
 row "Icono al arrancar" "$( ((ms <= 1000)) && echo ✅ || echo ⚠️)" "${ms} ms desde open (incluye lanzar el proceso)"
-line=$(last_tray)
+# El icono sale antes de cargar commands.toml (hilo del watcher): se espera al atajo real.
+wait_until 10 grep -q 'abre el launcher' "$LOG" || true
+line=$(last_icono)
 [[ "$line" == *"tooltip=«Zapdos · ⌥Space abre el launcher»"* && "$line" == *"Abrir launcher [Alt+Space]"* ]] \
   && row "Idle: atajo real" "✅" "$line" || row "Idle: atajo real" "❌" "$line"
 
@@ -156,8 +158,8 @@ expect "Running" recent:mayus 'Cancelar: Mayúsculas'
 click cancel
 kill "$stall" 2>/dev/null || true; wait "$stall" 2>/dev/null || true
 printf '%s' "$clip_saved" | pbcopy
-for ((i = 0; i < 100; i++)); do [[ "$(last_tray)" == *estado=idle* ]] && break; sleep 0.1; done
-line=$(last_tray)
+for ((i = 0; i < 100; i++)); do [[ "$(last_icono)" == *estado=idle* ]] && break; sleep 0.1; done
+line=$(last_icono)
 [[ "$line" == *estado=idle* && "$line" == *"| Mayúsculas |"* ]] && row "Reciente en el menú" "✅" "$line" || row "Reciente en el menú" "❌" "$line"
 
 say "Iniciar con la sesión (se activa y se vuelve a desactivar)"
@@ -239,6 +241,31 @@ pgrep -xq "System Settings" && opened=sí || opened=no
 row "Onboarding: botón al panel" "$([[ -n "$line" && $opened == sí ]] && echo ✅ || echo ❌)" "Privacy_Accessibility; Ajustes del Sistema abierto: $opened"
 ((was_open)) || pkill -x "System Settings" 2>/dev/null || true
 
+say "Ajustes → General: barra de menús e inicio con la sesión"
+n=$(lines); settings visible:0
+line=$(wait_log "$n" 'estado=idle visible=false' 50)
+grep -q '^visible = false$' "$TOML" && [[ -n "$line" ]] \
+  && row "General: ocultar el icono" "✅" "[tray] visible = false escrito y aplicado" || row "General: ocultar el icono" "❌" "${line:-$(last_icono)}; $(grep -n '^visible' "$TOML")"
+n=$(lines); echo 0 > "$AX"
+line=$(wait_log "$n" 'estado=attention visible=true' 60)
+row "General: visible en attention" "$([[ -n "$line" ]] && echo ✅ || echo ❌)" "${line:-$(last_icono)}"
+n=$(lines); echo 1 > "$AX"; wait_log "$n" 'estado=idle visible=false' 60 >/dev/null
+n=$(lines); settings visible:1
+line=$(wait_log "$n" 'estado=idle visible=true' 50)
+grep -q '^visible = true$' "$TOML" && [[ -n "$line" ]] \
+  && row "General: mostrar el icono" "✅" "[tray] visible = true" || row "General: mostrar el icono" "❌" "${line:-$(last_icono)}"
+ls ~/Library/LaunchAgents > "$OUT/agents-antes.txt" 2>/dev/null || true
+n=$(lines); settings autostart:1
+line=$(wait_log "$n" '[x] Iniciar con la sesión' 50)
+agent=$(ls ~/Library/LaunchAgents 2>/dev/null | grep -vxF -f "$OUT/agents-antes.txt" || true)
+pay=$(wait_log "$n" '"autostart":true' 50)
+[[ -n "$line" && -n "$agent" && -n "$pay" ]] && row "General: autostart → menú" "✅" "LaunchAgent $agent; menú y Ajustes marcados" \
+  || row "General: autostart → menú" "❌" "${line:-menú sin marcar}; agente ${agent:-ninguno}; ${pay:-Ajustes sin refrescar}"
+n=$(lines); click autostart
+pay=$(wait_log "$n" '"autostart":false' 50)
+[[ -n "$pay" && ! -e ~/Library/LaunchAgents/$agent ]] && row "Menú: autostart → Ajustes" "✅" "desmarcado en los dos; LaunchAgent borrado" \
+  || row "Menú: autostart → Ajustes" "❌" "${pay:-Ajustes sin refrescar}"
+
 say "Arranque sin permiso: onboarding"
 stop_app; echo 0 > "$AX"; n=$(lines); launch
 line=$(wait_log "$n" 'ajustes abiertos sección=permisos' 100)
@@ -270,7 +297,7 @@ expected=$(printf '%s' "$before" | sed 's/^hotkey = "Alt+Space"$/hotkey = "Ctrl+
 sleep 2.5   # el watcher sondea cada segundo: no debe registrar otra vez
 n=$(count 'atajo Ctrl+Alt+J → launcher')
 row "Registrado una vez" "$([[ $n == 1 ]] && echo ✅ || echo ❌)" "$n registros tras 2,5 s"
-[[ "$(last_tray)" == *"⌃⌥J abre el launcher"* ]] && row "Tooltip al instante" "✅" "⌃⌥J" || row "Tooltip al instante" "❌" "$(last_tray)"
+[[ "$(last_icono)" == *"⌃⌥J abre el launcher"* ]] && row "Tooltip al instante" "✅" "⌃⌥J" || row "Tooltip al instante" "❌" "$(last_icono)"
 sha=$(shasum "$TOML")
 hk "Sin modificador" launcher:K rejected
 hk "Reservado ⌘Q" launcher:Cmd+Q rejected
@@ -279,16 +306,16 @@ grep -q '«Mayúsculas»' "$LOG" && row "Motivo del duplicado" "✅" "ya lo usa 
 system_hotkeys 1 true
 regs=$(count 'atajo .* → launcher')
 hk "En uso por el sistema" launcher:Ctrl+Alt+Space rejected
-[[ "$(last_tray)" == *"estado=attention"*"Atajo ⌃⌥Space en uso por otra app"* ]] \
-  && row "Conflicto → attention" "✅" "$(last_tray)" || row "Conflicto → attention" "❌" "$(last_tray)"
+[[ "$(last_icono)" == *"estado=attention"*"Atajo ⌃⌥Space en uso por otra app"* ]] \
+  && row "Conflicto → attention" "✅" "$(last_icono)" || row "Conflicto → attention" "❌" "$(last_icono)"
 hk "⌘Space con Spotlight" launcher:Cmd+Space spotlight
 [[ "$(shasum "$TOML")" == "$sha" ]] && row "Rechazos sin escribir" "✅" "sha igual" || row "Rechazos sin escribir" "❌" "commands.toml cambió"
 [[ $(count 'atajo .* → launcher') == "$regs" ]] \
   && row "Sigue el anterior" "✅" "⌃⌥J, sin re-registrar" || row "Sigue el anterior" "❌" ""
 system_hotkeys 0 true
 hk "⌘Space sin Spotlight" launcher:Cmd+Space ok
-grep -q 'atajo Cmd+Space → launcher' "$LOG" && [[ "$(last_tray)" == *estado=idle* ]] \
-  && row "⌘Space registrado" "✅" "$(last_tray)" || row "⌘Space registrado" "❌" "$(last_tray)"
+grep -q 'atajo Cmd+Space → launcher' "$LOG" && [[ "$(last_icono)" == *estado=idle* ]] \
+  && row "⌘Space registrado" "✅" "$(last_icono)" || row "⌘Space registrado" "❌" "$(last_icono)"
 hk "Atajo de un comando" mayus:Ctrl+Alt+M ok
 grep -q '^hotkey = "Ctrl+Alt+M"  # mío$' "$TOML" && grep -q 'atajo Ctrl+Alt+M → mayus' "$LOG" \
   && row "Comentario de línea" "✅" 'hotkey = "Ctrl+Alt+M"  # mío' || row "Comentario de línea" "❌" "$(grep -n Ctrl+Alt+M "$TOML")"
@@ -301,8 +328,8 @@ launch
 for ((i = 0; i < 100; i++)); do grep -q 'ajustes abiertos' "$LOG" 2>/dev/null && break; sleep 0.1; done
 grep -q 'ajustes abiertos sección=atajos' "$LOG" && row "Ajustes con el grabador" "✅" "sección=atajos" || row "Ajustes con el grabador" "❌" "$(grep -m1 'en uso' "$LOG" || true)"
 grep -q 'grabador on' "$LOG" && row "Enfocar no suelta atajos" "❌" "grabador on sin clic" || row "Enfocar no suelta atajos" "✅" "sin grabador on"
-for ((i = 0; i < 30; i++)); do [[ "$(last_tray)" == *estado=attention* ]] && break; sleep 0.1; done
-[[ "$(last_tray)" == *"Atajo ⌃⌥Space en uso por otra app"* ]] && row "Arranque → attention" "✅" "$(last_tray)" || row "Arranque → attention" "❌" "$(last_tray)"
+for ((i = 0; i < 30; i++)); do [[ "$(last_icono)" == *estado=attention* ]] && break; sleep 0.1; done
+[[ "$(last_icono)" == *"Atajo ⌃⌥Space en uso por otra app"* ]] && row "Arranque → attention" "✅" "$(last_icono)" || row "Arranque → attention" "❌" "$(last_icono)"
 
 say "Salir"
 click quit

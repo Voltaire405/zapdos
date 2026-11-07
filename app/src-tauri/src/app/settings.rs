@@ -2,15 +2,18 @@
 //! Invocación y el permiso de Accesibilidad. El WebView manda una key para guardarla, pero
 //! nunca la recibe: solo `has_key`.
 
-use super::status_icon::{self, Tray};
-use super::{config_path, hide};
+use super::status_icon;
+use super::{applied, config_path, current_config, hide};
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::window::{Effect, EffectState, EffectsBuilder};
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{
+    AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+};
+use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_opener::OpenerExt;
-use zapdos_core::config::{Config, ProviderKind};
+use zapdos_core::config::{Config, ConfigHandle, ProviderKind, set_status_icon_visible};
 use zapdos_core::debug_env;
 use zapdos_core::llm::probe;
 use zapdos_core::ports::Permissions;
@@ -54,6 +57,9 @@ pub struct View {
     config_path: String,
     settings: Settings,
     trusted: bool,
+    /// `[tray] visible` de la configuración vigente.
+    visible: bool,
+    autostart: bool,
 }
 
 #[derive(Serialize)]
@@ -67,8 +73,7 @@ struct ProviderRow {
 
 /// La última configuración válida, si tiene el proveedor `id`.
 fn with_provider(app: &AppHandle, id: &str) -> Result<Arc<Config>, String> {
-    let config = app.state::<Tray>().config.lock().unwrap().clone();
-    config
+    current_config(app)
         .filter(|c| c.provider(id).is_some())
         .ok_or_else(|| format!("no hay ningún proveedor `{id}` en commands.toml"))
 }
@@ -82,7 +87,8 @@ fn trusted() -> bool {
 
 #[tauri::command]
 pub fn settings_state(app: AppHandle) -> View {
-    let config = app.state::<Tray>().config.lock().unwrap().clone();
+    let config = current_config(&app);
+    let visible = config.as_ref().is_none_or(|c| c.status_icon.visible);
     let providers = config.map_or_else(Vec::new, |c| {
         c.providers
             .iter()
@@ -103,6 +109,8 @@ pub fn settings_state(app: AppHandle) -> View {
         config_path: config_path(&app).map_or_else(String::new, |p| p.display().to_string()),
         settings: get(&app),
         trusted: trusted(),
+        visible,
+        autostart: app.autolaunch().is_enabled().unwrap_or(false),
     };
     if cfg!(debug_assertions) {
         // Resumen para el e2e (qué proveedores tienen key y el permiso), en el orden de
@@ -116,6 +124,8 @@ pub fn settings_state(app: AppHandle) -> View {
         struct Summary<'a> {
             providers: Vec<Key<'a>>,
             trusted: bool,
+            visible: bool,
+            autostart: bool,
         }
         let summary = Summary {
             providers: (view.providers.iter())
@@ -125,6 +135,8 @@ pub fn settings_state(app: AppHandle) -> View {
                 })
                 .collect(),
             trusted: view.trusted,
+            visible: view.visible,
+            autostart: view.autostart,
         };
         let json = serde_json::to_string(&summary).unwrap_or_default();
         eprintln!("zapdos: ajustes payload={json}");
@@ -177,6 +189,36 @@ pub fn save_settings(app: AppHandle, settings: Settings) -> Result<Settings, Str
     Ok(s)
 }
 
+/// General → «Mostrar en la barra de menús»: escribe `[tray] visible` y lo aplica al
+/// instante (en `attention` el icono se sigue viendo). `async`: rearmar los atajos necesita
+/// el hilo principal libre.
+#[tauri::command]
+pub async fn set_menu_bar_visible(app: AppHandle, visible: bool) -> Result<(), String> {
+    let config = app
+        .try_state::<ConfigHandle>()
+        .ok_or("No se encontró commands.toml")?
+        .edit(|src| set_status_icon_visible(src, visible))
+        .map_err(|e| format!("No se pudo guardar commands.toml: {e}"))?;
+    if let Some(config) = config {
+        applied(&app, &config);
+    }
+    eprintln!("zapdos: ajustes visible={visible}");
+    Ok(())
+}
+
+/// General → «Iniciar con la sesión»: el mismo interruptor que el del menú.
+#[tauri::command]
+pub fn set_autostart(app: AppHandle, on: bool) -> bool {
+    status_icon::set_autostart(&app, on)
+}
+
+/// Ajustes, si está creada, vuelve a leer su estado (cambios desde el menú o el sistema).
+pub fn refresh(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window(WINDOW) {
+        let _ = w.emit("settings://open", "");
+    }
+}
+
 #[tauri::command]
 pub fn open_config(app: AppHandle) {
     status_icon::on_menu(&app, "open-config");
@@ -196,6 +238,8 @@ pub fn open_accessibility(app: AppHandle) {
 }
 
 /// Muestra Ajustes en `section` (`permisos`, `atajos`, …). Seguro desde cualquier hilo.
+/// La ventana se crea la primera vez (con la sección en la URL, antes de que su WebView
+/// escuche eventos) y después solo se oculta y se vuelve a mostrar.
 pub fn open(app: &AppHandle, section: Option<&str>) {
     super::recorder::refresh_system();
     let section = section.unwrap_or("").to_string();
@@ -224,23 +268,40 @@ pub fn open(app: &AppHandle, section: Option<&str>) {
                     .decorations(false)
                     .build()
                 {
-                    // Como el launcher: recibe el teclado sin activar Zapdos (ticket 17).
-                    // ponytail: la TaoWindow cambiada no libera sus ivars al cerrarse; una
-                    // pequeña fuga por apertura, volver a la clase original si importa.
-                    // SAFETY: hilo principal y ventana recién creada.
-                    Ok(w) => match w.ns_window() {
-                        Ok(ns) => {
+                    Ok(w) => {
+                        // Como el launcher: recibe el teclado sin activar Zapdos (ticket 17).
+                        // SAFETY: hilo principal y ventana recién creada.
+                        if let Ok(ns) = w.ns_window() {
                             unsafe { zapdos_platform::macos::into_panel(ns) };
-                            w
                         }
-                        Err(_) => w,
-                    },
+                        keep_alive(&handle, &w);
+                        eprintln!("zapdos: ajustes creados");
+                        w
+                    }
                     Err(e) => return eprintln!("zapdos: no se pudo abrir Ajustes: {e}"),
                 }
             }
         };
         super::present(&window);
         eprintln!("zapdos: ajustes abiertos sección={section}");
+    });
+}
+
+/// Cerrar (Esc, ⌘W) solo oculta la ventana; cerrarla o dejarla suelta el grabador.
+fn keep_alive(app: &AppHandle, window: &WebviewWindow) {
+    let (app, hidden) = (app.clone(), window.clone());
+    window.on_window_event(move |e| {
+        if let WindowEvent::CloseRequested { api, .. } = e {
+            api.prevent_close();
+            let _ = hidden.hide();
+            eprintln!("zapdos: ajustes ocultos");
+        }
+        if matches!(
+            e,
+            WindowEvent::CloseRequested { .. } | WindowEvent::Focused(false)
+        ) {
+            super::recorder::release(&app);
+        }
     });
 }
 
@@ -282,15 +343,14 @@ fn permission_changed(app: &AppHandle, last: Option<bool>) -> bool {
     if last.is_none() && !now {
         open(app, Some("permisos"));
     }
-    if let Some(w) = app.get_webview_window(WINDOW) {
-        let _ = w.emit("settings://open", "");
-    }
+    refresh(app);
     now
 }
 
 /// Solo en depuración (`zapdos --settings=<orden>`, reenviado por single-instance): el e2e
 /// conduce Ajustes sin teclado. Órdenes: `open[:sección]`, `save_key:<id>:<key>`,
-/// `test_key:<id>`, `timings:<ms>:<connect_s>:<idle_s>`, `open_accessibility`.
+/// `test_key:<id>`, `timings:<ms>:<connect_s>:<idle_s>`, `open_accessibility`, `close`
+/// (como Esc o ⌘W), `visible:<0|1>` y `autostart:<0|1>` (los interruptores de General).
 pub fn debug(app: &AppHandle, order: &str) {
     let mut parts = order.splitn(3, ':');
     let (cmd, a, b) = (parts.next(), parts.next(), parts.next());
@@ -317,6 +377,22 @@ pub fn debug(app: &AppHandle, order: &str) {
             let _ = save_settings(app, s);
         }
         (Some("open_accessibility"), _, _) => open_accessibility(app),
+        (Some("visible"), Some(on), _) => {
+            let on = on == "1";
+            tauri::async_runtime::spawn(async move {
+                if let Err(e) = set_menu_bar_visible(app, on).await {
+                    eprintln!("zapdos: ajustes visible: {e}");
+                }
+            });
+        }
+        (Some("autostart"), Some(on), _) => {
+            set_autostart(app, on == "1");
+        }
+        (Some("close"), _, _) => {
+            if let Some(w) = app.get_webview_window(WINDOW) {
+                let _ = w.close();
+            }
+        }
         _ => eprintln!("zapdos: orden de ajustes desconocida: {order}"),
     }
 }

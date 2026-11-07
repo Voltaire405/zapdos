@@ -172,28 +172,30 @@ trap 'stop_app; forget_test_keys "$KEYS"' EXIT
 trap 'printf "\n  ❌ el script se cortó en la línea %s: %s\n" "$LINENO" "$BASH_COMMAND"' ERR
 open --env "ZAPDOS_CONFIG=$TOML" --env "ZAPDOS_TEST_KEYS_DIR=$KEYS" --stdout "$LOG" --stderr "$LOG" "$APP"
 wait_count "zapdos: residente" 1 15 || { echo "Zapdos no arrancó. Log:"; cat "$LOG"; exit 1; }
+# La configuración se carga en el hilo del watcher, después de `residente`.
+wait_count "configuración cargada" 1 10 || { echo "Zapdos no cargó commands.toml. Log:"; cat "$LOG"; exit 1; }
 if [[ -n "$ONLY_RELOAD" ]]; then
   printf '# E2E recarga — %s\n\n| Prueba | Resultado | Detalle |\n|---|---|---|\n' "$(date '+%F %T')" > "$REPORT"
   check_reload; cat "$REPORT"; exit 0
 fi
-# Panel (ticket 17): el hook `--tray=launcher` abre y cierra el launcher sin teclas.
+# Panel (ticket 17): el hook `--icono=launcher` abre y cierra el launcher sin teclas.
 if [[ -n "$ONLY_PANEL" ]]; then
   printf '# E2E panel — %s\n\n| Prueba | Resultado | Detalle |\n|---|---|---|\n' "$(date '+%F %T')" > "$REPORT"
   open -a TextEdit; until pgrep -xq TextEdit; do sleep 0.2; done
   osa 'tell application "TextEdit" to activate' >/dev/null; wait_front com.apple.TextEdit 5 || true
-  "$APP/Contents/MacOS/zapdos" --tray=launcher
+  "$APP/Contents/MacOS/zapdos" --icono=launcher
   if wait_key 5 && sleep 1.5 && panel_key; then
     row "Panel clave sin activar Zapdos" "✅" "$(grep '^zapdos: ventana ' "$LOG" | tail -1); frente $(frontmost)"
   else
     row "Panel clave sin activar Zapdos" "❌" "frente $(frontmost); $(grep '^zapdos: ventana ' "$LOG" | tail -2 | tr '\n' ' ')"
   fi
-  "$APP/Contents/MacOS/zapdos" --tray=launcher
+  "$APP/Contents/MacOS/zapdos" --icono=launcher
   if wait_hidden 3 && [[ "$(frontmost)" == com.apple.TextEdit ]]; then
     row "Toggle oculta el panel" "✅" "frente $(frontmost)"
   else
     row "Toggle oculta el panel" "❌" "frente $(frontmost); $(tail -1 "$LOG")"
   fi
-  "$APP/Contents/MacOS/zapdos" --tray=launcher; wait_key 5 || true
+  "$APP/Contents/MacOS/zapdos" --icono=launcher; wait_key 5 || true
   hidden=$(count "oculta al perder el foco")
   osa 'tell application "Finder" to activate' >/dev/null   # pérdida de foco real
   if wait_count "oculta al perder el foco" $((hidden + 1)) 3 && wait_front com.apple.finder 2; then
@@ -202,11 +204,20 @@ if [[ -n "$ONLY_PANEL" ]]; then
     row "Pérdida de foco oculta el panel" "❌" "frente $(frontmost); $(tail -1 "$LOG")"
   fi
   osa 'tell application "TextEdit" to activate' >/dev/null; wait_front com.apple.TextEdit 5 || true
-  "$APP/Contents/MacOS/zapdos" --tray=settings
+  "$APP/Contents/MacOS/zapdos" --icono=settings
   if wait_count "ajustes key=true" 1 5 && [[ "$(frontmost)" == com.apple.TextEdit ]]; then
     row "Ajustes recibe el teclado" "✅" "$(grep 'ajustes key=' "$LOG" | tail -1); frente $(frontmost)"
   else
     row "Ajustes recibe el teclado" "❌" "frente $(frontmost); $(grep 'ajustes key=' "$LOG" | tail -1)"
+  fi
+  # Cerrar (como Esc/⌘W) oculta; reabrir reutiliza la misma ventana y sigue siendo clave.
+  "$APP/Contents/MacOS/zapdos" --settings=close
+  wait_count "ajustes ocultos" 1 5 || true
+  "$APP/Contents/MacOS/zapdos" --icono=settings
+  if wait_count "ajustes key=true" 2 5 && [[ "$(count 'ajustes creados')" == 1 ]]; then
+    row "Cerrar Ajustes oculta y reabre" "✅" "$(count 'ajustes ocultos') ocultos, $(count 'ajustes creados') creada"
+  else
+    row "Cerrar Ajustes oculta y reabre" "❌" "$(grep -E 'ajustes (key|ocultos|creados)' "$LOG" | tail -3 | tr '\n' ' ')"
   fi
   cat "$REPORT"; ! grep -q '❌' "$REPORT"; exit
 fi

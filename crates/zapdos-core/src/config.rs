@@ -3,8 +3,8 @@
 use serde::Deserialize;
 use std::collections::HashSet;
 use std::fmt;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use toml::Spanned;
 
 #[derive(Debug, Deserialize)]
@@ -12,8 +12,9 @@ use toml::Spanned;
 pub struct Config {
     #[serde(default)]
     pub launcher: Launcher,
-    #[serde(default)]
-    pub tray: Tray,
+    /// Sección `[tray]` (nombre fijado por la spec).
+    #[serde(default, rename = "tray")]
+    pub status_icon: StatusIconConfig,
     #[serde(default, rename = "provider")]
     pub providers: Vec<Provider>,
     #[serde(default, rename = "command")]
@@ -42,14 +43,14 @@ impl Launcher {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Tray {
+pub struct StatusIconConfig {
     #[serde(default = "yes")]
     pub visible: bool,
 }
 
-impl Default for Tray {
+impl Default for StatusIconConfig {
     fn default() -> Self {
-        Tray { visible: true }
+        StatusIconConfig { visible: true }
     }
 }
 
@@ -219,50 +220,87 @@ impl Config {
     }
 }
 
-/// `commands.toml` en disco y su última versión válida (recarga en caliente).
-pub struct LiveConfig {
+/// `commands.toml` en disco y su última versión válida (recarga en caliente). Seguro entre
+/// hilos: `current` nunca espera a una lectura del disco.
+pub struct ConfigHandle {
     path: PathBuf,
-    /// Lo último leído (contenido o error de lectura): sin cambios no se vuelve a validar.
-    seen: Option<Result<String, String>>,
-    /// Fecha de modificación y tamaño de lo último leído: si no cambian, no se lee.
-    stamp: Option<(std::time::SystemTime, u64)>,
+    /// Lo último leído. Su lock serializa lecturas y escrituras del archivo.
+    file: Mutex<Seen>,
     /// La última configuración válida; una versión inválida no la sustituye.
-    pub current: Option<Arc<Config>>,
+    current: Mutex<Option<Arc<Config>>>,
 }
 
-impl LiveConfig {
+#[derive(Default)]
+struct Seen {
+    /// Contenido o error de lectura: sin cambios no se vuelve a validar.
+    read: Option<Result<String, String>>,
+    /// Fecha de modificación y tamaño: si no cambian, no se lee.
+    stamp: Option<(std::time::SystemTime, u64)>,
+}
+
+impl ConfigHandle {
     pub fn new(path: PathBuf) -> Self {
-        LiveConfig {
+        ConfigHandle {
             path,
-            seen: None,
-            stamp: None,
-            current: None,
+            file: Mutex::default(),
+            current: Mutex::default(),
         }
     }
 
-    /// Relee el archivo. `Ok(true)` si cambió y es válido (pasa a `current`), `Ok(false)` si
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// La última configuración válida.
+    pub fn current(&self) -> Option<Arc<Config>> {
+        self.current
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Relee el archivo. `Ok(Some)` si cambió y es válido (pasa a `current`), `Ok(None)` si
     /// no cambió, y `Err` con la línea si es inválido o no se puede leer: `current` se queda.
-    pub fn poll(&mut self) -> Result<bool, ConfigError> {
+    pub fn reload(&self) -> Result<Option<Arc<Config>>, ConfigError> {
+        let mut seen = self.file.lock().unwrap_or_else(|e| e.into_inner());
+        self.poll(&mut seen)
+    }
+
+    /// Reescribe el archivo con `edit` y lo recarga sin que otra recarga lo vea a medias.
+    pub fn edit(
+        &self,
+        edit: impl FnOnce(&str) -> Result<String, String>,
+    ) -> Result<Option<Arc<Config>>, String> {
+        let mut seen = self.file.lock().unwrap_or_else(|e| e.into_inner());
+        let src = std::fs::read_to_string(&self.path).map_err(|e| e.to_string())?;
+        let out = edit(&src)?;
+        // Una edición que dejaría el archivo inválido no lo toca.
+        Config::parse(&out).map_err(|e| e.to_string())?;
+        std::fs::write(&self.path, out).map_err(|e| e.to_string())?;
+        self.poll(&mut seen).map_err(|e| e.to_string())
+    }
+
+    fn poll(&self, seen: &mut Seen) -> Result<Option<Arc<Config>>, ConfigError> {
         // Sin metadatos (archivo ausente…) se lee siempre: el error de lectura sale igual.
         let stamp = std::fs::metadata(&self.path)
             .ok()
             .and_then(|m| Some((m.modified().ok()?, m.len())));
-        if stamp.is_some() && stamp == self.stamp {
-            return Ok(false);
+        if stamp.is_some() && stamp == seen.stamp {
+            return Ok(None);
         }
-        self.stamp = stamp;
+        seen.stamp = stamp;
         // Un `touch` cambia la fecha pero no el contenido: se compara igual.
         let read = std::fs::read_to_string(&self.path).map_err(|e| e.to_string());
-        if self.seen.as_ref() == Some(&read) {
-            return Ok(false);
+        if seen.read.as_ref() == Some(&read) {
+            return Ok(None);
         }
-        self.seen = Some(read.clone());
-        let config = Config::parse(&read.map_err(|message| ConfigError {
+        seen.read = Some(read.clone());
+        let config = Arc::new(Config::parse(&read.map_err(|message| ConfigError {
             line: None,
             message,
-        })?)?;
-        self.current = Some(Arc::new(config));
-        Ok(true)
+        })?)?);
+        *self.current.lock().unwrap_or_else(|e| e.into_inner()) = Some(config.clone());
+        Ok(Some(config))
     }
 }
 
@@ -293,17 +331,35 @@ pub fn set_hotkey(src: &str, command: Option<&str>, hotkey: &str) -> Result<Stri
         (None, true) => "hotkey_macos",
         _ => "hotkey",
     };
-    match table.get_mut(key).and_then(Item::as_value_mut) {
+    set_value(table, key, Value::from(hotkey));
+    Ok(doc.to_string())
+}
+
+/// Escribe `[tray] visible` sin tocar comentarios ni formato (Ajustes → General).
+pub fn set_status_icon_visible(src: &str, visible: bool) -> Result<String, String> {
+    use toml_edit::{DocumentMut, Item, Table, Value};
+    let mut doc: DocumentMut = src.parse().map_err(|e| format!("{e}"))?;
+    let table = doc
+        .entry("tray")
+        .or_insert(Item::Table(Table::new()))
+        .as_table_like_mut()
+        .ok_or("`tray` no es una tabla")?;
+    set_value(table, "visible", Value::from(visible));
+    Ok(doc.to_string())
+}
+
+/// Cambia el valor de `key` conservando su comentario de línea, o lo añade al final.
+fn set_value(table: &mut dyn toml_edit::TableLike, key: &str, new: toml_edit::Value) {
+    match table.get_mut(key).and_then(toml_edit::Item::as_value_mut) {
         Some(value) => {
             let decor = value.decor().clone();
-            *value = Value::from(hotkey);
+            *value = new;
             *value.decor_mut() = decor;
         }
         None => {
-            table.insert(key, toml_edit::value(hotkey));
+            table.insert(key, toml_edit::Item::Value(new));
         }
     }
-    Ok(doc.to_string())
 }
 
 /// Textos de cada fuente capturados para una Invocación.
@@ -374,28 +430,62 @@ mod tests {
     fn recargar_aplica_los_cambios_y_un_archivo_invalido_mantiene_la_ultima_config_valida() {
         let path = std::env::temp_dir().join(format!("zapdos-live-{}.toml", std::process::id()));
         std::fs::write(&path, VALID).unwrap();
-        let mut live = LiveConfig::new(path.clone());
-        assert_eq!(live.poll(), Ok(true));
-        assert_eq!(live.poll(), Ok(false), "sin cambios no se recarga");
-        let commands = |live: &LiveConfig| live.current.as_ref().unwrap().commands.len();
+        let live = ConfigHandle::new(path.clone());
+        assert!(live.reload().unwrap().is_some());
+        assert!(
+            live.reload().unwrap().is_none(),
+            "sin cambios no se recarga"
+        );
+        let commands = |live: &ConfigHandle| live.current().unwrap().commands.len();
         let before = commands(&live);
 
         let added = format!(
             "{VALID}\n[[command]]\nid = \"nuevo\"\ntitle = \"Nuevo\"\nprovider = \"ollama\"\nmodel = \"m\"\nprompt = \"{{{{input}}}}\"\n"
         );
         std::fs::write(&path, &added).unwrap();
-        assert_eq!(live.poll(), Ok(true));
+        assert!(live.reload().unwrap().is_some());
         assert_eq!(commands(&live), before + 1);
 
         std::fs::write(&path, format!("{added}\n[[command]]\nid = 3\n")).unwrap();
-        let err = live.poll().unwrap_err();
+        let err = live.reload().unwrap_err();
         assert!(err.line.is_some(), "{err}");
         assert_eq!(commands(&live), before + 1, "se mantiene la última válida");
-        assert_eq!(live.poll(), Ok(false), "el mismo error no se repite");
+        assert!(
+            live.reload().unwrap().is_none(),
+            "el mismo error no se repite"
+        );
 
         std::fs::remove_file(&path).unwrap();
-        assert!(live.poll().is_err());
+        assert!(live.reload().is_err());
         assert_eq!(commands(&live), before + 1);
+    }
+
+    #[test]
+    fn editar_reescribe_el_archivo_y_recarga_al_instante() {
+        let path = std::env::temp_dir().join(format!("zapdos-edit-{}.toml", std::process::id()));
+        std::fs::write(&path, VALID).unwrap();
+        let live = ConfigHandle::new(path.clone());
+        live.reload().unwrap();
+        let config = live
+            .edit(|src| set_hotkey(src, None, "Ctrl+Alt+J"))
+            .unwrap()
+            .expect("cambió");
+        assert_eq!(config.launcher.effective_hotkey(), "Ctrl+Alt+J");
+        assert!(
+            live.reload().unwrap().is_none(),
+            "la recarga siguiente no ve cambios"
+        );
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn mostrar_el_icono_escribe_tray_visible_conservando_el_formato() {
+        let src = format!("{COMMENTED}\n[tray]\nvisible = true  # sí\n");
+        let out = set_status_icon_visible(&src, false).unwrap();
+        assert_eq!(out, src.replace("visible = true  #", "visible = false  #"));
+        let added = set_status_icon_visible(COMMENTED, false).unwrap();
+        assert!(added.starts_with(COMMENTED), "{added}");
+        assert!(added.ends_with("[tray]\nvisible = false\n"), "{added}");
     }
 
     const COMMENTED: &str = r#"# Mis atajos
@@ -495,7 +585,7 @@ strip_code_fence = true
     fn configuracion_valida_se_carga_con_todas_las_secciones() {
         let c = Config::parse(VALID).unwrap();
         assert_eq!(c.launcher.hotkey.as_deref(), Some("Alt+Space"));
-        assert!(!c.tray.visible);
+        assert!(!c.status_icon.visible);
         let p = c.provider("ollama").unwrap();
         assert_eq!(p.kind, ProviderKind::OpenaiCompat);
         assert!(!p.requires_key);
@@ -513,7 +603,7 @@ strip_code_fence = true
              [[command]]\nid = \"c\"\ntitle = \"C\"\nprovider = \"p\"\nmodel = \"m\"\nprompt = \"{{input}}\"\n",
         )
         .unwrap();
-        assert!(c.tray.visible);
+        assert!(c.status_icon.visible);
         assert!(c.provider("p").unwrap().requires_key);
         let cmd = c.command("c").unwrap();
         assert_eq!(cmd.input, [Source::Selection, Source::Clipboard]);

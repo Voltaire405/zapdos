@@ -1,6 +1,5 @@
 //! Reglas del grabador de atajos, sin Tauri: qué combinación se acepta y por qué no.
 
-use crate::tray::symbols;
 use std::sync::Mutex;
 use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut, ShortcutState};
 
@@ -154,6 +153,25 @@ pub fn system_hotkeys(json: &str) -> Vec<(Shortcut, &'static str)> {
         out.push((Shortcut::new(Some(mods), Code::Space), owner));
     }
     out
+}
+
+/// `Ctrl+Alt+K` → `⌃⌥K`, como lo escribe macOS.
+pub fn symbols(hotkey: &str) -> String {
+    hotkey
+        .split('+')
+        .map(|part| match part.to_ascii_lowercase().as_str() {
+            "ctrl" | "control" => "⌃".into(),
+            "shift" => "⇧".into(),
+            "alt" | "option" => "⌥".into(),
+            "super" | "cmd" | "command" | "meta" | "cmdorctrl" | "commandorcontrol" => "⌘".into(),
+            _ if part.len() == 1 => part.to_ascii_uppercase(),
+            // `KeyU`/`Digit1` (nombres de código) se muestran como U/1.
+            _ => match part.strip_prefix("Key").or(part.strip_prefix("Digit")) {
+                Some(k) if k.len() == 1 => k.to_ascii_uppercase(),
+                _ => part.to_string(),
+            },
+        })
+        .collect()
 }
 
 #[cfg(test)]

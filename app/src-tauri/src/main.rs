@@ -4,7 +4,6 @@
 //! El WebView solo recibe eventos `invocation://*`: ni keys ni HTTP.
 
 mod hotkey;
-mod tray;
 
 #[cfg(target_os = "macos")]
 mod app {
@@ -29,20 +28,21 @@ mod app {
     use std::path::PathBuf;
     use std::sync::OnceLock;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Arc, Mutex, mpsc};
+    use std::sync::{Arc, mpsc};
     use std::time::Duration;
     use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewWindow, WindowEvent};
     use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
     use tauri_plugin_notification::NotificationExt;
-    use zapdos_core::config::{Command, Config, LiveConfig};
-    use zapdos_core::invocation::{Action, FOCUS_POLL, FOCUS_TIMEOUT, Outcome, Report, Ui, invoke};
-    use zapdos_core::live::{Live, Ticket};
+    use zapdos_core::config::{Command, Config, ConfigHandle};
+    use zapdos_core::in_flight::{InFlight, Ticket};
+    use zapdos_core::invocation::{Action, FOCUS_POLL, FOCUS_TIMEOUT, Launch, Outcome, Report, Ui};
     use zapdos_core::llm::{LlmProvider, connect};
     use zapdos_core::log::{MAX_LOG_BYTES, RotatingLog};
     use zapdos_core::ports::{Destination, FocusTracker};
     use zapdos_platform::macos::{MacOs, float_over_fullscreen, into_panel, ports};
 
-    /// Variable de entorno con la ruta de `commands.toml` (pruebas); si no, `app_config_dir`.
+    /// Solo en depuración: ruta de `commands.toml` para las pruebas; en release, siempre
+    /// `app_config_dir`.
     const CONFIG_ENV: &str = "ZAPDOS_CONFIG";
     /// Cada cuánto se relee `commands.toml` (recarga en caliente).
     const CONFIG_POLL: Duration = Duration::from_secs(1);
@@ -50,6 +50,9 @@ mod app {
     /// `config://reloaded`.
     pub const CONFIG_INVALID: &str = "config://invalid";
     pub const CONFIG_RELOADED: &str = "config://reloaded";
+
+    /// El aviso de un destino protegido (entrada segura o diálogo del sistema).
+    pub const PROTECTED: &str = "Zapdos no actúa sobre diálogos protegidos";
 
     static LOG: OnceLock<RotatingLog> = OnceLock::new();
 
@@ -68,9 +71,8 @@ mod app {
                 tauri_plugin_autostart::MacosLauncher::LaunchAgent,
                 None,
             ))
-            .manage(Live::default())
+            .manage(InFlight::default())
             .manage(launcher::Picking::default())
-            .manage(launcher::Loaded::default())
             .invoke_handler(tauri::generate_handler![
                 primary,
                 cancel,
@@ -85,6 +87,8 @@ mod app {
                 settings::save_settings,
                 settings::open_config,
                 settings::open_accessibility,
+                settings::set_menu_bar_visible,
+                settings::set_autostart,
                 recorder::hotkeys,
                 recorder::save_hotkey,
                 recorder::record,
@@ -125,7 +129,7 @@ mod app {
 
     /// Solo en depuración: una segunda instancia conduce la app por argv (e2e). `false` si
     /// no trae ninguna orden.
-    /// - `--tray=<id>` pulsa ese ítem del menú.
+    /// - `--icono=<id>` pulsa ese ítem del menú del icono de estado.
     /// - `--settings=<orden>` conduce Ajustes (ver `settings::debug`).
     /// - `--hotkey=<launcher|id>:<atajo>` guarda un atajo como el grabador.
     fn debug_argv(app: &AppHandle, argv: &[String]) -> bool {
@@ -133,7 +137,7 @@ mod app {
             return false;
         }
         let flag = |name: &str| argv.iter().find_map(|a| a.strip_prefix(name));
-        if let Some(id) = flag("--tray=") {
+        if let Some(id) = flag("--icono=") {
             let (app, id) = (app.clone(), id.to_string());
             let _ = app
                 .clone()
@@ -150,48 +154,56 @@ mod app {
     }
 
     fn config_path(app: &AppHandle) -> Option<PathBuf> {
-        match std::env::var_os(CONFIG_ENV) {
+        match zapdos_core::debug_env(CONFIG_ENV) {
             Some(path) => Some(path.into()),
             None => Some(app.path().app_config_dir().ok()?.join("commands.toml")),
         }
     }
 
-    /// Carga `commands.toml` y lo relee cada `CONFIG_POLL`: un cambio válido sustituye los
-    /// atajos; uno inválido se avisa y se sigue con la última configuración válida.
+    /// Pide una recarga al hilo del watcher (el menú «Recargar configuración»): el hilo
+    /// principal nunca lee el archivo ni registra atajos esperándose a sí mismo.
+    struct ReloadRequest(mpsc::Sender<()>);
+
+    pub fn request_reload(app: &AppHandle) {
+        if let Some(r) = app.try_state::<ReloadRequest>() {
+            let _ = r.0.send(());
+        }
+    }
+
+    /// La última configuración válida, si hay carpeta de configuración.
+    pub fn current_config(app: &AppHandle) -> Option<Arc<Config>> {
+        app.try_state::<ConfigHandle>()?.current()
+    }
+
+    /// Carga `commands.toml` en un hilo propio y lo relee cada `CONFIG_POLL` o al pedirlo:
+    /// un cambio válido sustituye los atajos; uno inválido se avisa y se sigue con la última
+    /// configuración válida.
     fn watch_config(app: &AppHandle) {
         let Some(path) = config_path(app) else {
             return notify(app, "No se encontró la carpeta de configuración");
         };
         eprintln!("zapdos: configuración {}", path.display());
-        let live = Arc::new(Mutex::new(LiveConfig::new(path)));
-        app.manage(live.clone());
-        reload(app, &mut live.lock().unwrap());
+        app.manage(ConfigHandle::new(path));
+        let (tx, requests) = mpsc::channel();
+        app.manage(ReloadRequest(tx));
         let app = app.clone();
         // ponytail: sondeo del contenido cada segundo en vez de FSEvents; basta para un
         // archivo pequeño editado a mano.
         std::thread::spawn(move || {
             loop {
-                std::thread::sleep(CONFIG_POLL);
-                reload(&app, &mut live.lock().unwrap());
+                reload(&app);
+                let _ = requests.recv_timeout(CONFIG_POLL);
             }
         });
     }
 
-    pub fn reload(app: &AppHandle, live: &mut LiveConfig) {
-        match live.poll() {
-            Ok(false) => {}
-            Ok(true) => {
-                let config = live.current.clone().expect("recién cargada");
-                status_icon::loaded(app, &config);
-                if !status_icon::paused(app) && !recorder::recording() {
-                    let _ = app.global_shortcut().unregister_all();
-                    register_commands(app, config);
-                }
-                eprintln!("zapdos: configuración cargada");
-                let _ = app.emit(CONFIG_RELOADED, ());
-            }
+    fn reload(app: &AppHandle) {
+        let config = app.state::<ConfigHandle>();
+        match config.reload() {
+            Ok(None) => {}
+            Ok(Some(c)) => applied(app, &c),
             Err(e) => {
-                let kept = if live.current.is_some() {
+                let kept = if config.current().is_some() {
                     "se mantiene la configuración anterior"
                 } else {
                     "sin configuración"
@@ -200,6 +212,30 @@ mod app {
                 let _ = app.emit(CONFIG_INVALID, e.to_string());
                 notify(app, &e.to_string());
             }
+        }
+    }
+
+    /// Una configuración válida recién cargada: icono, atajos y Ajustes.
+    pub fn applied(app: &AppHandle, config: &Arc<Config>) {
+        status_icon::loaded(app, config);
+        rearm_shortcuts(app);
+        eprintln!("zapdos: configuración cargada");
+        let _ = app.emit(CONFIG_RELOADED, ());
+    }
+
+    /// Saliendo: ningún atajo vuelve a registrarse.
+    pub static QUITTING: AtomicBool = AtomicBool::new(false);
+
+    /// El único sitio que toca el registro de atajos: los suelta todos y, salvo en pausa,
+    /// grabando o saliendo, registra el launcher y los comandos de la config vigente.
+    /// El plugin despacha al hilo principal: no se llama con ningún lock de config tomado.
+    pub fn rearm_shortcuts(app: &AppHandle) {
+        let _ = app.global_shortcut().unregister_all();
+        if QUITTING.load(Ordering::Relaxed) || status_icon::paused(app) || recorder::recording() {
+            return;
+        }
+        if let Some(config) = current_config(app) {
+            register_commands(app, config);
         }
     }
 
@@ -220,7 +256,7 @@ mod app {
             })
     }
 
-    /// Registra el atajo del launcher y el de cada comando de `config`.
+    /// Registra el atajo del launcher y el de cada comando de `config` (desde `rearm_shortcuts`).
     fn register_commands(app: &AppHandle, config: Arc<Config>) {
         GATE.reset();
         launcher::register(app, config.clone());
@@ -249,12 +285,12 @@ mod app {
     /// Reabre la vista de resultado si hay una Invocación pendiente o en vuelo; `false` si no.
     /// Captura antes de mostrar: Enter pegará en la app activa en este momento.
     fn reopen(app: &AppHandle) -> bool {
-        let live = app.state::<Live>();
-        if !live.is_live() {
+        let in_flight = app.state::<InFlight>();
+        if !in_flight.is_live() {
             return false;
         }
         if let Some(d) = MacOs.capture().filter(|d| !is_own(d)) {
-            live.send(Action::Retarget(d));
+            in_flight.send(Action::Retarget(d));
         }
         REOPENED.store(true, Ordering::Relaxed);
         eprintln!("zapdos: resultado reabierto");
@@ -289,7 +325,7 @@ mod app {
         app: &AppHandle,
         run: impl FnOnce(&AppHandle, Ticket) + Send + 'static,
     ) -> bool {
-        let Some(ticket) = app.state::<Live>().begin() else {
+        let Some(ticket) = app.state::<InFlight>().begin() else {
             eprintln!("zapdos: atajo ignorado: hay un stream en vuelo");
             notify(app, "Ya hay una invocación en curso");
             return false;
@@ -297,14 +333,14 @@ mod app {
         REOPENED.store(false, Ordering::Relaxed);
         let app = app.clone();
         std::thread::spawn(move || {
-            let live = app.state::<Live>();
+            let in_flight = app.state::<InFlight>();
             // La anterior termina de restaurar el clipboard antes de capturar.
-            let _turn = live.turn();
+            let _turn = in_flight.turn();
             yield_focus(&app);
             let id = ticket.id;
             run(&app, ticket);
-            live.end(id);
-            status_icon::update(&app, |m| m.running = None);
+            in_flight.end(id);
+            status_icon::update(&app, |m| m.stream_finished());
         });
         true
     }
@@ -317,20 +353,25 @@ mod app {
         if spawn_invocation(app, move |app, ticket| {
             run_invocation(app, &config.commands[index], &config, ticket)
         }) {
-            status_icon::update(app, |m| m.used(&id, &title));
+            status_icon::update(app, |m| m.push_recent(&id, &title));
         }
     }
 
     fn run_invocation(app: &AppHandle, command: &Command, config: &Config, ticket: Ticket) {
-        // La key se lee antes de capturar: el diálogo del llavero robaría el foco al destino.
+        let window = app.get_webview_window("main").expect("ventana main");
+        // Se captura antes de leer la key: el diálogo del llavero nunca es el destino.
+        let ports = ports();
+        let launch = match Launch::begin(&ports) {
+            Ok(launch) => launch,
+            Err(r) => return report(app, &window, &r),
+        };
         let llm = match llm_for(app, command, config) {
             Ok(llm) => llm,
             Err(e) => {
                 eprintln!("zapdos: {e}");
-                return notify(app, &e);
+                return notify(app, &e); // soltar `launch` restaura el clipboard
             }
         };
-        let window = app.get_webview_window("main").expect("ventana main");
         let mut ui = WindowUi {
             app: app.clone(),
             window: window.clone(),
@@ -339,7 +380,7 @@ mod app {
             actions: ticket.actions,
         };
         let delay = settings::get(app).restore_delay();
-        let r = invoke(&ports(), command, &*llm, &ticket.cancel, delay, &mut ui);
+        let r = launch.run(command, None, &*llm, &ticket.cancel, delay, &mut ui);
         report(app, &window, &r);
     }
 
@@ -348,7 +389,8 @@ mod app {
         eprintln!("zapdos: {report}");
         match &report.outcome {
             Outcome::NoInput => notify(app, "No hay texto seleccionado"),
-            Outcome::Copied | Outcome::CopiedFocusLost => {
+            Outcome::Protected => notify(app, PROTECTED),
+            Outcome::Copied | Outcome::CopiedFocusLost | Outcome::CopiedModifiersHeld => {
                 notify(app, "Resultado copiado al portapapeles")
             }
             Outcome::InputCopied => notify(app, "Entrada copiada al portapapeles"),
@@ -392,7 +434,7 @@ mod app {
         fn show(&mut self) {
             self.streaming.store(true, Ordering::Relaxed);
             let title = self.title.clone();
-            status_icon::update(&self.app, move |m| m.stream(&title, true));
+            status_icon::update(&self.app, move |m| m.stream_started(&title));
             let _ = self.window.emit("invocation://start", &self.title);
             present(&self.window);
         }
@@ -404,8 +446,7 @@ mod app {
         fn decide(&mut self) -> Action {
             // Ya no está en vuelo: un atajo de comando descarta este resultado pendiente.
             self.streaming.store(false, Ordering::Relaxed);
-            let title = self.title.clone();
-            status_icon::update(&self.app, move |m| m.stream(&title, false));
+            status_icon::update(&self.app, |m| m.stream_finished());
             let _ = self.window.emit("invocation://done", ());
             eprintln!("zapdos: resultado listo");
             // Los comandos `primary`/`cancel` ya ocultaron la ventana.
@@ -456,18 +497,18 @@ mod app {
 
     /// Enter: la acción primaria. La ventana se oculta antes de devolver el foco al destino.
     #[tauri::command]
-    fn primary(app: AppHandle, live: tauri::State<Live>) {
+    fn primary(app: AppHandle, in_flight: tauri::State<InFlight>) {
         hide(&app);
-        live.send(Action::Primary);
+        in_flight.send(Action::Primary);
     }
 
     /// Esc: cancela el stream o descarta el resultado sin tocar nada. Sobre un resultado
     /// pendiente reabierto, vuelve a la búsqueda.
     #[tauri::command]
-    fn cancel(app: AppHandle, live: tauri::State<Live>) {
+    fn cancel(app: AppHandle, in_flight: tauri::State<InFlight>) {
         hide(&app);
-        let pending = REOPENED.swap(false, Ordering::Relaxed) && !live.is_streaming();
-        live.send(Action::Cancel);
+        let pending = REOPENED.swap(false, Ordering::Relaxed) && !in_flight.is_streaming();
+        in_flight.send(Action::Cancel);
         if pending {
             launcher::open(&app);
         }
@@ -475,7 +516,7 @@ mod app {
 
     /// Menú de acciones (⌘K). Retry deja la ventana abierta con el nuevo stream.
     #[tauri::command]
-    fn menu(app: AppHandle, live: tauri::State<Live>, action: &str) -> Result<(), String> {
+    fn menu(app: AppHandle, in_flight: tauri::State<InFlight>, action: &str) -> Result<(), String> {
         let action = match action {
             "paste" => Action::Paste,
             "copy_response" => Action::CopyResponse,
@@ -487,7 +528,7 @@ mod app {
         if action != Action::Retry {
             hide(&app);
         }
-        live.send(action);
+        in_flight.send(action);
         Ok(())
     }
 

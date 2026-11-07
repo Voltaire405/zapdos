@@ -132,7 +132,7 @@ pnpm --dir app/ui install
 codesign --force --deep --sign "Zapdos Dev" target/debug/bundle/macos/Zapdos.app
 ```
 
-`commands.toml` se lee de `~/Library/Application Support/com.voltaire405.zapdos/commands.toml` (el `app_config_dir` de Tauri). Para pruebas, la variable `ZAPDOS_CONFIG` da otra ruta. Los atajos van en cada `[[command]]` (`hotkey = "Ctrl+Alt+U"`, sintaxis de `tauri-plugin-global-shortcut`); un atajo inválido se informa en el log y se omite.
+`commands.toml` se lee de `~/Library/Application Support/com.voltaire405.zapdos/commands.toml` (el `app_config_dir` de Tauri). Para pruebas, la variable `ZAPDOS_CONFIG` da otra ruta (solo en builds de depuración; la release lee siempre `app_config_dir`). Los atajos van en cada `[[command]]` (`hotkey = "Ctrl+Alt+U"`, sintaxis de `tauri-plugin-global-shortcut`); un atajo inválido se informa en el log y se omite.
 
 ```sh
 open --env ZAPDOS_CONFIG=$PWD/commands.toml --stdout /tmp/zapdos.log --stderr /tmp/zapdos.log \
@@ -147,7 +147,7 @@ E2E automático contra Anthropic (`claude-haiku-5-5`, sin `temperature`), conduc
 
 Comprueba: activación Accessory (sin Dock ni ⌘Tab), instancia única, atajo → vista de resultado con foco → Return pega y el clipboard queda idéntico, `output = "copy"` → Return copia sin tocar el documento, y Esc durante el stream no pega nada y deja el clipboard idéntico. Ticket 11: ⌘K → Copy Response copia sin tocar el documento; clic fuera durante el stream oculta la ventana, un atajo de comando en vuelo se ignora y el atajo del launcher reabre el resultado, que Return pega en Script Editor (la app activa al reabrir, con Automatización concedida); un comando con un resultado pendiente lo descarta. Resumen en `target/e2e2/resultado.md` y log de la app en `target/e2e2/app.log`.
 
-«Con foco» significa que el panel es la ventana clave (ticket 17): la app al frente sigue siendo la de origen, y el script lo lee de la línea de depuración `zapdos: ventana key=true app_activa=false` del log. Sin teclas ni key (sirve desde una shell de agente): `./scripts/e2e-fase2.sh --panel` abre y cierra el launcher con el hook `--tray=launcher` y comprueba `key=true`, que no se oculta por pérdida de foco y que TextEdit sigue al frente; después abre Ajustes (`--tray=settings`) y comprueba `zapdos: ajustes key=true`.
+«Con foco» significa que el panel es la ventana clave (ticket 17): la app al frente sigue siendo la de origen, y el script lo lee de la línea de depuración `zapdos: ventana key=true app_activa=false` del log. Sin teclas ni key (sirve desde una shell de agente): `./scripts/e2e-fase2.sh --panel` abre y cierra el launcher con el hook `--icono=launcher` y comprueba `key=true`, que no se oculta por pérdida de foco y que TextEdit sigue al frente; después abre Ajustes (`--icono=settings`) y comprueba `zapdos: ajustes key=true`; la cierra como Esc/⌘W (`--settings=close`, que solo la oculta) y al reabrirla sigue siendo clave sin crear otra ventana.
 
 Pasos manuales, una sola vez:
 
@@ -165,13 +165,13 @@ E2E automático, sin red ni teclado ni permisos:
 ./scripts/e2e-icono.sh            # SKIP_BUILD=1 reutiliza el .app compilado
 ```
 
-En depuración, cada cambio del icono escribe en el log `zapdos: tray estado=… visible=… tooltip=«…» menu=…`, y `Zapdos.app/Contents/MacOS/zapdos --tray=<id>` pulsa un ítem del menú en la instancia en marcha (`pause`, `reload`, `recent:<id>`, `cancel`, `quit`…). El script comprueba: los iconos de estado (logo en color, 18/36 px, un dibujo por estado), el icono en ≤ 1 s, el atajo real en tooltip y menú, pausar y reanudar los atajos, `attention` con «Error en commands.toml (línea N)» sin perder los atajos válidos, `[tray] visible = false` salvo en `attention`, un comando lanzado desde el menú (`running` → `idle` y en recientes), «Iniciar con la sesión» (crea y borra el LaunchAgent) y Salir. Resumen en `target/e2e-icono/resultado.md`.
+En depuración, cada cambio del icono escribe en el log `zapdos: icono estado=… visible=… tooltip=«…» menu=…`, y `Zapdos.app/Contents/MacOS/zapdos --icono=<id>` pulsa un ítem del menú en la instancia en marcha (`pause`, `reload`, `recent:<id>`, `cancel`, `quit`…). El script comprueba: los iconos de estado (el rayo como template image, 18/36 px, un dibujo por estado), el icono en ≤ 1 s, el atajo real en tooltip y menú, pausar y reanudar los atajos, `attention` con «Error en commands.toml (línea N)» sin perder los atajos válidos, `[tray] visible = false` salvo en `attention`, un comando lanzado desde el menú (`running` → `idle` y en recientes), «Iniciar con la sesión» (crea y borra el LaunchAgent), los interruptores de Ajustes → General (`--settings=visible:<0|1>` escribe `[tray] visible` y respeta `attention`; `--settings=autostart:<0|1>` queda sincronizado con el menú) y Salir. Resumen en `target/e2e-icono/resultado.md`.
 
-Los iconos se regeneran con `python3 scripts/iconos-estado.py` (Pillow).
+Los iconos se regeneran con `python3 scripts/iconos-estado.py` (Pillow), que también deja la lámina de revisión `target/capturas/iconos-estado.png` (los cuatro estados sobre una barra clara y otra oscura).
 
 ## Tema grafito (ticket 18)
 
-`./scripts/capturas.sh` (SKIP_BUILD=1 reutiliza el .app) guarda en `target/capturas/` el launcher sobre un fondo claro y otro oscuro, la vista de resultado (proveedor local falso), Ajustes y el icono de estado en sus cuatro estados. Necesita permiso de Grabación de pantalla para la terminal y Accesibilidad para System Events. El contraste AA de la paleta lo comprueba `pnpm test` (`theme.test.ts`); `iconos-estado.py` termina comprobando tamaños, color y un dibujo por estado.
+`./scripts/capturas.sh` (SKIP_BUILD=1 reutiliza el .app) guarda en `target/capturas/` el launcher sobre un fondo claro y otro oscuro, la vista de resultado (proveedor local falso), Ajustes y el icono de estado en sus cuatro estados. Necesita permiso de Grabación de pantalla para la terminal y Accesibilidad para System Events. El contraste AA de la paleta lo comprueba `pnpm test` (`theme.test.ts`); `iconos-estado.py` termina comprobando tamaños, que son monocromos (template) y un dibujo por estado.
 
 Manual (sin script):
 

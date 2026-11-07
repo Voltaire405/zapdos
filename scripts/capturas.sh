@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Capturas del tema (ticket 18) para revisión, sin teclas: el launcher sobre un fondo claro y
 # otro oscuro, la vista de resultado (proveedor local falso), Ajustes y el icono de estado en
-# sus cuatro estados. Salen en target/capturas/. Usa los hooks de depuración (`--tray=`,
+# sus cuatro estados. Salen en target/capturas/. Usa los hooks de depuración (`--icono=`,
 # `--settings=`). Requiere permiso de Grabación de pantalla para la terminal, Pillow, y
 # Accesibilidad (System Events) para situar el icono en la barra de menús.
 #
@@ -98,6 +98,7 @@ say "Arrancando Zapdos"
 stop_app; : > "$LOG"; valid
 open --env "ZAPDOS_CONFIG=$TOML" --stdout "$LOG" --stderr "$LOG" "$APP"
 wait_until 15 grep -q "zapdos: residente" "$LOG" || { cat "$LOG"; exit 1; }
+wait_until 10 grep -q "configuración cargada" "$LOG" || { cat "$LOG"; exit 1; }   # hilo del watcher
 
 # Rectángulo «x,y,w,h» de la ventana de Zapdos de ese tamaño (CGWindowList, sin permisos).
 bounds() { # ancho
@@ -128,17 +129,17 @@ im.save(sys.argv[2])" "$fondo" "$OUT/fondo-$fondo.png"
   open -a Preview "$OUT/fondo-$fondo.png"; sleep 1.5
   osa 'tell application "Preview" to set bounds of front window to {0, 0, 1920, 1080}' >/dev/null 2>&1 || true
   sleep 0.5
-  z --tray=launcher; sleep 1
+  z --icono=launcher; sleep 1
   shot "launcher-${fondo}" 680
-  z --tray=launcher; sleep 0.5
+  z --icono=launcher; sleep 0.5
   osa 'tell application "Preview" to close front window' >/dev/null 2>&1 || true
 done
 
 say "Vista de resultado"
 printf 'Un texto largo que resumir.' | pbcopy
-z --tray=recent:resumir; sleep 2
+z --icono=recent:resumir; sleep 2
 shot resultado 680
-z --tray=cancel; sleep 0.5
+z --icono=cancel; sleep 0.5
 
 say "Ajustes"
 z --settings=open; sleep 1.5
@@ -153,7 +154,7 @@ icon() { # nombre
 }
 icon idle
 nc -l "$STALL_PORT" >/dev/null 2>&1 & stall=$!; disown "$stall"
-sleep 0.3; z --tray=recent:lento; icon running; z --tray=cancel
-z --tray=pause; icon paused; z --tray=pause
-printf '[launcher]\nhotkey = "Alt+Space"\nvisible = sí\n' > "$TOML"; z --tray=reload; icon attention
-valid; z --tray=reload
+sleep 0.3; z --icono=recent:lento; icon running; z --icono=cancel
+z --icono=pause; icon paused; z --icono=pause
+printf '[launcher]\nhotkey = "Alt+Space"\nvisible = sí\n' > "$TOML"; z --icono=reload; icon attention
+valid; z --icono=reload

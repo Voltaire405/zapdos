@@ -7,7 +7,14 @@ import { Shortcuts } from "./Shortcuts";
 type Provider = { id: string; kind: string; base_url: string; requires_key: boolean; has_key: boolean };
 type Timings = { restore_delay_ms: number; connect_s: number; idle_s: number };
 /** Lo que manda Rust: de cada key solo si existe, nunca su valor. */
-type View = { providers: Provider[]; config_path: string; settings: Timings; trusted: boolean };
+type View = {
+  providers: Provider[];
+  config_path: string;
+  settings: Timings;
+  trusted: boolean;
+  visible: boolean;
+  autostart: boolean;
+};
 
 const scrollTo = (section: string) => section && document.getElementById(section)?.scrollIntoView();
 
@@ -43,6 +50,7 @@ export function Settings() {
   const [view, setView] = useState<View>();
   const [t, setT] = useState<Timings>();
   const [saved, setSaved] = useState("");
+  const [generalMsg, setGeneralMsg] = useState("");
   const reload = useCallback(() => {
     invoke<View>("settings_state").then((v) => (setView(v), setT(v.settings)));
   }, []);
@@ -67,10 +75,28 @@ export function Settings() {
   const saveTimings = () =>
     invoke<Timings>("save_settings", { settings: t }).then((s) => (setT(s), setSaved("Guardado: se aplica a la siguiente invocación")));
 
+  // Se aplican al instante; el estado mostrado es siempre el que devuelve Rust.
+  const setVisible = (visible: boolean) =>
+    invoke("set_menu_bar_visible", { visible }).then(() => (setGeneralMsg(""), reload()), (e) => setGeneralMsg(String(e)));
+  const setAutostart = (on: boolean) => invoke("set_autostart", { on }).then(reload);
+
   return (
     <div className="settings">
       {/* Sin barra de título visible: esta franja arrastra la ventana. */}
       <div className="titlebar" data-tauri-drag-region />
+      <section id="general">
+        <h2>General</h2>
+        <label className="toggle">
+          Mostrar en la barra de menús
+          <input type="checkbox" checked={view.visible} onChange={(e) => setVisible(e.target.checked)} />
+        </label>
+        <p className="meta">Con un aviso pendiente, el icono se muestra igualmente.</p>
+        <label className="toggle">
+          Iniciar con la sesión
+          <input type="checkbox" checked={view.autostart} onChange={(e) => setAutostart(e.target.checked)} />
+        </label>
+        {generalMsg && <p className="meta">{generalMsg}</p>}
+      </section>
       <section id="permisos">
         <h2>Permiso de Accesibilidad</h2>
         {view.trusted ? (

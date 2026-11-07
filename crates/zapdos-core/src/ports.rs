@@ -15,6 +15,8 @@ pub trait FocusTracker {
     fn capture(&self) -> Option<Destination>;
     /// Devuelve el foco al destino (activa su app).
     fn restore(&self, destination: &Destination) -> bool;
+    /// La entrada segura del SO está activa (campo de contraseña, diálogo de credenciales).
+    fn secure_input(&self) -> bool;
 }
 
 pub trait SelectionReader {

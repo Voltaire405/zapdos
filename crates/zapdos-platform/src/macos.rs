@@ -44,6 +44,16 @@ impl FocusTracker for MacOs {
         })
     }
 
+    fn secure_input(&self) -> bool {
+        #[link(name = "Carbon", kind = "framework")]
+        unsafe extern "C" {
+            // `Boolean` de MacTypes: `unsigned char`.
+            fn IsSecureEventInputEnabled() -> u8;
+        }
+        // SAFETY: sin argumentos ni estado; solo consulta el modo de entrada segura.
+        unsafe { IsSecureEventInputEnabled() != 0 }
+    }
+
     fn restore(&self, destination: &Destination) -> bool {
         // El panel no activante deja el destino al frente: esto solo confirma (ADR-0001).
         NSRunningApplication::runningApplicationWithProcessIdentifier(destination.pid)

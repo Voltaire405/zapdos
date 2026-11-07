@@ -2,10 +2,10 @@
 //! elegido sigue en la misma ventana como vista de resultado.
 
 use super::{
-    WindowUi, config_path, hide, llm_for, notify, on_press, present, reopen, report,
-    spawn_invocation,
+    WindowUi, config_path, current_config, hide, llm_for, notify, on_press, present, reopen,
+    report, spawn_invocation,
 };
-use crate::tray::symbols;
+use crate::hotkey::symbols;
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, mpsc};
@@ -13,19 +13,15 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::Shortcut;
 use zapdos_core::config::{Config, Inputs, Source};
+use zapdos_core::in_flight::Ticket;
 use zapdos_core::invocation::{Launch, Outcome};
 use zapdos_core::launcher::{Recents, RowState, context, rank, row_state};
-use zapdos_core::live::Ticket;
 use zapdos_platform::macos::{app_name, ports};
 
 /// El launcher abierto: lo que necesita la búsqueda y el canal por el que llega la elección
 /// (`None` = cerrar sin ejecutar).
 #[derive(Default)]
 pub struct Picking(Mutex<Option<Picker>>);
-
-/// La configuración del atajo, para abrir el launcher sin pulsarlo (Esc sobre un pendiente).
-#[derive(Default)]
-pub struct Loaded(Mutex<Option<Arc<Config>>>);
 
 struct Picker {
     config: Arc<Config>,
@@ -56,7 +52,6 @@ struct Opened {
 
 /// Registra el atajo de `[launcher]` (`hotkey_macos` manda sobre `hotkey`).
 pub fn register(app: &AppHandle, config: Arc<Config>) {
-    *app.state::<Loaded>().0.lock().unwrap() = Some(config.clone());
     let hotkey = config.launcher.effective_hotkey().to_string();
     let shortcut = match hotkey.parse::<Shortcut>() {
         Ok(s) => s,
@@ -86,8 +81,7 @@ pub fn toggle(app: &AppHandle, config: Arc<Config>, pressed: Instant) {
 
 /// Abre el launcher (Esc sobre un resultado pendiente reabierto).
 pub fn open(app: &AppHandle) {
-    let config = app.state::<Loaded>().0.lock().unwrap().clone();
-    if let Some(config) = config {
+    if let Some(config) = current_config(app) {
         start(app, config, Instant::now());
     }
 }
@@ -103,7 +97,13 @@ fn pick_and_run(app: &AppHandle, config: Arc<Config>, ticket: Ticket, pressed: I
     let ports = ports();
     let launch = match Launch::begin(&ports) {
         Ok(launch) => launch,
-        Err(r) => return eprintln!("zapdos: launcher sin destino: {r}"),
+        Err(r) => {
+            eprintln!("zapdos: launcher sin destino: {r}");
+            if r.outcome == Outcome::Protected {
+                notify(app, super::PROTECTED);
+            }
+            return;
+        }
     };
     let window = app.get_webview_window("main").expect("ventana main");
     let recents = recents_path(app)
@@ -167,7 +167,7 @@ fn pick_and_run(app: &AppHandle, config: Arc<Config>, ticket: Ticket, pressed: I
         streaming: ticket.streaming,
         actions: ticket.actions,
     };
-    super::status_icon::update(app, |m| m.used(&id, &command.title));
+    super::status_icon::update(app, |m| m.push_recent(&id, &command.title));
     let delay = super::settings::get(app).restore_delay();
     let r = launch.run(command, argument, &*llm, &ticket.cancel, delay, &mut ui);
     if r.outcome == Outcome::NoInput {

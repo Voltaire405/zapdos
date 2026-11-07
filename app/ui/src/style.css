@@ -217,6 +217,9 @@ pre {
 .settings label input {
   width: 90px;
 }
+.settings label.toggle input {
+  width: auto;
+}
 .recorder {
   min-width: 140px;
 }
