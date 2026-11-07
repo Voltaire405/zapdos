@@ -22,6 +22,7 @@ mod app {
 
     mod launcher;
     mod recorder;
+    mod settings;
     mod status_icon;
 
     use std::path::PathBuf;
@@ -34,12 +35,11 @@ mod app {
     use tauri_plugin_notification::NotificationExt;
     use zapdos_core::config::{Command, Config, LiveConfig};
     use zapdos_core::live::Live;
-    use zapdos_core::llm::{LlmProvider, connect};
+    use zapdos_core::llm::{LlmProvider, connect_with};
     use zapdos_core::log::{MAX_LOG_BYTES, RotatingLog};
-    use zapdos_core::ports::{Destination, FocusTracker, Permissions};
+    use zapdos_core::ports::{Destination, FocusTracker};
     use zapdos_core::spike::{
-        Action, FOCUS_POLL, FOCUS_TIMEOUT, Outcome, Ports, RESTORE_DELAY, Report, StrategyCache,
-        Ui, invoke,
+        Action, FOCUS_POLL, FOCUS_TIMEOUT, Outcome, Ports, Report, StrategyCache, Ui, invoke,
     };
     use zapdos_platform::macos::{MacOs, float_over_fullscreen};
 
@@ -68,6 +68,11 @@ mod app {
                         .clone()
                         .run_on_main_thread(move || status_icon::on_menu(&app, &id));
                     return;
+                }
+                // `zapdos --settings=<orden>` conduce Ajustes (ver `settings::debug`).
+                let order = argv.iter().find_map(|a| a.strip_prefix("--settings="));
+                if let (true, Some(order)) = (cfg!(debug_assertions), order) {
+                    return settings::debug(app, order);
                 }
                 // Solo en depuración: `zapdos --hotkey=<launcher|id>:<atajo>` guarda un atajo
                 // como el grabador (e2e).
@@ -100,7 +105,13 @@ mod app {
                 launcher::search,
                 launcher::launch,
                 launcher::close_launcher,
-                launcher::open_settings,
+                settings::open_settings,
+                settings::settings_state,
+                settings::save_key,
+                settings::test_key,
+                settings::save_settings,
+                settings::open_config,
+                settings::open_accessibility,
                 recorder::hotkeys,
                 recorder::save_hotkey,
                 recorder::record,
@@ -125,13 +136,10 @@ mod app {
                     }
                 });
                 status_icon::install(app.handle())?;
-                if MacOs.accessibility_trusted(true) {
-                    eprintln!("zapdos: permiso de Accesibilidad concedido");
-                } else {
-                    eprintln!("zapdos: falta el permiso de Accesibilidad");
-                }
+                settings::load(app.handle());
                 status_icon::listen_config(app.handle()); // antes de la carga inicial
                 watch_config(app.handle());
+                settings::watch_permission(app.handle()); // sin permiso: onboarding
                 eprintln!("zapdos: residente");
                 Ok(())
             })
@@ -304,7 +312,7 @@ mod app {
         actions: mpsc::Receiver<Action>,
     ) {
         // La key se lee antes de capturar: el diálogo del llavero robaría el foco al destino.
-        let llm = match llm_for(command, config) {
+        let llm = match llm_for(app, command, config) {
             Ok(llm) => llm,
             Err(e) => {
                 eprintln!("zapdos: {e}");
@@ -326,7 +334,8 @@ mod app {
             keyboard: &MacOs,
             cache: &CACHE,
         };
-        let r = invoke(&ports, command, &*llm, &cancel, RESTORE_DELAY, &mut ui);
+        let delay = settings::get(app).restore_delay();
+        let r = invoke(&ports, command, &*llm, &cancel, delay, &mut ui);
         report(app, &window, &r);
     }
 
@@ -351,7 +360,9 @@ mod app {
     }
 
     /// Conecta con el proveedor del comando, con la key del llavero si la pide.
+    /// Los timeouts son los de Ajustes en este momento.
     fn llm_for(
+        app: &AppHandle,
         command: &Command,
         config: &Config,
     ) -> Result<Box<dyn LlmProvider + Send + Sync>, String> {
@@ -359,15 +370,9 @@ mod app {
             .provider(command.provider.get_ref())
             .expect("validado al cargar");
         let id = provider.id.get_ref();
-        let key = match provider.requires_key {
-            false => None,
-            true => match keyring::Entry::new("zapdos", id).and_then(|e| e.get_password()) {
-                Ok(key) => Some(key),
-                Err(keyring::Error::NoEntry) => None,
-                Err(e) => return Err(format!("no se pudo leer la key de `{id}`: {e}")),
-            },
-        };
-        connect(provider, key).map_err(|e| format!("{e} (llavero: service zapdos, account {id})"))
+        let key = settings::read_key(provider)?;
+        connect_with(provider, key, settings::get(app).timeouts())
+            .map_err(|e| format!("{e} (llavero: service zapdos, account {id})"))
     }
 
     /// La vista de resultado de la ventana precreada.

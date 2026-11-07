@@ -5725,6 +5725,7 @@ name = "zapdos"
 version = "0.1.0"
 dependencies = [
  "keyring",
+ "keyring-core",
  "serde",
  "serde_json",
  "tauri",

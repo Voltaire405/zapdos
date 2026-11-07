@@ -4,9 +4,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 // Sin HTML crudo: el resultado del LLM no puede inyectar marcado en un WebView con IPC.
 import Markdown from "react-markdown";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Launcher } from "./Launcher";
-import { Shortcuts } from "./Shortcuts";
+import { Settings } from "./Settings";
 import "./style.css";
 
 type Phase = "streaming" | "done" | "error";
@@ -156,13 +155,6 @@ function Root() {
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    {/* ponytail: Ajustes mínimo con solo «Atajos»; el ticket 13 trae la ventana completa. */}
-    {getCurrentWindow().label === "settings" ? (
-      <main className="settings">
-        <Shortcuts />
-      </main>
-    ) : (
-      <Root />
-    )}
+    {location.hash.startsWith("#settings") ? <Settings /> : <Root />}
   </StrictMode>,
 );

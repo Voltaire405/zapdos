@@ -186,9 +186,29 @@ Con la app en marcha, añade un `[[command]]` con atajo a `commands.toml` (apare
 
 Caché de estrategia: cubierta con fakes (`cargo test -p zapdos-core estrategia`). Manual: selecciona texto en VS Code y lanza un comando dos veces; la segunda línea `app=com.microsoft.VSCode` no tiene etapa `ax:` y termina en `cache=copia_simulada`, con `captura_ms` menor.
 
+## Fase 2 — Ajustes: keys, tiempos y permiso (ticket 13)
+
+Ajustes se abre con ⌘, en el launcher o con «Ajustes…» en el menú del icono. Secciones: permiso de Accesibilidad, proveedores (guardar y probar la key), atajos (ticket 14), `commands.toml` con «Abrir en editor» y tiempos (restauración del clipboard, timeout de conexión y de inactividad). Los tiempos se guardan en `settings.json`, junto a `commands.toml`, y se aplican desde la siguiente Invocación, sin reiniciar. «Probar» hace `GET {base_url}/models` con la key del llavero (no gasta tokens) y muestra el mismo error corto que una Invocación.
+
+El WebView manda la key para guardarla, pero solo recibe si existe (`has_key`), y saber si existe no lee el valor, así que no abre el diálogo del llavero.
+
+Lo comprueba `./scripts/e2e-icono.sh`, que funciona desde el shell del agente:
+
+- **Key:** guarda una key FALSA con `zapdos --settings=save_key:e2e-fake:<key>` y comprueba que queda en el llavero. Los payloads que pide el WebView (`ajustes payload=…` en el log de depuración) pasan de `has_key:false` a `has_key:true` y ni ellos ni los logs contienen la key. La entrada se borra al terminar.
+- **Probar:** la prueba contra un servidor local devuelve `key inválida (401)`, y el servidor recibió la key del llavero.
+- **Tiempos:** con un idle de 1 s guardado en caliente, la misma prueba da `tiempo agotado` en ~1 s.
+- **Permiso:** en depuración, `ZAPDOS_AX_FILE` sustituye a `AXIsProcessTrusted` (`1` concedido, `0` revocado). Con `0`, el icono pasa a `attention` en ≤ 5 s (sondeo cada 2 s), y al arrancar con `0` se abre Ajustes en la sección Permisos. El botón abre *Privacidad y seguridad → Accesibilidad*.
+
+Manual (sin script):
+
+- Revocar de verdad el permiso de Zapdos en Ajustes del Sistema con la app abierta: el icono pasa a `attention` en ≤ 5 s.
+- «Probar» con las keys reales: la primera lectura de una key guardada con `security` abre el diálogo del llavero.
+- ⌘, desde el launcher.
+- Un retardo de restauración editado se nota en la siguiente Invocación.
+
 ## Fase 2 — grabador de atajos (ticket 14)
 
-Va dentro de `./scripts/e2e-icono.sh` (sin teclado, red ni permisos). En depuración, `zapdos --hotkey=<launcher|id>:<atajo>` guarda un atajo en la instancia en marcha por el mismo camino que el grabador, y `ZAPDOS_SYMBOLIC_HOTKEYS=<json>` sustituye los atajos del sistema (`com.apple.symbolichotkeys`) por un fixture: el script nunca toca los ajustes reales. Comprueba: el atajo nuevo se aplica al instante y se registra una sola vez (el watcher no lo repite), `commands.toml` conserva comentarios (también el de línea), sin modificador / ⌘Q / duplicado se rechazan sin escribir, ⌃⌥Space ocupado por el sistema revierte con el motivo y pone el icono en `attention` («Atajo ⌃⌥Space en uso por otra app»), ⌘Space con Spotlight activo pide la guía y sin Spotlight se registra, y un arranque con el atajo del launcher en conflicto abre Ajustes con el grabador enfocado.
+Va dentro de `./scripts/e2e-icono.sh` (sin teclado, red ni permisos). En depuración, `zapdos --hotkey=<launcher|id>:<atajo>` guarda un atajo en la instancia en marcha por el mismo camino que el grabador, y `ZAPDOS_SYMBOLIC_HOTKEYS=<json>` sustituye los atajos del sistema (`com.apple.symbolichotkeys`) por un fixture: el script nunca toca los ajustes reales. Comprueba: el atajo nuevo se aplica al instante y se registra una sola vez (el watcher no lo repite), `commands.toml` conserva comentarios (también el de línea), sin modificador / ⌘Q / duplicado se rechazan sin escribir, ⌃⌥Space ocupado por el sistema revierte con el motivo y pone el icono en `attention` («Atajo ⌃⌥Space en uso por otra app»), ⌘Space con Spotlight activo pide la guía y sin Spotlight se registra, y un arranque con el atajo del launcher en conflicto abre Ajustes en «Atajos» con el grabador del launcher enfocado.
 
 Las reglas y la edición del TOML tienen tests (`cargo test -p zapdos hotkey`, `cargo test -p zapdos-core config`), y la traducción de teclas `pnpm --dir app/ui test`.
 

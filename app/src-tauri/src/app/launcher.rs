@@ -15,7 +15,7 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use zapdos_core::config::{Config, Inputs, Source};
 use zapdos_core::launcher::{Recents, RowState, context, rank, row_state};
 use zapdos_core::live::Live;
-use zapdos_core::spike::{Action, Launch, Outcome, Ports, RESTORE_DELAY};
+use zapdos_core::spike::{Action, Launch, Outcome, Ports};
 use zapdos_platform::macos::{MacOs, app_name};
 
 /// Atajo del launcher si `[launcher]` no indica ninguno.
@@ -196,7 +196,7 @@ fn pick_and_run(
         let _ = std::fs::write(path, recents.to_json());
     }
     // Con la ventana ya visible: si el llavero pregunta, el destino sigue capturado.
-    let llm = match llm_for(command, &config) {
+    let llm = match llm_for(app, command, &config) {
         Ok(llm) => llm,
         Err(e) => {
             eprintln!("zapdos: {e}");
@@ -212,7 +212,8 @@ fn pick_and_run(
         actions,
     };
     super::status_icon::update(app, |m| m.used(&id, &command.title));
-    let r = launch.run(command, argument, &*llm, cancel, RESTORE_DELAY, &mut ui);
+    let delay = super::settings::get(app).restore_delay();
+    let r = launch.run(command, argument, &*llm, cancel, delay, &mut ui);
     super::status_icon::update(app, |m| m.running = None);
     if r.outcome == Outcome::NoInput {
         hide(app); // la vista de resultado nunca llegó a abrirse
@@ -273,11 +274,4 @@ pub fn close_launcher(app: AppHandle, state: tauri::State<Picking>) {
         hide(&app);
         let _ = p.choice.send(None);
     }
-}
-
-/// ⌘, o «Ajustes…» del menú (el ticket 13 completa la ventana).
-#[tauri::command]
-pub fn open_settings(app: AppHandle) {
-    close_launcher(app.clone(), app.state());
-    super::recorder::open(&app, None);
 }

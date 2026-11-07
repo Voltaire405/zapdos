@@ -8,7 +8,7 @@ use crate::tray::symbols;
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Manager, WindowEvent};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 use tauri_plugin_opener::OpenerExt;
 use zapdos_core::config::{Config, LiveConfig, set_hotkey};
@@ -18,6 +18,8 @@ use zapdos_core::config::{Config, LiveConfig, set_hotkey};
 static RECORDING: AtomicBool = AtomicBool::new(false);
 /// La primera comprobación ya se hizo (el arranque abre Ajustes si falla el launcher).
 static STARTED: AtomicBool = AtomicBool::new(false);
+/// La ventana de Ajustes ya suelta el grabador al cerrarse o perder el foco.
+static HOOKED: AtomicBool = AtomicBool::new(false);
 /// Solo en depuración: JSON de `com.apple.symbolichotkeys` en vez del real (e2e).
 const SYMBOLIC_ENV: &str = "ZAPDOS_SYMBOLIC_HOTKEYS";
 const LAUNCHER: &str = "launcher";
@@ -174,40 +176,8 @@ pub fn audit(app: &AppHandle, config: &Config) {
     let hotkey = entry.hotkey.unwrap_or_default();
     eprintln!("zapdos: {} ({})", conflict(app, &hotkey), entry.target);
     if first && entry.target == LAUNCHER {
-        open(app, Some(LAUNCHER));
-    }
-}
-
-/// Abre (o trae al frente) la ventana de Ajustes; `focus` = grabador a enfocar.
-// ponytail: ventana mínima con solo «Atajos»; el ticket 13 trae el resto de Ajustes.
-pub fn open(app: &AppHandle, focus: Option<&str>) {
-    eprintln!("zapdos: ajustes abiertos foco={}", focus.unwrap_or("-"));
-    let _ = app.show();
-    if let Some(window) = app.get_webview_window("settings") {
-        let _ = window.show();
-        let _ = window.set_focus();
-        return;
-    }
-    let script = format!("window.__ZAPDOS_FOCUS__ = {:?};", focus.unwrap_or(""));
-    let built = WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("index.html".into()))
-        .title("Ajustes de Zapdos")
-        .inner_size(560.0, 460.0)
-        .initialization_script(&script)
-        .focused(true)
-        .build();
-    match built {
-        // Cerrar o dejar la ventana mientras graba no debe dejar los atajos sueltos.
-        Ok(window) => window.on_window_event({
-            let app = app.clone();
-            move |e| {
-                if matches!(e, WindowEvent::Destroyed | WindowEvent::Focused(false)) && recording()
-                {
-                    let app = app.clone();
-                    std::thread::spawn(move || set_recording(&app, false));
-                }
-            }
-        }),
-        Err(e) => eprintln!("zapdos: no se pudo abrir Ajustes: {e}"),
+        // La sección enfoca el grabador del launcher (el primero).
+        super::settings::open(app, Some("atajos"));
     }
 }
 
@@ -232,6 +202,22 @@ pub async fn record(app: AppHandle, on: bool) {
 
 fn set_recording(app: &AppHandle, on: bool) {
     eprintln!("zapdos: grabador {}", if on { "on" } else { "off" });
+    // Cerrar o dejar Ajustes mientras graba no debe dejar los atajos sueltos (el blur del
+    // DOM no siempre llega). Se engancha una vez, la primera vez que se graba.
+    if let (true, Some(window)) = (on, app.get_webview_window("settings"))
+        && !HOOKED.swap(true, Ordering::Relaxed)
+    {
+        let app = app.clone();
+        window.on_window_event(move |e| {
+            if let WindowEvent::Destroyed = e {
+                HOOKED.store(false, Ordering::Relaxed);
+            }
+            if matches!(e, WindowEvent::Destroyed | WindowEvent::Focused(false)) && recording() {
+                let app = app.clone();
+                std::thread::spawn(move || set_recording(&app, false));
+            }
+        });
+    }
     RECORDING.store(on, Ordering::Relaxed);
     let _ = app.global_shortcut().unregister_all();
     let config = app

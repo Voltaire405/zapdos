@@ -1,17 +1,11 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { symbols } from "./Launcher";
 import { accelerator } from "./recorder";
 
 type Entry = { target: string; title: string; hotkey: string | null };
 type Applied = { status: "ok" | "unchanged" | "spotlight" | "rejected"; message: string };
-
-declare global {
-  interface Window {
-    /** Grabador a enfocar al abrir (lo pone Rust si el atajo del launcher falla al arrancar). */
-    __ZAPDOS_FOCUS__?: string;
-  }
-}
 
 /** Sección «Atajos» de Ajustes: un grabador por atajo. Rust valida, guarda y aplica. */
 export function Shortcuts() {
@@ -21,11 +15,13 @@ export function Shortcuts() {
   const fields = useRef(new Map<string, HTMLButtonElement>());
 
   const load = () => invoke<Entry[]>("hotkeys").then(setEntries);
+  // Ajustes abierto en «Atajos» (p. ej. el atajo del launcher falló al arrancar): enfoca su
+  // grabador. Enfocar no graba; Espacio o un clic, sí.
   useEffect(() => {
-    load().then(() => {
-      const focus = window.__ZAPDOS_FOCUS__;
-      if (focus) fields.current.get(focus)?.focus();
-    });
+    const focus = (section: string) => section === "atajos" && fields.current.get("launcher")?.focus();
+    load().then(() => setTimeout(() => focus(location.hash.split(":")[1] ?? ""), 100));
+    const unlisten = listen<string>("settings://open", (e) => (load(), focus(e.payload)));
+    return () => void unlisten.then((f) => f());
   }, []);
 
   // Graba al hacer clic (o Espacio con el foco), no al enfocar: enfocar no suelta atajos.
@@ -55,8 +51,7 @@ export function Shortcuts() {
   };
 
   return (
-    <section className="shortcuts">
-      <h2>Atajos</h2>
+    <div className="shortcuts">
       <ul className="rows">
         {entries.map((e) => (
           <li key={e.target}>
@@ -90,6 +85,6 @@ export function Shortcuts() {
         </div>
       )}
       <p className="meta">Haz clic en un atajo y pulsa la combinación. Esc cancela.</p>
-    </section>
+    </div>
   );
 }
