@@ -107,8 +107,50 @@ pub fn send(
         status @ 401 => Err(format!("key inválida ({status})")),
         status @ 429 => Err(format!("rate limit ({status})")),
         status @ 500..=599 => Err(format!("proveedor caído ({status})")),
+        // Petición inválida o modelo inexistente: el mensaje del proveedor dice la causa.
+        status @ (400 | 404) => Err(
+            match response.text().ok().and_then(|b| provider_message(&b)) {
+                Some(detail) => format!("HTTP {status}: {detail}"),
+                None => format!("HTTP {status}"),
+            },
+        ),
         status => Err(format!("HTTP {status}")),
     }
+}
+
+/// `error.message` (o `error` si es un string) del cuerpo JSON de un error, recortado a
+/// 200 caracteres y con toda palabra que parezca una key sustituida por `***`.
+fn provider_message(body: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(body).ok()?;
+    let error = value.get("error")?;
+    let message = error
+        .get("message")
+        .and_then(|m| m.as_str())
+        .or_else(|| error.as_str())?;
+    let masked: Vec<String> = message
+        .split(' ')
+        .map(|word| {
+            let core = word.trim_end_matches(['.', ',', ';', ':', ')']);
+            if looks_like_key(core) {
+                format!("***{}", &word[core.len()..])
+            } else {
+                word.to_string()
+            }
+        })
+        .collect();
+    Some(masked.join(" ").chars().take(200).collect())
+}
+
+/// Prefijos `sk-`/`sk_` (OpenAI, Anthropic, OpenRouter…) o un token largo de letras y dígitos.
+fn looks_like_key(word: &str) -> bool {
+    word.starts_with("sk-")
+        || word.starts_with("sk_")
+        || (word.len() >= 20
+            && word
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_*".contains(c))
+            && word.chars().any(|c| c.is_ascii_digit())
+            && word.chars().any(|c| c.is_ascii_alphabetic()))
 }
 
 /// Líneas del stream con los errores de lectura ya traducidos. Antes de cada línea
@@ -448,18 +490,58 @@ mod tests {
     const KEY_ECHO: &str = "{\"error\": {\"message\": \"Incorrect API key provided: sk-proj-FAKE********9xQz\", \"type\": \"invalid_request_error\"}}";
 
     #[test]
-    fn el_cuerpo_de_un_error_http_nunca_llega_al_mensaje() {
-        for (status, message) in [
-            ("401 Unauthorized", "key inválida (401)"),
-            ("404 Not Found", "HTTP 404"),
+    fn un_401_nunca_muestra_el_cuerpo() {
+        let (base_url, _server) = fake_server::serve_once("401 Unauthorized", KEY_ECHO);
+        let err = OpenAiCompat::new(&base_url, None)
+            .stream(&hola(), &mut |_| {})
+            .unwrap_err();
+        assert_eq!(err, "key inválida (401)");
+    }
+
+    #[test]
+    fn un_400_o_404_muestra_el_mensaje_del_proveedor_con_las_keys_enmascaradas() {
+        let deprecated = "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"`temperature` is deprecated for this model.\"}}";
+        for (status, body, message) in [
+            (
+                "400 Bad Request",
+                deprecated,
+                "HTTP 400: `temperature` is deprecated for this model.",
+            ),
+            (
+                "404 Not Found",
+                KEY_ECHO,
+                "HTTP 404: Incorrect API key provided: ***",
+            ),
+            ("404 Not Found", "model not found", "HTTP 404"),
         ] {
-            let (base_url, _server) = fake_server::serve_once(status, KEY_ECHO);
+            let (base_url, _server) = fake_server::serve_once(status, body);
             let err = OpenAiCompat::new(&base_url, None)
                 .stream(&hola(), &mut |_| {})
                 .unwrap_err();
-            assert_eq!(err.to_string(), message);
+            assert_eq!(err, message, "{status}");
             assert!(!err.contains("sk-") && !err.contains("9xQz"), "{err}");
         }
+    }
+
+    #[test]
+    fn el_mensaje_del_proveedor_se_recorta_y_enmascara_cualquier_cadena_tipo_key() {
+        let long = "x ".repeat(200);
+        assert_eq!(
+            provider_message(&format!("{{\"error\":{{\"message\":\"{long}\"}}}}"))
+                .unwrap()
+                .chars()
+                .count(),
+            200
+        );
+        assert_eq!(
+            provider_message("{\"error\":{\"message\":\"bad sk-ant-api03-AbC, gsk_0123456789abcdefABCDEF0123 and AbCdEf0123456789AbCdEf0123456789\"}}").unwrap(),
+            "bad ***, *** and ***"
+        );
+        assert_eq!(
+            provider_message("{\"error\":\"modelo inexistente\"}").unwrap(),
+            "modelo inexistente"
+        );
+        assert_eq!(provider_message("no es json"), None);
     }
 
     #[test]
