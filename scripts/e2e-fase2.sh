@@ -6,8 +6,11 @@
 #      clipboard queda intacto;
 #   3. `output = "copy"` → Return deja el resultado en el clipboard sin tocar el documento;
 #   4. Esc durante el stream → no se pega nada y el clipboard queda intacto;
-#   5. recarga en caliente (ticket 15): un comando nuevo en commands.toml registra su atajo
-#      sin reiniciar, un archivo inválido mantiene la configuración anterior con su línea, y
+#   5. launcher (ticket 10): atajo → «upp» → Return → Return reemplaza la selección, el uso
+#      reciente se guarda, Tab escribe el argumento, el atajo hace de toggle y el p95 del
+#      tiempo hasta la ventana visible (lectura por AX en TextEdit).
+#   6. recarga en caliente (ticket 15): un comando nuevo en commands.toml registra su atajo
+#      y llega al launcher sin reiniciar, un archivo inválido mantiene la configuración anterior con su línea, y
 #      el log rotativo no contiene los textos ni keys.
 # Requiere la key en el llavero (service `zapdos`, account `anthropic`) y Accesibilidad
 # concedida a Zapdos.app (el script lo comprueba y explica cómo).
@@ -35,6 +38,9 @@ FILE_LOG="$HOME/Library/Logs/$BUNDLE_ID/zapdos.log"
 
 # Sin `temperature`: claude-haiku-5-5 la rechaza.
 cat > "$TOML" <<EOF
+[launcher]
+hotkey = "Ctrl+Alt+K"
+
 [[provider]]
 id = "anthropic"
 kind = "anthropic"
@@ -44,6 +50,7 @@ id = "mayus"
 title = "Mayúsculas"
 hotkey = "Ctrl+Alt+U"
 input = ["selection"]
+keywords = ["upper"]
 provider = "anthropic"
 model = "$MODEL"
 system = "Devuelve exactamente el texto del usuario en mayúsculas. Sin comillas, sin puntuación añadida, sin nada más."
@@ -68,7 +75,17 @@ input = ["selection"]
 provider = "anthropic"
 model = "$MODEL"
 prompt = "Escribe un ensayo de 600 palabras sobre: {{input}}"
+
+[[command]]
+id = "eco"
+title = "Eco del argumento"
+input = ["argument"]
+provider = "anthropic"
+model = "$MODEL"
+system = "Devuelve exactamente el texto del usuario en mayúsculas. Sin comillas, sin puntuación añadida, sin nada más."
+prompt = "{{argument}}"
 EOF
+rm -f "$OUT/recents.json"
 
 key() { # código, modificadores
   local m=""; [[ -n "${2:-}" ]] && m=" using {$2}"
@@ -98,12 +115,12 @@ clip_intact() { # nombre
   row "$1" "$([[ -z "$lost" ]] && echo ✅ || echo ❌)" "${lost:-tipos con datos idénticos}"
 }
 
-# 5. Recarga en caliente y log rotativo (no necesita Accesibilidad ni la key).
+# 6. Recarga en caliente y log rotativo (no necesita Accesibilidad ni la key).
 check_reload() {
   say "Recarga en caliente de commands.toml"
   cp "$TOML" "$OUT/commands.orig.toml"
   alive() { pgrep -xq zapdos && echo "app viva" || echo "app muerta (¿otro e2e hizo pkill?)"; }
-  local loads; loads=$(count "configuración cargada")
+  local loads; loads=$(count "configuración cargada"); local launchers; launchers=$(count "→ launcher")
   cat >> "$TOML" <<'EOT'
 
 [[command]]
@@ -114,7 +131,8 @@ provider = "anthropic"
 model = "m"
 prompt = "{{input}}"
 EOT
-  if wait_count "configuración cargada" $((loads + 1)) 5 && grep -q "atajo Ctrl+Alt+N → nuevo" "$LOG"; then
+  if wait_count "configuración cargada" $((loads + 1)) 5 && grep -q "atajo Ctrl+Alt+N → nuevo" "$LOG" \
+     && [[ "$(count "→ launcher")" -gt "$launchers" ]]; then
     row "Comando nuevo sin reiniciar" "✅" "$(grep 'atajo Ctrl+Alt+N' "$LOG" | tail -1)"
   else
     row "Comando nuevo sin reiniciar" "❌" "$(alive); $(tail -1 "$LOG")"
@@ -241,6 +259,79 @@ else
 fi
 close_doc
 clip_intact "Clipboard tras Esc"
+# 5. Launcher.
+launcher() { key 40 "control down, option down"; }   # ⌃⌥K
+type_text() { osa "tell application \"System Events\" to keystroke \"$1\""; }
+
+say "Launcher → «upp» → Return → Return (pegar)"
+clip_set; clip_fingerprint > "$OUT/clip-antes.txt"
+new_doc "hola zapdos"
+opened=$(count "launcher visible_ms"); ready=$(count "resultado listo"); reports=$(count "^zapdos: app=")
+launcher
+if wait_count "launcher visible_ms" $((opened + 1)) 5 && wait_front "$BUNDLE_ID" 3; then
+  type_text upp; sleep 0.3; key 36   # Return ejecuta «Mayúsculas»
+  if wait_count "resultado listo" $((ready + 1)) 60; then
+    key 36                           # Return pega
+    wait_count "^zapdos: app=" $((reports + 1)) 10 || true
+    sleep 1.5
+  fi
+  got=$(doc_text); rep=$(last_report)
+  if [[ "$(printf '%s' "$got" | tr -d '[:space:][:punct:]')" == "HOLAZAPDOS" && "$rep" == *resultado=Pasted* ]]; then
+    row "Launcher pega" "✅" "$rep"
+  else
+    row "Launcher pega" "❌ («$got»)" "$rep"
+  fi
+else
+  row "Launcher pega" "❌" "el launcher no apareció con foco (frente: $(frontmost)); $(tail -1 "$LOG")"
+fi
+close_doc
+clip_intact "Clipboard tras el launcher"
+if grep -q '"mayus"' "$OUT/recents.json" 2>/dev/null; then
+  row "Uso reciente" "✅" "$(cat "$OUT/recents.json")"
+else
+  row "Uso reciente" "❌" "sin $OUT/recents.json con «mayus»"
+fi
+
+say "Launcher → «eco» → Tab → argumento → Return → Return"
+new_doc ""
+ready=$(count "resultado listo"); reports=$(count "^zapdos: app=")
+launcher
+if wait_front "$BUNDLE_ID" 5; then
+  type_text eco; sleep 0.3; key 48; type_text "hola zapdos"; key 36   # Tab, argumento, Return
+  if wait_count "resultado listo" $((ready + 1)) 60; then
+    key 36
+    wait_count "^zapdos: app=" $((reports + 1)) 10 || true
+    sleep 1
+  fi
+  got=$(doc_text); rep=$(last_report)
+  if [[ "$(printf '%s' "$got" | tr -d '[:space:][:punct:]')" == "HOLAZAPDOS" && "$rep" == *fuente=Argument* ]]; then
+    row "Argumento tras Tab" "✅" "$rep"
+  else
+    row "Argumento tras Tab" "❌ («$got»)" "$rep"
+  fi
+else
+  row "Argumento tras Tab" "❌" "el launcher no tomó el foco; $(tail -1 "$LOG")"
+fi
+close_doc
+
+say "Toggle y p95 hasta la ventana visible (10 aperturas sobre una selección de TextEdit)"
+new_doc "medir la latencia"
+toggled=0
+for _ in $(seq 10); do
+  opened=$(count "launcher visible_ms")
+  launcher; wait_count "launcher visible_ms" $((opened + 1)) 5 || true
+  wait_front "$BUNDLE_ID" 2 || true
+  sleep 0.3; launcher                # la misma tecla lo cierra
+  wait_front com.apple.TextEdit 2 && toggled=$((toggled + 1))
+  sleep 0.3
+done
+close_doc
+row "El atajo hace de toggle" "$([[ $toggled == 10 ]] && echo ✅ || echo ❌)" "$toggled/10 cierres devolvieron el foco a TextEdit"
+p95=$(grep -o 'launcher visible_ms=[0-9.]*' "$LOG" | tail -10 | cut -d= -f2 | sort -n \
+  | awk '{a[NR] = $1} END {i = int(NR * 0.95 + 0.999); print a[i > NR ? NR : i]}')
+row "p95 hasta la ventana visible (AX)" "$(awk -v p="${p95:-999}" 'BEGIN {print (p < 100) ? "✅" : "❌"}')" \
+  "${p95:-?} ms (objetivo < 100 ms; copia simulada < 450 ms: a mano en Chrome)"
+
 check_reload
 grep -q "sk-ant" "$LOG" && row "Keys en el log" "❌" "revisa $LOG" || true
 

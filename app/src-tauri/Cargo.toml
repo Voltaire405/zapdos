@@ -13,6 +13,7 @@ tauri-plugin-global-shortcut = "2.4.1"
 tauri-plugin-notification = "2.8.0"
 tauri-plugin-single-instance = "2.5.5"
 zapdos-core = { path = "../../crates/zapdos-core" }
+serde = { version = "1.0.229", features = ["derive"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 zapdos-platform = { path = "../../crates/zapdos-platform" }

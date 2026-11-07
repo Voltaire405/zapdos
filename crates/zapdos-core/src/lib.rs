@@ -1,6 +1,7 @@
 //! Núcleo de Zapdos: sin dependencias de SO ni de Tauri.
 
 pub mod config;
+pub mod launcher;
 pub mod llm;
 pub mod log;
 pub mod ports;

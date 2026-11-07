@@ -5,17 +5,19 @@
 
 #[cfg(target_os = "macos")]
 mod app {
-    /// Todo `eprintln!` de este módulo va a stderr y al log rotativo (`app_log_dir`), así
+    /// Todo `eprintln!` de este módulo (y de sus hijos) va a stderr y al log rotativo (`app_log_dir`), así
     /// ninguna línea se escapa de la rotación. Solo se registran líneas sin textos ni keys.
     macro_rules! eprintln {
         ($($arg:tt)*) => {{
             let line = format!($($arg)*);
             std::eprintln!("{line}");
-            if let Some(log) = LOG.get() {
+            if let Some(log) = $crate::app::LOG.get() {
                 log.write(&line);
             }
         }};
     }
+
+    mod launcher;
 
     use std::path::PathBuf;
     use std::sync::OnceLock;
@@ -31,7 +33,9 @@ mod app {
     use zapdos_core::llm::{LlmProvider, connect};
     use zapdos_core::log::{MAX_LOG_BYTES, RotatingLog};
     use zapdos_core::ports::Permissions;
-    use zapdos_core::spike::{Action, Outcome, Ports, RESTORE_DELAY, StrategyCache, Ui, invoke};
+    use zapdos_core::spike::{
+        Action, Outcome, Ports, RESTORE_DELAY, Report, StrategyCache, Ui, invoke,
+    };
     use zapdos_platform::macos::{MacOs, float_over_fullscreen};
 
     /// Variable de entorno con la ruta de `commands.toml` (pruebas); si no, `app_config_dir`.
@@ -60,7 +64,15 @@ mod app {
             .plugin(tauri_plugin_global_shortcut::Builder::new().build())
             .plugin(tauri_plugin_notification::init())
             .manage(Current::default())
-            .invoke_handler(tauri::generate_handler![primary, cancel])
+            .manage(launcher::Picking::default())
+            .invoke_handler(tauri::generate_handler![
+                primary,
+                cancel,
+                launcher::search,
+                launcher::launch,
+                launcher::close_launcher,
+                launcher::open_settings
+            ])
             .setup(|app| {
                 app.set_activation_policy(tauri::ActivationPolicy::Accessory);
                 if let Ok(dir) = app.path().app_log_dir() {
@@ -144,6 +156,7 @@ mod app {
 
     /// Registra el atajo de cada comando de `config`.
     fn register_commands(app: &AppHandle, config: Arc<Config>) {
+        launcher::register(app, config.clone());
         for (i, command) in config.commands.iter().enumerate() {
             let Some(hotkey) = &command.hotkey else {
                 continue;
@@ -218,7 +231,12 @@ mod app {
             keyboard: &MacOs,
             cache: &CACHE,
         };
-        let report = invoke(&ports, command, &*llm, cancel, RESTORE_DELAY, &mut ui);
+        let r = invoke(&ports, command, &*llm, cancel, RESTORE_DELAY, &mut ui);
+        report(app, &window, &r);
+    }
+
+    /// Registra la Invocación terminada y avisa de su desenlace.
+    fn report(app: &AppHandle, window: &WebviewWindow, report: &Report) {
         eprintln!("zapdos: {report}");
         match &report.outcome {
             Outcome::NoInput => notify(app, "No hay texto seleccionado"),

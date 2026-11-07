@@ -338,17 +338,91 @@ pub fn invoke(
     restore_delay: Duration,
     ui: &mut dyn Ui,
 ) -> Report {
-    let mut report = Report::default();
-    let Some(mut c) = capture(p, &mut report) else {
-        return report;
-    };
-    let inputs = Inputs {
-        selection: c.selection.take(),
-        clipboard: c.clipboard.take(),
-        argument: None, // sin launcher todavía (ticket 10)
-    };
-    report.source = command.resolve(&inputs).map(|(s, _)| s);
-    let Some(prompt) = command.render_prompt(&inputs) else {
+    match Launch::begin(p) {
+        Ok(launch) => launch.run(command, None, llm, cancel, restore_delay, ui),
+        Err(report) => *report,
+    }
+}
+
+/// Una Invocación capturada antes de saber el comando: el launcher la abre, el usuario
+/// elige y `run` sigue como `invoke`. Soltarla sin `run` restaura el clipboard.
+pub struct Launch<'a> {
+    ports: &'a Ports<'a>,
+    report: Report,
+    captured: Captured<'a>,
+    /// Selección y clipboard capturados (sin argumento todavía).
+    pub inputs: Inputs,
+}
+
+impl<'a> Launch<'a> {
+    /// Captura destino, snapshot y textos. `Err` con el registro si no hay destino.
+    pub fn begin(p: &'a Ports<'a>) -> Result<Launch<'a>, Box<Report>> {
+        let mut report = Report::default();
+        let Some(mut captured) = capture(p, &mut report) else {
+            return Err(Box::new(report));
+        };
+        let inputs = Inputs {
+            selection: captured.selection.take(),
+            clipboard: captured.clipboard.take(),
+            argument: None,
+        };
+        Ok(Launch {
+            ports: p,
+            report,
+            captured,
+            inputs,
+        })
+    }
+
+    pub fn destination(&self) -> &Destination {
+        &self.captured.destination
+    }
+
+    /// Ejecuta `command` sobre lo capturado y, si lo hay, el argumento del launcher.
+    pub fn run(
+        self,
+        command: &Command,
+        argument: Option<String>,
+        llm: &dyn LlmProvider,
+        cancel: &AtomicBool,
+        restore_delay: Duration,
+        ui: &mut dyn Ui,
+    ) -> Report {
+        let Launch {
+            ports: p,
+            report,
+            captured,
+            mut inputs,
+        } = self;
+        inputs.argument = argument;
+        run(
+            p,
+            report,
+            captured,
+            command,
+            &inputs,
+            llm,
+            cancel,
+            restore_delay,
+            ui,
+        )
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run(
+    p: &Ports,
+    mut report: Report,
+    mut c: Captured,
+    command: &Command,
+    inputs: &Inputs,
+    llm: &dyn LlmProvider,
+    cancel: &AtomicBool,
+    restore_delay: Duration,
+    ui: &mut dyn Ui,
+) -> Report {
+    report.source = command.resolve(inputs).map(|(s, _)| s);
+    let Some(prompt) = command.render_prompt(inputs) else {
         report.outcome = Outcome::NoInput;
         return report;
     };
@@ -1066,5 +1140,83 @@ mod tests {
         let (e, events) = invoke_with(&f, &llm, "", Action::Primary);
         assert!(events.is_empty());
         assert_eq!(e.outcome, Outcome::NoInput);
+    }
+
+    fn ports(f: &Fakes) -> Ports<'_> {
+        Ports {
+            focus: f,
+            selection: f,
+            clipboard: f,
+            keyboard: f,
+            cache: &f.cache,
+        }
+    }
+
+    #[test]
+    fn el_launcher_captura_antes_de_mostrarse_y_el_comando_elegido_pega_en_el_destino() {
+        let mut f = Fakes::with_selection(None);
+        f.copied = Some("ola".into());
+        let p = ports(&f);
+        let launch = Launch::begin(&p).unwrap();
+        assert_eq!(launch.inputs.selection.as_deref(), Some("ola"));
+        assert_eq!(launch.inputs.clipboard.as_deref(), Some("original"));
+        assert_eq!(launch.destination().pid, DESTINATION);
+        // El launcher toma el foco mientras el usuario elige.
+        *f.frontmost.borrow_mut() = ZAPDOS;
+        let config = command_with("http://x", SOURCES, "");
+        let llm = FakeLlm::replying(Ok("Hola"));
+        let mut ui = FakeUi {
+            fakes: &f,
+            action: Action::Primary,
+            events: vec![],
+        };
+        let cmd = config.command("fix").unwrap();
+        let e = launch.run(
+            cmd,
+            None,
+            &llm,
+            &AtomicBool::new(false),
+            Duration::ZERO,
+            &mut ui,
+        );
+        assert_eq!(*f.pasted.borrow(), [Some("Hola".to_string())]);
+        assert_eq!(*f.frontmost.borrow(), DESTINATION);
+        assert_eq!(*f.clipboard.borrow(), original());
+        assert_eq!(e.outcome, Outcome::Pasted);
+    }
+
+    #[test]
+    fn el_argumento_escrito_en_el_launcher_llega_al_prompt() {
+        let f = Fakes::with_selection(Some(""));
+        *f.clipboard.borrow_mut() = vec![];
+        let p = ports(&f);
+        let config = command_with("http://x", r#"["argument"]"#, "");
+        let llm = FakeLlm::replying(Ok("Hola"));
+        let mut ui = FakeUi {
+            fakes: &f,
+            action: Action::Primary,
+            events: vec![],
+        };
+        let cmd = config.command("fix").unwrap();
+        let e = Launch::begin(&p).unwrap().run(
+            cmd,
+            Some("un saludo".into()),
+            &llm,
+            &AtomicBool::new(false),
+            Duration::ZERO,
+            &mut ui,
+        );
+        assert_eq!(*llm.prompts.borrow(), ["Corrige: un saludo (clip=)"]);
+        assert_eq!(e.source, Some(Source::Argument));
+        assert_eq!(e.outcome, Outcome::Pasted);
+    }
+
+    #[test]
+    fn cerrar_el_launcher_sin_elegir_deja_el_clipboard_como_estaba() {
+        let mut f = Fakes::with_selection(None);
+        f.copied = Some("ola".into());
+        drop(Launch::begin(&ports(&f)).unwrap());
+        assert!(f.pasted.borrow().is_empty());
+        assert_eq!(*f.clipboard.borrow(), original());
     }
 }
