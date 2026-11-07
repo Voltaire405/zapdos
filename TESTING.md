@@ -221,3 +221,18 @@ Manual (sin script):
 - Ajustes («Ajustes…» del menú o ⌘, en el launcher) → clic en un atajo → pulsar la combinación: se ve con ⌃⌥⇧⌘ y el atajo nuevo funciona sin reiniciar.
 - Con Spotlight activo, «Usar ⌘Space» muestra la guía y «Abrir ajustes de Teclado» abre System Settings → Keyboard. Tras desactivar Spotlight, «Usar ⌘Space» lo guarda y ⌘Space abre el launcher.
 - Pulsar ⌘Q mientras graba: comprobar que no cierra Zapdos (el menú por defecto de Tauri podría atraparlo antes que el WebView).
+
+### Fase 2 — launcher con el teclado real (manual)
+
+Las teclas simuladas por System Events no llegan al campo de búsqueda del panel no activante, así que `e2e-fase2.sh` no escribe en el launcher (se puede forzar con `LAUNCHER_TYPING=1`). Con el teclado real:
+
+```sh
+open --env ZAPDOS_CONFIG=$PWD/target/e2e2/commands.toml target/debug/bundle/macos/Zapdos.app
+```
+
+1. En TextEdit, escribe `hola zapdos` y selecciónalo.
+2. ⌃⌥K → escribe `may` → Return (ejecuta «Mayúsculas») → Return (pega). Esperado: `HOLA ZAPDOS`.
+3. ⌃⌥K → escribe `eco` → Tab → escribe un argumento → Return → Return. Esperado: el argumento procesado en TextEdit.
+4. Comprueba que `recents.json` (en el directorio de datos de la app) lista los comandos usados.
+
+Verificado a mano el 2026-11-07 (paso 2).

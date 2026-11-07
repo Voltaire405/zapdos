@@ -334,6 +334,10 @@ clip_intact "Clipboard tras Esc"
 launcher() { key 40 "control down, option down"; }   # ⌃⌥K
 type_text() { osa "tell application \"System Events\" to keystroke \"$1\""; }
 
+# Escribir en el launcher: las teclas simuladas por System Events no llegan al campo de
+# búsqueda del panel no activante (con el teclado real sí; verificado a mano el 2026-11-07).
+# Se ejecutan solo con LAUNCHER_TYPING=1; por defecto quedan como verificación manual.
+if [[ -n "${LAUNCHER_TYPING:-}" ]]; then
 say "Launcher → «upp» → Return → Return (pegar)"
 clip_set; clip_fingerprint > "$OUT/clip-antes.txt"
 new_doc "hola zapdos"
@@ -385,6 +389,9 @@ else
 fi
 close_doc
 
+else
+  row "Launcher: escribir y pegar" "⏭️ manual" "TESTING.md → Fase 2: launcher con el teclado real"
+fi
 say "Toggle y p95 hasta la ventana visible (10 aperturas sobre una selección de TextEdit)"
 new_doc "medir la latencia"
 toggled=0
