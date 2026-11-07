@@ -217,6 +217,12 @@ if [[ -n "$ONLY_PANEL" ]]; then
   else
     row "Toggle oculta el panel" "❌" "frente $(frontmost); $(tail -1 "$LOG")"
   fi
+  "$APP/Contents/MacOS/zapdos" --tray=settings
+  if wait_count "ajustes key=true" 1 5 && [[ "$(frontmost)" == com.apple.TextEdit ]]; then
+    row "Ajustes recibe el teclado" "✅" "$(grep 'ajustes key=' "$LOG" | tail -1); frente $(frontmost)"
+  else
+    row "Ajustes recibe el teclado" "❌" "frente $(frontmost); $(grep 'ajustes key=' "$LOG" | tail -1)"
+  fi
   cat "$REPORT"; ! grep -q '❌' "$REPORT"; exit
 fi
 if grep -q "falta el permiso de Accesibilidad" "$LOG"; then
