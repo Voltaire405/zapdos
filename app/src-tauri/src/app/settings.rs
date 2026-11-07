@@ -192,6 +192,10 @@ pub fn open_config(app: AppHandle) {
 /// El botón del onboarding: *Privacidad y seguridad → Accesibilidad*.
 #[tauri::command]
 pub fn open_accessibility(app: AppHandle) {
+    // Con prompt, macOS añade Zapdos a la lista (y muestra su propio aviso).
+    if std::env::var_os(AX_FILE_ENV).is_none() {
+        MacOs.accessibility_trusted(true);
+    }
     eprintln!("zapdos: abriendo {AX_PANE}");
     if let Err(e) = app.opener().open_url(AX_PANE, None::<&str>) {
         eprintln!("zapdos: no se pudo abrir Ajustes del Sistema: {e}");
@@ -238,30 +242,37 @@ pub fn open_settings(app: AppHandle) {
 /// Sondea el permiso cada `AX_POLL`: sin él, `attention` en el icono; al arrancar sin él,
 /// el onboarding (Ajustes en la sección de permisos).
 pub fn watch_permission(app: &AppHandle) {
+    // La primera comprobación, en `setup`: el log y el icono la tienen antes de `residente`.
+    let mut last = permission_changed(app, None);
     let app = app.clone();
     std::thread::spawn(move || {
-        let mut last = None;
         loop {
-            let now = trusted();
-            if last != Some(now) {
-                if now {
-                    eprintln!("zapdos: permiso de Accesibilidad concedido");
-                } else {
-                    eprintln!("zapdos: falta el permiso de Accesibilidad");
-                }
-                let reason = (!now).then(|| "Falta el permiso de Accesibilidad".to_string());
-                status_icon::update(&app, |m| m.alert("permiso", reason));
-                if last.is_none() && !now {
-                    open(&app, Some("permisos"));
-                }
-                if let Some(w) = app.get_webview_window(WINDOW) {
-                    let _ = w.emit("settings://open", "");
-                }
-                last = Some(now);
-            }
             std::thread::sleep(AX_POLL);
+            last = permission_changed(&app, Some(last));
         }
     });
+}
+
+/// Comprueba el permiso y, si cambió respecto a `last`, lo avisa en el log, el icono y Ajustes.
+fn permission_changed(app: &AppHandle, last: Option<bool>) -> bool {
+    let now = trusted();
+    if last == Some(now) {
+        return now;
+    }
+    if now {
+        eprintln!("zapdos: permiso de Accesibilidad concedido");
+    } else {
+        eprintln!("zapdos: falta el permiso de Accesibilidad");
+    }
+    let reason = (!now).then(|| "Falta el permiso de Accesibilidad".to_string());
+    status_icon::update(app, |m| m.alert("permiso", reason));
+    if last.is_none() && !now {
+        open(app, Some("permisos"));
+    }
+    if let Some(w) = app.get_webview_window(WINDOW) {
+        let _ = w.emit("settings://open", "");
+    }
+    now
 }
 
 /// Solo en depuración (`zapdos --settings=<orden>`, reenviado por single-instance): el e2e
