@@ -22,9 +22,9 @@ pub fn connect(
         ));
     }
     Ok(match provider.kind {
-        ProviderKind::OpenaiCompat => Box::new(OpenAiCompat::new(&provider.base_url, key)),
+        ProviderKind::OpenaiCompat => Box::new(OpenAiCompat::new(provider.base_url(), key)),
         ProviderKind::Anthropic => Box::new(anthropic::Anthropic::new(
-            &provider.base_url,
+            provider.base_url(),
             key.unwrap_or_default(),
         )),
     })

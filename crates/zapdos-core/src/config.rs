@@ -44,9 +44,24 @@ impl Default for Tray {
 pub struct Provider {
     pub id: Spanned<String>,
     pub kind: ProviderKind,
-    pub base_url: String,
+    /// Obligatoria en `openai_compat`; en `anthropic` es opcional (por defecto, la API oficial).
+    base_url: Option<String>,
     #[serde(default = "yes")]
     pub requires_key: bool,
+}
+
+/// Base de la API de Anthropic cuando el proveedor no indica `base_url`.
+const ANTHROPIC_BASE_URL: &str = "https://api.anthropic.com/v1";
+
+impl Provider {
+    pub fn base_url(&self) -> &str {
+        match (&self.base_url, self.kind) {
+            (Some(url), _) => url,
+            (None, ProviderKind::Anthropic) => ANTHROPIC_BASE_URL,
+            // `Config::parse` rechaza `openai_compat` sin `base_url`.
+            (None, ProviderKind::OpenaiCompat) => unreachable!("validado al cargar"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -142,6 +157,15 @@ impl Config {
                 return Err(err(
                     &p.id,
                     format!("proveedor `{}` duplicado", p.id.get_ref()),
+                ));
+            }
+            if p.kind == ProviderKind::OpenaiCompat && p.base_url.is_none() {
+                return Err(err(
+                    &p.id,
+                    format!(
+                        "el proveedor `{}` (openai_compat) necesita `base_url`",
+                        p.id.get_ref()
+                    ),
                 ));
             }
         }
@@ -303,6 +327,22 @@ strip_code_fence = true
         let cmd = c.command("c").unwrap();
         assert_eq!(cmd.input, [Source::Selection, Source::Clipboard]);
         assert_eq!(cmd.output, Output::Paste);
+    }
+
+    #[test]
+    fn anthropic_no_necesita_base_url_y_usa_la_api_oficial() {
+        let c = Config::parse("[[provider]]\nid = \"anthropic\"\nkind = \"anthropic\"\n").unwrap();
+        assert_eq!(
+            c.provider("anthropic").unwrap().base_url(),
+            "https://api.anthropic.com/v1"
+        );
+    }
+
+    #[test]
+    fn openai_compat_sin_base_url_es_un_error_con_su_linea() {
+        let e = error("[launcher]\n\n[[provider]]\nid = \"p\"\nkind = \"openai_compat\"\n");
+        assert_eq!(e.line, Some(4));
+        assert!(e.message.contains("base_url"), "{}", e.message);
     }
 
     #[test]

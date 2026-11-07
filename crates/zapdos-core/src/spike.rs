@@ -612,7 +612,7 @@ mod tests {
             crate::llm::fake_server::serve_once("200 OK", include_str!("../fixtures/ollama.sse"));
         let config = command(&base_url, SOURCES);
         let provider = config.provider("local").unwrap();
-        let llm = crate::llm::OpenAiCompat::new(&provider.base_url, None);
+        let llm = crate::llm::OpenAiCompat::new(provider.base_url(), None);
         let f = Fakes::with_selection(Some("hola nandu"));
         let mut deltas = vec![];
         let e = run_command(

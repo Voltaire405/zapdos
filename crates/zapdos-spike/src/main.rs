@@ -57,7 +57,7 @@ fn main() {
             "zapdos-spike: comando `{}` con {} en {}",
             command.id.get_ref(),
             command.model,
-            provider.base_url
+            provider.base_url()
         );
         (command, llm)
     });
