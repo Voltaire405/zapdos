@@ -29,8 +29,8 @@ ONLY_RELOAD=$([[ "${1:-}" == --recarga ]] && echo 1 || true)
 ONLY_PANEL=$([[ "${1:-}" == --panel ]] && echo 1 || true)
 
 cd "$(dirname "$0")/.."
-# Reutiliza los helpers del gate (osa, jxa, say, row, select_all, stop_spike, clip_*…).
-source scripts/gate-fase0.sh --source
+PREFIX=zapdos
+source scripts/lib.sh
 
 MODEL="${MODEL:-claude-haiku-5-5}"
 APP="$PWD/target/debug/bundle/macos/Zapdos.app"
@@ -41,8 +41,7 @@ REPORT="$OUT/resultado.md"
 TOML="$PWD/$OUT/commands.toml"
 FILE_LOG="$HOME/Library/Logs/$BUNDLE_ID/zapdos.log"
 
-[[ -n "$ONLY_RELOAD$ONLY_PANEL" ]] || security find-generic-password -s zapdos -a anthropic >/dev/null 2>&1 \
-  || { echo "Falta la key: security add-generic-password -U -s zapdos -a anthropic -w"; exit 1; }
+[[ -n "$ONLY_RELOAD$ONLY_PANEL" ]] || require_key anthropic
 
 # Sin `temperature`: claude-haiku-5-5 la rechaza.
 cat > "$TOML" <<EOF
@@ -95,46 +94,18 @@ prompt = "{{argument}}"
 EOF
 rm -f "$OUT/recents.json"
 
-key() { # código, modificadores
-  local m=""; [[ -n "${2:-}" ]] && m=" using {$2}"
-  osa "tell application \"System Events\" to key code $1$m"
-}
 frontmost() { osa 'tell application "System Events" to get bundle identifier of first process whose frontmost is true'; }
-count() { grep -c "$1" "$LOG" 2>/dev/null || true; }
-# El diálogo del llavero (SecurityAgent) queda al frente: si el script sigue, Zapdos
-# captura y pega sobre él. Se espera a que el usuario lo responda.
-wait_keychain_dialog() {
-  local warned=""
-  # El diálogo no cambia la app «al frente»: se detecta por sus ventanas.
-  while [[ "$(osa 'tell application "System Events" to count windows of (every process whose bundle identifier is "com.apple.SecurityAgent")' 2>/dev/null | tr -cd '1-9')" != "" ]]; do
-    [[ -z "$warned" ]] && { say "Diálogo del llavero abierto: escribe tu contraseña y pulsa Always Allow. Espero…"; warned=1; }
-    sleep 1
-  done
-}
-wait_count() { # patrón, mínimo, segundos
-  local i; for ((i = 0; i < $3 * 10; i++)); do [[ "$(count "$1")" -ge "$2" ]] && return 0; sleep 0.1; done; return 1
-}
+at_least() { [[ "$(count "$1")" -ge "$2" ]]; } # patrón, mínimo
+wait_count() { wait_until "$3" at_least "$1" "$2"; } # patrón, mínimo, segundos
 # La ventana es un panel no activante (ticket 17): recibe el teclado sin activar Zapdos, así
 # que la app al frente sigue siendo la de origen. «Con foco» = la última línea `ventana` del
 # log (hook de depuración) dice key=true y Zapdos no está al frente.
 panel_key() { [[ "$(grep '^zapdos: ventana ' "$LOG" | tail -1)" == *key=true* && "$(frontmost)" != "$BUNDLE_ID" ]]; }
-wait_key() { # segundos
-  local i; for ((i = 0; i < $1 * 10; i++)); do panel_key && return 0; sleep 0.1; done; return 1
-}
-wait_hidden() { # segundos
-  local i; for ((i = 0; i < $1 * 10; i++)); do grep '^zapdos: ventana ' "$LOG" | tail -1 | grep -q oculta && return 0; sleep 0.1; done; return 1
-}
-wait_front() { # bundle id, segundos
-  local i; for ((i = 0; i < $2 * 10; i++)); do [[ "$(frontmost)" == "$1" ]] && return 0; sleep 0.1; done; return 1
-}
-last_report() { grep '^zapdos: app=' "$LOG" | tail -1 | sed 's/^zapdos: //'; }
-stop_app() { pkill -x zapdos 2>/dev/null || true; local i; for ((i = 0; i < 50; i++)); do pgrep -xq zapdos || return 0; sleep 0.1; done; }
-new_doc() { # texto
-  wait_keychain_dialog; open -a TextEdit; until pgrep -xq TextEdit; do sleep 0.2; done
-  osa 'tell application "TextEdit" to activate' >/dev/null
-  osa "tell application \"TextEdit\" to make new document with properties {text:\"$1\"}" >/dev/null
-  sleep 0.5; select_all; sleep 0.2
-}
+wait_key() { wait_until "$1" panel_key; } # segundos
+hidden() { grep '^zapdos: ventana ' "$LOG" | tail -1 | grep -q oculta; }
+wait_hidden() { wait_until "$1" hidden; } # segundos
+front_is() { [[ "$(frontmost)" == "$1" ]]; }
+wait_front() { wait_until "$2" front_is "$1"; } # bundle id, segundos
 # Otra app como destino al reabrir: el destino se identifica por pid.
 SE=com.apple.ScriptEditor2
 se_doc() { # texto
@@ -143,13 +114,6 @@ se_doc() { # texto
 }
 se_text()  { osa 'tell application "Script Editor" to get contents of front document'; }
 se_close() { osa 'tell application "Script Editor" to close front document saving no' >/dev/null || true; }
-doc_text()  { osa 'tell application "TextEdit" to get text of front document'; }
-close_doc() { osa 'tell application "TextEdit" to close front document saving no'; }
-clip_intact() { # nombre
-  clip_fingerprint > "$OUT/clip-despues.txt"
-  local lost; lost=$(grep -v ' nil$' "$OUT/clip-antes.txt" | grep -vxF -f "$OUT/clip-despues.txt" || true)
-  row "$1" "$([[ -z "$lost" ]] && echo ✅ || echo ❌)" "${lost:-tipos con datos idénticos}"
-}
 
 # 6. Recarga en caliente y log rotativo (no necesita Accesibilidad ni la key).
 check_reload() {

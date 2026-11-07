@@ -8,8 +8,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-# Reutiliza los helpers del gate (osa, hotkey, select_all, row, clip_*…).
-source scripts/gate-fase0.sh --source
+source scripts/lib.sh
 
 PROVIDER="${1:-anthropic}"
 case "$PROVIDER" in
@@ -17,8 +16,7 @@ case "$PROVIDER" in
   openai)    KIND=openai_compat; BASE='base_url = "https://api.openai.com/v1"'; MODEL="${MODEL:-gpt-4o-mini}" ;;
   *) echo "Proveedor desconocido: $PROVIDER"; exit 2 ;;
 esac
-security find-generic-password -s zapdos -a "$PROVIDER" >/dev/null 2>&1 \
-  || { echo "Falta la key: security add-generic-password -U -s zapdos -a $PROVIDER -w"; exit 1; }
+require_key "$PROVIDER"
 
 OUT=target/e2e; mkdir -p "$OUT"
 LOG="$PWD/$OUT/spike.log"     # absoluta: launchd resuelve rutas relativas desde /
@@ -54,20 +52,10 @@ start_command() { # id
   stop_spike; : > "$LOG"
   launchctl submit -l "$LABEL" -o "$LOG" -e "$LOG" -- "$BIN" "$TOML" "$1"
   # Hasta 60 s: la primera lectura de la key espera al diálogo del llavero (Always Allow).
-  local i; for ((i = 0; i < 600; i++)); do grep -q "residente" "$LOG" 2>/dev/null && break; sleep 0.1; done
-  grep -q "residente" "$LOG" || { echo "El spike no arrancó. Log:"; cat "$LOG"; exit 1; }
+  wait_until 60 grep -q "residente" "$LOG" 2>/dev/null \
+    || { echo "El spike no arrancó. Log:"; cat "$LOG"; exit 1; }
 }
-new_doc() { # texto
-  open -a TextEdit; until pgrep -xq TextEdit; do sleep 0.2; done
-  osascript -e 'tell application "TextEdit" to activate' \
-    -e "tell application \"TextEdit\" to make new document with properties {text:\"$1\"}" >/dev/null
-  sleep 0.5; select_all; sleep 0.2
-}
-doc_text()  { osa 'tell application "TextEdit" to get text of front document'; }
-close_doc() { osa 'tell application "TextEdit" to close front document saving no'; }
-wait_report() { # lineas_antes, segundos
-  local i; for ((i = 0; i < $2 * 10; i++)); do [[ "$(log_lines)" -gt "$1" ]] && return 0; sleep 0.1; done; return 1
-}
+wait_report() { wait_until "$2" more_reports "$1"; } # lineas_antes, segundos
 
 say "Compilando y firmando el spike"
 cargo build -q
@@ -91,9 +79,7 @@ if [[ "$(printf '%s' "$got" | tr -d '[:space:][:punct:]')" == "HOLAZAPDOS" && "$
 else
   row "Invocación real" "❌ («${got}»)" "$rep"
 fi
-clip_fingerprint > "$OUT/clip-despues.txt"
-lost=$(grep -v ' nil$' "$OUT/clip-antes.txt" | grep -vxF -f "$OUT/clip-despues.txt" || true)
-row "Clipboard tras la Invocación" "$([[ -z "$lost" ]] && echo ✅ || echo ❌)" "${lost:-tipos con datos idénticos}"
+clip_intact "Clipboard tras la Invocación"
 
 # 2. Cancelación: segundo ⌃⌥U con el stream en curso → no se pega nada.
 say "Cancelación en vuelo"
