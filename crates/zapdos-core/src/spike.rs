@@ -50,15 +50,28 @@ pub enum Outcome {
     Copied,
     /// El destino no recuperó el foco: el resultado se copió en vez de pegarse.
     CopiedFocusLost,
+    /// Menú de acciones: la entrada queda en el clipboard.
+    InputCopied,
 }
 
 /// Lo que el usuario hace con el resultado.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     /// Enter: la acción primaria del comando (`output`).
     Primary,
     /// Esc: descartar sin tocar nada.
     Cancel,
+    /// Menú de acciones: pegar aunque `output = "copy"`.
+    Paste,
+    /// Menú de acciones: copiar el resultado sin restaurar el clipboard anterior.
+    CopyResponse,
+    /// Menú de acciones: copiar la entrada.
+    CopyInput,
+    /// Menú de acciones: repetir la llamada con la misma entrada.
+    Retry,
+    /// La vista se reabrió sobre el resultado: el destino pasa a ser la app activa justo
+    /// antes de reabrir. La Invocación sigue esperando otra acción.
+    Retarget(Destination),
 }
 
 /// La vista de resultado, vista desde la Invocación.
@@ -285,7 +298,8 @@ pub fn run_command(
 }
 
 /// La Invocación de un comando: captura → `ui.show` → LLM (deltas a `ui`) → `ui.decide`
-/// → acción primaria. Sin entrada no se muestra nada ni se llama al LLM; ante un error,
+/// → acción (primaria o del menú; Retry vuelve a `ui.show`). El clipboard se restaura tras
+/// capturar, así que un resultado pendiente no retiene el del usuario. Sin entrada no se muestra nada ni se llama al LLM; ante un error,
 /// Esc o `cancel` no se pega y el clipboard se restaura.
 pub fn invoke(
     p: &Ports,
@@ -296,58 +310,92 @@ pub fn invoke(
     ui: &mut dyn Ui,
 ) -> Report {
     let mut report = Report::default();
-    let Some(mut c) = capture(p, &mut report) else {
+    let Some(c) = capture(p, &mut report) else {
         return report;
     };
+    let Captured {
+        mut destination,
+        restore,
+        selection,
+        clipboard,
+    } = c;
+    // La entrada ya está en memoria: el clipboard vuelve a ser del usuario mientras el
+    // resultado espera (puede quedar pendiente minutos).
+    drop(restore);
     let inputs = Inputs {
-        selection: c.selection.take(),
-        clipboard: c.clipboard.take(),
+        selection,
+        clipboard,
         argument: None, // sin launcher todavía (ticket 10)
     };
-    report.source = command.resolve(&inputs).map(|(s, _)| s);
-    let Some(prompt) = command.render_prompt(&inputs) else {
+    let resolved = command.resolve(&inputs);
+    report.source = resolved.map(|(s, _)| s);
+    let input = resolved.map(|(_, t)| t.to_string());
+    let (Some(prompt), Some(input)) = (command.render_prompt(&inputs), input) else {
         report.outcome = Outcome::NoInput;
         return report;
     };
-    ui.show();
     let request = ChatRequest {
         model: &command.model,
         system: command.system.as_deref(),
         prompt: &prompt,
         temperature: command.temperature,
     };
-    let start = Instant::now();
-    let result = llm.stream_cancellable(&request, cancel, &mut |d| ui.delta(d));
-    report.llm = Some(start.elapsed());
-    // La cancelación manda aunque el adapter haya terminado: no depende de que la respete.
-    if cancel.load(Ordering::Relaxed) {
-        report.outcome = Outcome::Cancelled;
-        return report;
-    }
-    let text = match result.map(|text| post_process(&text, command.strip_code_fence)) {
-        Ok(text) if !text.is_empty() => text,
-        Ok(_) => {
-            report.outcome = Outcome::LlmFailed("respuesta vacía".into());
+    'stream: loop {
+        ui.show();
+        let start = Instant::now();
+        let result = llm.stream_cancellable(&request, cancel, &mut |d| ui.delta(d));
+        report.llm = Some(start.elapsed());
+        // La cancelación manda aunque el adapter haya terminado: no depende de que la respete.
+        if cancel.load(Ordering::Relaxed) {
+            report.outcome = Outcome::Cancelled;
             return report;
         }
-        Err(e) => {
-            report.outcome = Outcome::LlmFailed(e);
+        let text = match result.map(|text| post_process(&text, command.strip_code_fence)) {
+            Ok(text) if !text.is_empty() => text,
+            Ok(_) => {
+                report.outcome = Outcome::LlmFailed("respuesta vacía".into());
+                return report;
+            }
+            Err(e) => {
+                report.outcome = Outcome::LlmFailed(e);
+                return report;
+            }
+        };
+        loop {
+            let action = ui.decide(&text);
+            if cancel.load(Ordering::Relaxed) {
+                report.outcome = Outcome::Cancelled;
+                return report;
+            }
+            report.outcome = match action {
+                Action::Cancel => Outcome::Cancelled,
+                Action::Retarget(d) => {
+                    destination = d;
+                    continue;
+                }
+                Action::Retry => continue 'stream,
+                Action::CopyInput => copy(p, &input, Outcome::InputCopied),
+                Action::CopyResponse => copy(p, &text, Outcome::Copied),
+                Action::Primary if command.output == Output::Copy => {
+                    copy(p, &text, Outcome::Copied)
+                }
+                Action::Primary | Action::Paste => {
+                    if return_focus(p, &destination) {
+                        let mut restore = RestoreGuard {
+                            clipboard: p.clipboard,
+                            snapshot: Some(p.clipboard.snapshot()),
+                            delay: Duration::ZERO,
+                        };
+                        paste(p, &mut report, &mut restore, &text, restore_delay);
+                        return report;
+                    }
+                    // Nunca se pega en otra ventana.
+                    copy(p, &text, Outcome::CopiedFocusLost)
+                }
+            };
             return report;
         }
-    };
-    if ui.decide(&text) == Action::Cancel || cancel.load(Ordering::Relaxed) {
-        report.outcome = Outcome::Cancelled;
-        return report;
     }
-    if command.output == Output::Copy {
-        report.outcome = copy(p, &mut c.restore, &text, Outcome::Copied);
-    } else if return_focus(p, &c.destination) {
-        paste(p, &mut report, &mut c.restore, &text, restore_delay);
-    } else {
-        // Nunca se pega en otra ventana.
-        report.outcome = copy(p, &mut c.restore, &text, Outcome::CopiedFocusLost);
-    }
-    report
 }
 
 /// Devuelve el foco al destino y espera a que sea la app activa (hasta `FOCUS_TIMEOUT`).
@@ -365,10 +413,9 @@ fn return_focus(p: &Ports, destination: &Destination) -> bool {
     }
 }
 
-/// Copia sin marca transitoria y desarma el guard: el resultado se queda en el clipboard.
-fn copy(p: &Ports, restore: &mut RestoreGuard, text: &str, ok: Outcome) -> Outcome {
+/// Copia sin marca transitoria: lo copiado se queda en el clipboard.
+fn copy(p: &Ports, text: &str, ok: Outcome) -> Outcome {
     if p.clipboard.copy_text(text) {
-        restore.snapshot = None;
         ok
     } else {
         Outcome::ClipboardWriteFailed
@@ -853,7 +900,8 @@ mod tests {
     /// La vista de resultado fake: anota lo que ve el usuario y responde con `action`.
     struct FakeUi<'a> {
         fakes: &'a Fakes,
-        action: Action,
+        /// Las acciones del usuario, en orden; agotadas, Esc.
+        actions: Vec<Action>,
         events: Vec<String>,
     }
 
@@ -868,15 +916,27 @@ mod tests {
         }
         fn decide(&mut self, result: &str) -> Action {
             self.events.push(format!("decide {result}"));
-            self.action
+            match self.actions.is_empty() {
+                true => Action::Cancel,
+                false => self.actions.remove(0),
+            }
         }
     }
 
     fn invoke_with(f: &Fakes, llm: &FakeLlm, extra: &str, action: Action) -> (Report, Vec<String>) {
+        invoke_actions(f, llm, extra, vec![action])
+    }
+
+    fn invoke_actions(
+        f: &Fakes,
+        llm: &FakeLlm,
+        extra: &str,
+        actions: Vec<Action>,
+    ) -> (Report, Vec<String>) {
         let config = command_with("http://x", SOURCES, extra);
         let mut ui = FakeUi {
             fakes: f,
-            action,
+            actions,
             events: vec![],
         };
         let report = invoke(
@@ -966,5 +1026,107 @@ mod tests {
         let (e, events) = invoke_with(&f, &llm, "", Action::Primary);
         assert!(events.is_empty());
         assert_eq!(e.outcome, Outcome::NoInput);
+    }
+
+    fn user_copied(text: &str) -> ClipboardSnapshot {
+        vec![vec![(TEXT.to_string(), text.as_bytes().to_vec())]]
+    }
+
+    #[test]
+    fn copy_response_deja_el_resultado_en_el_clipboard_sin_restaurar_ni_pegar() {
+        let f = Fakes::with_selection(Some("ola"));
+        let llm = FakeLlm::replying(Ok("Hola"));
+        let (e, _) = invoke_with(&f, &llm, "", Action::CopyResponse);
+        assert!(f.pasted.borrow().is_empty());
+        assert_eq!(*f.clipboard.borrow(), user_copied("Hola"));
+        assert_eq!(e.outcome, Outcome::Copied);
+    }
+
+    #[test]
+    fn copiar_la_entrada_deja_la_entrada_en_el_clipboard() {
+        let f = Fakes::with_selection(Some("ola"));
+        let llm = FakeLlm::replying(Ok("Hola"));
+        let (e, _) = invoke_with(&f, &llm, "", Action::CopyInput);
+        assert!(f.pasted.borrow().is_empty());
+        assert_eq!(*f.clipboard.borrow(), user_copied("ola"));
+        assert_eq!(e.outcome, Outcome::InputCopied);
+    }
+
+    #[test]
+    fn paste_del_menu_pega_aunque_la_accion_primaria_sea_copiar() {
+        let f = Fakes::with_selection(Some("ola"));
+        let llm = FakeLlm::replying(Ok("Hola"));
+        let (e, _) = invoke_with(&f, &llm, "output = \"copy\"", Action::Paste);
+        assert_eq!(*f.pasted.borrow(), [Some("Hola".to_string())]);
+        assert_eq!(*f.clipboard.borrow(), original());
+        assert_eq!(e.outcome, Outcome::Pasted);
+    }
+
+    #[test]
+    fn retry_repite_la_llamada_con_la_misma_entrada() {
+        let f = Fakes::with_selection(Some("ola"));
+        let llm = FakeLlm::replying(Ok("Hola"));
+        let (e, events) = invoke_actions(&f, &llm, "", vec![Action::Retry, Action::Primary]);
+        let prompts = llm.prompts.borrow();
+        assert_eq!(prompts.len(), 2);
+        assert_eq!(prompts[0], prompts[1]);
+        assert_eq!(events.iter().filter(|e| *e == "show").count(), 2);
+        assert_eq!(*f.pasted.borrow(), [Some("Hola".to_string())]);
+        assert_eq!(e.outcome, Outcome::Pasted);
+    }
+
+    #[test]
+    fn el_pendiente_reabierto_pega_en_la_app_activa_al_reabrir() {
+        let f = Fakes::with_selection(Some("ola"));
+        let llm = FakeLlm::replying(Ok("Hola"));
+        // La ventana se ocultó; el usuario pasó a otra app (pid 7) y reabrió el resultado.
+        let other = Destination {
+            bundle_id: None,
+            pid: 7,
+        };
+        let (e, events) =
+            invoke_actions(&f, &llm, "", vec![Action::Retarget(other), Action::Primary]);
+        assert_eq!(
+            events,
+            ["show", "delta Ho", "delta la", "decide Hola", "decide Hola"]
+        );
+        assert_eq!(*f.frontmost.borrow(), 7);
+        assert_eq!(*f.pasted.borrow(), [Some("Hola".to_string())]);
+        assert_eq!(e.outcome, Outcome::Pasted);
+    }
+
+    #[test]
+    fn lo_que_el_usuario_copia_con_el_resultado_pendiente_sobrevive_al_pegado() {
+        let mut f = Fakes::with_selection(None);
+        f.copied = Some("ola".into()); // copia simulada: pisa el clipboard durante la captura
+        let llm = FakeLlm::replying(Ok("Hola"));
+        let config = command_with("http://x", SOURCES, "");
+        struct CopiesWhilePending<'a>(&'a Fakes);
+        impl Ui for CopiesWhilePending<'_> {
+            fn show(&mut self) {}
+            fn delta(&mut self, _: &str) {}
+            fn decide(&mut self, _: &str) -> Action {
+                // Mientras el resultado espera, el clipboard ya es el del usuario.
+                assert_eq!(*self.0.clipboard.borrow(), original());
+                self.0.copy_text("nuevo");
+                Action::Primary
+            }
+        }
+        let e = invoke(
+            &Ports {
+                focus: &f,
+                selection: &f,
+                clipboard: &f,
+                keyboard: &f,
+            },
+            config.command("fix").unwrap(),
+            &llm,
+            &AtomicBool::new(false),
+            Duration::ZERO,
+            &mut CopiesWhilePending(&f),
+        );
+        assert_eq!(*f.pasted.borrow(), [Some("Hola".to_string())]);
+        assert_eq!(*f.clipboard.borrow(), user_copied("nuevo"));
+        assert_eq!(e.outcome, Outcome::Pasted);
     }
 }
