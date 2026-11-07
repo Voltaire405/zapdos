@@ -3,6 +3,8 @@
 //! La Invocación vive en `zapdos-core`; aquí solo se conectan Tauri y los puertos de macOS.
 //! El WebView solo recibe eventos `invocation://*`: ni keys ni HTTP.
 
+mod tray;
+
 #[cfg(target_os = "macos")]
 mod app {
     /// Todo `eprintln!` de este módulo (y de sus hijos) va a stderr y al log rotativo (`app_log_dir`), así
@@ -18,14 +20,13 @@ mod app {
     }
 
     mod launcher;
+    mod status_icon;
 
     use std::path::PathBuf;
     use std::sync::OnceLock;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex, mpsc};
     use std::time::Duration;
-    use tauri::menu::{Menu, MenuItem};
-    use tauri::tray::TrayIconBuilder;
     use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewWindow};
     use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
     use tauri_plugin_notification::NotificationExt;
@@ -58,11 +59,25 @@ mod app {
     pub fn run() {
         tauri::Builder::default()
             // Primero: una segunda instancia termina sin crear otro icono.
-            .plugin(tauri_plugin_single_instance::init(|_, _, _| {
+            .plugin(tauri_plugin_single_instance::init(|app, argv, _| {
+                // Solo en depuración: `zapdos --tray=<id>` pulsa ese ítem del menú (e2e).
+                let item = argv.iter().find_map(|a| a.strip_prefix("--tray="));
+                if let (true, Some(id)) = (cfg!(debug_assertions), item) {
+                    let (app, id) = (app.clone(), id.to_string());
+                    let _ = app
+                        .clone()
+                        .run_on_main_thread(move || status_icon::on_menu(&app, &id));
+                    return;
+                }
                 eprintln!("zapdos: ya hay una instancia en marcha");
             }))
             .plugin(tauri_plugin_global_shortcut::Builder::new().build())
             .plugin(tauri_plugin_notification::init())
+            .plugin(tauri_plugin_opener::init())
+            .plugin(tauri_plugin_autostart::init(
+                tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+                None,
+            ))
             .manage(Current::default())
             .manage(launcher::Picking::default())
             .invoke_handler(tauri::generate_handler![
@@ -81,21 +96,13 @@ mod app {
                 let window = app.get_webview_window("main").expect("ventana main");
                 // SAFETY: `setup` corre en el hilo principal y la ventana existe.
                 unsafe { float_over_fullscreen(window.ns_window()?) };
-                let quit = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
-                TrayIconBuilder::new()
-                    .icon(app.default_window_icon().expect("icono").clone())
-                    .menu(&Menu::with_items(app, &[&quit])?)
-                    .on_menu_event(|app, e| {
-                        if e.id() == "quit" {
-                            app.exit(0)
-                        }
-                    })
-                    .build(app)?;
+                status_icon::install(app.handle())?;
                 if MacOs.accessibility_trusted(true) {
                     eprintln!("zapdos: permiso de Accesibilidad concedido");
                 } else {
                     eprintln!("zapdos: falta el permiso de Accesibilidad");
                 }
+                status_icon::listen_config(app.handle()); // antes de la carga inicial
                 watch_config(app.handle());
                 eprintln!("zapdos: residente");
                 Ok(())
@@ -118,26 +125,30 @@ mod app {
             return notify(app, "No se encontró la carpeta de configuración");
         };
         eprintln!("zapdos: configuración {}", path.display());
-        let mut live = LiveConfig::new(path);
-        reload(app, &mut live);
+        let live = Arc::new(Mutex::new(LiveConfig::new(path)));
+        app.manage(live.clone());
+        reload(app, &mut live.lock().unwrap());
         let app = app.clone();
         // ponytail: sondeo del contenido cada segundo en vez de FSEvents; basta para un
         // archivo pequeño editado a mano.
         std::thread::spawn(move || {
             loop {
                 std::thread::sleep(CONFIG_POLL);
-                reload(&app, &mut live);
+                reload(&app, &mut live.lock().unwrap());
             }
         });
     }
 
-    fn reload(app: &AppHandle, live: &mut LiveConfig) {
+    pub fn reload(app: &AppHandle, live: &mut LiveConfig) {
         match live.poll() {
             Ok(false) => {}
             Ok(true) => {
                 let config = live.current.clone().expect("recién cargada");
-                let _ = app.global_shortcut().unregister_all();
-                register_commands(app, config);
+                status_icon::loaded(app, &config);
+                if !status_icon::paused(app) {
+                    let _ = app.global_shortcut().unregister_all();
+                    register_commands(app, config);
+                }
                 eprintln!("zapdos: configuración cargada");
                 let _ = app.emit(CONFIG_RELOADED, ());
             }
@@ -195,10 +206,17 @@ mod app {
         let cancel = Arc::new(AtomicBool::new(false));
         let (tx, rx) = mpsc::channel();
         *current = Some((cancel.clone(), tx));
+        let command = &config.commands[index];
+        let title = command.title.clone();
+        status_icon::update(app, |m| {
+            m.used(command.id.get_ref(), &title);
+            m.running = Some(title.clone());
+        });
         let app = app.clone();
         std::thread::spawn(move || {
             run_invocation(&app, &config.commands[index], &config, &cancel, rx);
             *app.state::<Current>().0.lock().unwrap() = None;
+            status_icon::update(&app, |m| m.running = None);
         });
     }
 
