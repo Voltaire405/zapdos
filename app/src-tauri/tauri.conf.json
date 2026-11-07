@@ -19,7 +19,9 @@
         "decorations": false,
         "resizable": false,
         "alwaysOnTop": true,
-        "skipTaskbar": true
+        "skipTaskbar": true,
+        "transparent": true,
+        "windowEffects": { "effects": ["hudWindow"], "state": "active", "radius": 12 }
       }
     ],
     "security": {

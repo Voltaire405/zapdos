@@ -1,0 +1,159 @@
+#!/usr/bin/env bash
+# Capturas del tema (ticket 18) para revisión, sin teclas: el launcher sobre un fondo claro y
+# otro oscuro, la vista de resultado (proveedor local falso), Ajustes y el icono de estado en
+# sus cuatro estados. Salen en target/capturas/. Usa los hooks de depuración (`--tray=`,
+# `--settings=`). Requiere permiso de Grabación de pantalla para la terminal, Pillow, y
+# Accesibilidad (System Events) para situar el icono en la barra de menús.
+#
+# Uso: ./scripts/capturas.sh   # SKIP_BUILD=1 reutiliza el .app compilado
+set -euo pipefail
+cd "$(dirname "$0")/.."
+PREFIX=zapdos
+source scripts/lib.sh
+
+APP="$PWD/target/debug/bundle/macos/Zapdos.app"
+OUT=target/capturas; mkdir -p "$OUT"
+LOG="$PWD/$OUT/app.log"
+TOML="$PWD/$OUT/commands.toml"
+PORT=18787 STALL_PORT=18788
+z() { "$APP/Contents/MacOS/zapdos" "$@" >/dev/null 2>&1 || true; }
+
+screencapture -x "$OUT/.permiso.png" 2>/dev/null \
+  || { echo "Sin permiso de Grabación de pantalla para esta terminal (Ajustes del Sistema → Privacidad)."; exit 1; }
+rm -f "$OUT/.permiso.png"
+
+if [[ -z "${SKIP_BUILD:-}" ]]; then
+  say "Compilando Zapdos.app (debug)"
+  [[ -d app/ui/node_modules ]] || pnpm --dir app/ui install --frozen-lockfile
+  (cd app && ui/node_modules/.bin/tauri build --debug --bundles app) >"$OUT/build.log" 2>&1 \
+    || { tail -30 "$OUT/build.log"; exit 1; }
+  codesign --force --deep --sign "Zapdos Dev" "$APP" 2>/dev/null || true
+fi
+
+valid() {
+  cat > "$TOML" <<EOF
+[launcher]
+hotkey = "Alt+Space"
+
+[[provider]]
+id = "local"
+kind = "openai_compat"
+base_url = "http://127.0.0.1:$PORT/v1"
+requires_key = false
+
+[[provider]]
+id = "lento"
+kind = "openai_compat"
+base_url = "http://127.0.0.1:$STALL_PORT/v1"
+requires_key = false
+
+[[command]]
+id = "resumir"
+title = "Resumir"
+hotkey = "Ctrl+Alt+R"
+input = ["clipboard"]
+provider = "local"
+model = "demo"
+prompt = "{{input}}"
+
+[[command]]
+id = "traducir"
+title = "Traducir al inglés"
+input = ["clipboard"]
+provider = "local"
+model = "demo"
+prompt = "{{input}}"
+
+[[command]]
+id = "lento"
+title = "Comando lento"
+input = ["clipboard"]
+provider = "lento"
+model = "demo"
+prompt = "{{input}}"
+EOF
+}
+
+# Proveedor OpenAI-compatible falso: responde siempre el mismo Markdown en streaming.
+python3 - "$PORT" <<'EOF' & fake=$!
+import json, sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+TEXT = "## Resumen\n\nZapdos **transforma la selección** con un atajo:\n\n- Lee el texto\n- Llama al modelo\n- Pega el resultado\n"
+class H(BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
+        for w in TEXT.split(" "):
+            self.wfile.write(b"data: " + json.dumps({"choices": [{"delta": {"content": w + " "}}]}).encode() + b"\n\n")
+        self.wfile.write(b"data: [DONE]\n\n")
+    def log_message(self, *a): pass
+HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
+EOF
+disown "$fake"
+clip_saved=$(pbpaste 2>/dev/null || true)
+cleanup() { stop_app; kill "$fake" ${stall:-} 2>/dev/null || true; printf '%s' "$clip_saved" | pbcopy; }
+trap cleanup EXIT
+
+say "Arrancando Zapdos"
+stop_app; : > "$LOG"; valid
+open --env "ZAPDOS_CONFIG=$TOML" --stdout "$LOG" --stderr "$LOG" "$APP"
+wait_until 15 grep -q "zapdos: residente" "$LOG" || { cat "$LOG"; exit 1; }
+
+# Rectángulo «x,y,w,h» de la ventana de Zapdos de ese tamaño (CGWindowList, sin permisos).
+bounds() { # ancho
+  swift - "$1" <<'EOF'
+import CoreGraphics
+let l = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as! [[String: Any]]
+for w in l where (w[kCGWindowOwnerName as String] as? String ?? "").lowercased() == "zapdos" {
+  let b = w[kCGWindowBounds as String] as! [String: Double]
+  if Int(b["Width"]!) == Int(CommandLine.arguments[1])! {
+    print("\(Int(b["X"]!) - 24),\(Int(b["Y"]!) - 24),\(Int(b["Width"]!) + 48),\(Int(b["Height"]!) + 48)"); break
+  }
+}
+EOF
+}
+shot() { # nombre, ancho de ventana
+  local r; r=$(bounds "$2")
+  [[ -n "$r" ]] && screencapture -x -R"$r" "$OUT/$1.png" && echo "  $OUT/$1.png" || echo "  ❌ $1: ventana no encontrada"
+}
+
+say "Launcher sobre fondo claro y oscuro"
+for fondo in claro oscuro; do
+  python3 -c "
+import sys; from PIL import Image, ImageDraw
+c = (245, 245, 240) if sys.argv[1] == 'claro' else (12, 12, 14)
+im = Image.new('RGB', (1600, 1000), c); d = ImageDraw.Draw(im)
+for i in range(0, 1600, 80): d.rectangle([i, 0, i + 40, 1000], fill=tuple(min(255, v + 40) if sys.argv[1] == 'oscuro' else v - 40 for v in c))
+im.save(sys.argv[2])" "$fondo" "$OUT/fondo-$fondo.png"
+  open -a Preview "$OUT/fondo-$fondo.png"; sleep 1.5
+  osa 'tell application "Preview" to set bounds of front window to {0, 0, 1920, 1080}' >/dev/null 2>&1 || true
+  sleep 0.5
+  z --tray=launcher; sleep 1
+  shot "launcher-${fondo}" 680
+  z --tray=launcher; sleep 0.5
+  osa 'tell application "Preview" to close front window' >/dev/null 2>&1 || true
+done
+
+say "Vista de resultado"
+printf 'Un texto largo que resumir.' | pbcopy
+z --tray=recent:resumir; sleep 2
+shot resultado 680
+z --tray=cancel; sleep 0.5
+
+say "Ajustes"
+z --settings=open; sleep 1.5
+shot ajustes 600
+
+say "Icono de estado"
+item() { osa "tell application \"System Events\" to get {position, size} of menu bar item 1 of menu bar 2 of (first process whose unix id is $(pgrep -x zapdos))" | tr -d ' '; }
+icon() { # nombre
+  sleep 1
+  local x y w h; IFS=, read -r x y w h <<<"$(item)"
+  screencapture -x -R"$((x - 8)),0,$((w + 16)),$((h + 6))" "$OUT/icono-$1.png" && echo "  $OUT/icono-$1.png"
+}
+icon idle
+nc -l "$STALL_PORT" >/dev/null 2>&1 & stall=$!; disown "$stall"
+sleep 0.3; z --tray=recent:lento; icon running; z --tray=cancel
+z --tray=pause; icon paused; z --tray=pause
+printf '[launcher]\nhotkey = "Alt+Space"\nvisible = sí\n' > "$TOML"; z --tray=reload; icon attention
+valid; z --tray=reload

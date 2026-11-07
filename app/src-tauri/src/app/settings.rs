@@ -7,6 +7,7 @@ use super::{config_path, hide};
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tauri::window::{Effect, EffectState, EffectsBuilder};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_opener::OpenerExt;
 use zapdos_core::config::{Config, ProviderKind};
@@ -210,6 +211,17 @@ pub fn open(app: &AppHandle, section: Option<&str>) {
                 match WebviewWindowBuilder::new(&handle, WINDOW, url)
                     .title("Ajustes de Zapdos")
                     .inner_size(600.0, 640.0)
+                    // Material translúcido como el launcher; `active`: Zapdos nunca es la app
+                    // activa y el material inactivo es plano. Sin barra ni semáforo, como
+                    // Raycast: se cierra con Esc o ⌘W y se arrastra por su franja superior.
+                    .transparent(true)
+                    .effects(
+                        EffectsBuilder::new()
+                            .effect(Effect::HudWindow)
+                            .state(EffectState::Active)
+                            .build(),
+                    )
+                    .decorations(false)
                     .build()
                 {
                     // Como el launcher: recibe el teclado sin activar Zapdos (ticket 17).
