@@ -1,8 +1,9 @@
 //! Adapter `anthropic`: `POST {base_url}/messages` en streaming (Messages API).
 
-use super::{ChatRequest, LlmProvider};
+use super::{ChatRequest, LlmProvider, Timeouts, http_client, lines, provider_error, send};
 use serde_json::{Value, json};
 use std::io::BufRead;
+use std::sync::atomic::AtomicBool;
 
 /// Proveedor Anthropic. `base_url` incluye `/v1` (p. ej. `https://api.anthropic.com/v1`).
 pub struct Anthropic {
@@ -13,15 +14,10 @@ pub struct Anthropic {
 
 impl Anthropic {
     pub fn new(base_url: &str, api_key: String) -> Self {
-        // ponytail: sin timeout, como `OpenAiCompat`; los timeouts llegan con el ticket 08.
-        let client = reqwest::blocking::Client::builder()
-            .timeout(None)
-            .build()
-            .expect("cliente HTTP");
         Anthropic {
             base_url: base_url.trim_end_matches('/').to_string(),
             api_key,
-            client,
+            client: http_client(Timeouts::default()),
         }
     }
 }
@@ -30,6 +26,15 @@ impl LlmProvider for Anthropic {
     fn stream(
         &self,
         request: &ChatRequest,
+        on_delta: &mut dyn FnMut(&str),
+    ) -> Result<String, String> {
+        self.stream_cancellable(request, &AtomicBool::new(false), on_delta)
+    }
+
+    fn stream_cancellable(
+        &self,
+        request: &ChatRequest,
+        cancel: &AtomicBool,
         on_delta: &mut dyn FnMut(&str),
     ) -> Result<String, String> {
         // ponytail: `max_tokens` es obligatorio en la API y el comando no lo configura.
@@ -45,30 +50,31 @@ impl LlmProvider for Anthropic {
         if let Some(t) = request.temperature {
             body["temperature"] = json!(t);
         }
-        let response = self
-            .client
-            .post(format!("{}/messages", self.base_url))
-            .header("x-api-key", &self.api_key)
-            .header("anthropic-version", "2023-06-01")
-            .header("Accept", "text/event-stream")
-            .json(&body)
-            .send()
-            .map_err(|e| format!("sin conexión: {e}"))?;
-        let status = response.status();
-        if !status.is_success() {
-            let text = response.text().unwrap_or_default();
-            return Err(format!("HTTP {}: {}", status.as_u16(), text.trim()));
-        }
-        parse_sse(std::io::BufReader::new(response), on_delta)
+        let response = send(
+            self.client
+                .post(format!("{}/messages", self.base_url))
+                .header("x-api-key", &self.api_key)
+                .header("anthropic-version", "2023-06-01")
+                .header("Accept", "text/event-stream")
+                .json(&body),
+        )?;
+        parse_sse_lines(lines(std::io::BufReader::new(response), cancel), on_delta)
     }
 }
 
 /// Lee eventos SSE de la Messages API hasta `message_stop`. Cada `data:` lleva su `type`,
 /// así que las líneas `event:` se ignoran; los eventos desconocidos (`ping`, …) también.
 pub fn parse_sse(reader: impl BufRead, on_delta: &mut dyn FnMut(&str)) -> Result<String, String> {
+    parse_sse_lines(lines(reader, &AtomicBool::new(false)), on_delta)
+}
+
+fn parse_sse_lines(
+    lines: impl Iterator<Item = Result<String, String>>,
+    on_delta: &mut dyn FnMut(&str),
+) -> Result<String, String> {
     let mut text = String::new();
-    for line in reader.lines() {
-        let line = line.map_err(|e| format!("stream interrumpido: {e}"))?;
+    for line in lines {
+        let line = line?;
         let Some(data) = line.trim_end_matches('\r').strip_prefix("data:") else {
             continue;
         };
@@ -82,10 +88,7 @@ pub fn parse_sse(reader: impl BufRead, on_delta: &mut dyn FnMut(&str)) -> Result
                 }
             }
             Some("message_stop") => return Ok(text),
-            Some("error") => {
-                let message = event["error"]["message"].as_str();
-                return Err(message.unwrap_or("error del proveedor").to_string());
-            }
+            Some("error") => return Err(provider_error(&event["error"])),
             _ => {}
         }
     }
@@ -115,9 +118,9 @@ mod tests {
     }
 
     #[test]
-    fn evento_error_corta_el_stream_con_su_mensaje() {
+    fn evento_error_corta_el_stream_sin_mostrar_su_mensaje() {
         let (r, deltas) = parse(ERROR);
-        assert_eq!(r.unwrap_err(), "Overloaded");
+        assert_eq!(r.unwrap_err(), "error del proveedor: overloaded_error");
         assert_eq!(deltas, ["uno"]);
     }
 
@@ -198,5 +201,42 @@ mod tests {
     fn stream_cortado_sin_message_stop_es_error() {
         let (r, _) = parse(&TEXT.replace("message_stop", "otro"));
         assert!(r.is_err());
+    }
+
+    fn hola() -> ChatRequest<'static> {
+        ChatRequest {
+            model: "m",
+            system: None,
+            prompt: "hola",
+            temperature: None,
+        }
+    }
+
+    #[test]
+    fn un_401_se_traduce_sin_mostrar_el_cuerpo() {
+        let body = "{\"type\":\"error\",\"error\":{\"type\":\"authentication_error\",\"message\":\"invalid x-api-key sk-ant-FAKE9xQz\"}}";
+        let (base_url, _server) = crate::llm::fake_server::serve_once("401 Unauthorized", body);
+        let err = Anthropic::new(&base_url, "sk-ant-FAKE9xQz".into())
+            .stream(&hola(), &mut |_| {})
+            .unwrap_err();
+        assert_eq!(err.to_string(), "key inválida (401)");
+    }
+
+    #[test]
+    fn cancelar_corta_el_stream_de_anthropic() {
+        use std::sync::atomic::Ordering;
+        let gap = std::time::Duration::from_millis(50);
+        let chunks = TEXT.split_inclusive("\n\n").map(|c| (gap, c)).collect();
+        let (base_url, _server) = crate::llm::fake_server::serve_chunks("200 OK", chunks);
+        let cancel = AtomicBool::new(false);
+        let mut deltas = vec![];
+        let err = Anthropic::new(&base_url, "k".into())
+            .stream_cancellable(&hola(), &cancel, &mut |d| {
+                deltas.push(d.to_string());
+                cancel.store(true, Ordering::Relaxed);
+            })
+            .unwrap_err();
+        assert_eq!(err, crate::llm::CANCELLED);
+        assert_eq!(deltas, ["uno, dos, t"]);
     }
 }
