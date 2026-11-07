@@ -96,6 +96,7 @@ run_vscode() {
   local f="$PWD/$OUT/vscode.txt" before got
   printf 'hola zapdos' > "$f"
   open -a "Visual Studio Code" "$f"; sleep 4
+  osa 'tell application "Visual Studio Code" to activate'; sleep 1
   select_all; sleep 0.2
   before=$(log_lines); hotkey; sleep 1.2
   osa 'tell application "System Events" to keystroke "s" using command down'; sleep 0.5
@@ -175,6 +176,11 @@ latencies() {
               ok = (lim && v[s, k] < lim) ? "✅" : (lim ? "❌" : "-")
               printf "%s\t%s\t%d muestras, p95=%.1f ms (objetivo < %d ms)\n", s, ok, n[s], v[s, k], lim } }' \
     | while IFS=$'\t' read -r s ok detail; do row "Latencia $s" "$ok" "$detail"; done
+  # Una espera agotada indica un modificador «pegado» (p. ej. ⌘ sin liberar tras un evento simulado).
+  local stuck total
+  stuck=$(grep -c 'modificadores_sueltos=false' "$LOG" || true)
+  total=$(grep -c 'modificadores_sueltos=' "$LOG" || true)
+  row "Modificadores liberados" "$([[ $stuck -eq 0 ]] && echo ✅ || echo ❌)" "$((total - stuck))/$total esperas sin agotar el timeout"
 }
 
 [[ "${1:-}" == --source ]] && return 0
