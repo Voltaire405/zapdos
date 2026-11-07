@@ -5,7 +5,7 @@ fn main() {
     use global_hotkey::hotkey::{Code, HotKey, Modifiers};
     use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
     use zapdos_core::ports::Permissions;
-    use zapdos_core::spike::{Ports, run_uppercase};
+    use zapdos_core::spike::{Ports, RESTORE_DELAY, run_uppercase};
     use zapdos_platform::macos::{MacOs, run_event_loop};
 
     if MacOs.accessibility_trusted(true) {
@@ -16,6 +16,13 @@ fn main() {
              Privacidad y seguridad → Accesibilidad; el atajo no funcionará hasta entonces."
         );
     }
+
+    // Retardo de restauración del clipboard, ajustable para probar apps lentas.
+    let restore_delay = std::env::var("ZAPDOS_RESTORE_DELAY_MS")
+        .ok()
+        .and_then(|ms| ms.parse().ok())
+        .map_or(RESTORE_DELAY, std::time::Duration::from_millis);
+    eprintln!("zapdos-spike: retardo de restauración {restore_delay:?}");
 
     // Sin Shift: con Shift el ⌘C simulado del respaldo sería ⌘⇧C (historia 5).
     let hotkey = HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyU);
@@ -31,12 +38,15 @@ fn main() {
             eprintln!("zapdos-spike: sin permiso de Accesibilidad");
         }
         let p = &MacOs;
-        let report = run_uppercase(&Ports {
-            focus: p,
-            selection: p,
-            clipboard: p,
-            keyboard: p,
-        });
+        let report = run_uppercase(
+            &Ports {
+                focus: p,
+                selection: p,
+                clipboard: p,
+                keyboard: p,
+            },
+            restore_delay,
+        );
         eprintln!("zapdos-spike: {report}");
     }));
 

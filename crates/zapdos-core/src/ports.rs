@@ -20,9 +20,17 @@ pub trait SelectionReader {
     fn read(&self, destination: &Destination) -> Option<String>;
 }
 
+/// Copia de todo el clipboard: por cada ítem, sus pares (tipo, bytes) en orden.
+pub type ClipboardSnapshot = Vec<Vec<(String, Vec<u8>)>>;
+
 pub trait ClipboardStore {
     fn read_text(&self) -> Option<String>;
+    /// Escritura temporal para pegar: va marcada como transitoria para los gestores de historial.
     fn write_text(&self, text: &str) -> bool;
+    /// Copia todos los ítems y tipos del clipboard.
+    fn snapshot(&self) -> ClipboardSnapshot;
+    /// Sustituye el clipboard por `snapshot`.
+    fn restore(&self, snapshot: &ClipboardSnapshot) -> bool;
 }
 
 pub trait KeyboardSimulator {

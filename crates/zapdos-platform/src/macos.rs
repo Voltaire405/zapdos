@@ -4,7 +4,10 @@ use std::ptr::NonNull;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString, NSWorkspace};
+use objc2::runtime::ProtocolObject;
+use objc2_app_kit::{
+    NSPasteboard, NSPasteboardItem, NSPasteboardTypeString, NSPasteboardWriting, NSWorkspace,
+};
 use objc2_application_services::{
     AXError, AXIsProcessTrustedWithOptions, AXUIElement, kAXTrustedCheckOptionPrompt,
 };
@@ -12,7 +15,7 @@ use objc2_core_foundation::{CFBoolean, CFDictionary, CFRetained, CFString, CFTyp
 use objc2_core_graphics::{
     CGEvent, CGEventFlags, CGEventSource, CGEventSourceStateID, CGEventTapLocation,
 };
-use objc2_foundation::NSString;
+use objc2_foundation::{NSArray, NSData, NSString};
 use zapdos_core::ports::*;
 
 /// Implementa todos los puertos del spike sobre las APIs de macOS.
@@ -64,9 +67,47 @@ impl ClipboardStore for MacOs {
     fn write_text(&self, text: &str) -> bool {
         let pb = NSPasteboard::generalPasteboard();
         pb.clearContents();
-        unsafe { pb.setString_forType(&NSString::from_str(text), NSPasteboardTypeString) }
+        // Marca transitoria (nspasteboard.org): Maccy y compañía no registran esta escritura.
+        let written =
+            unsafe { pb.setString_forType(&NSString::from_str(text), NSPasteboardTypeString) };
+        written && pb.setData_forType(Some(&NSData::new()), &NSString::from_str(TRANSIENT_TYPE))
+    }
+
+    fn snapshot(&self) -> ClipboardSnapshot {
+        let pb = NSPasteboard::generalPasteboard();
+        let Some(items) = pb.pasteboardItems() else {
+            return vec![];
+        };
+        items
+            .iter()
+            .map(|item| {
+                item.types()
+                    .iter()
+                    .filter_map(|t| Some((t.to_string(), item.dataForType(&t)?.to_vec())))
+                    .collect()
+            })
+            .collect()
+    }
+
+    fn restore(&self, snapshot: &ClipboardSnapshot) -> bool {
+        let items: Vec<_> = snapshot
+            .iter()
+            .map(|types| {
+                let item = NSPasteboardItem::new();
+                for (t, bytes) in types {
+                    item.setData_forType(&NSData::with_bytes(bytes), &NSString::from_str(t));
+                }
+                ProtocolObject::<dyn NSPasteboardWriting>::from_retained(item)
+            })
+            .collect();
+        let pb = NSPasteboard::generalPasteboard();
+        pb.clearContents();
+        items.is_empty() || pb.writeObjects(&NSArray::from_retained_slice(&items))
     }
 }
+
+/// Tipo vacío que marca una escritura como transitoria.
+const TRANSIENT_TYPE: &str = "org.nspasteboard.TransientType";
 
 const MODIFIERS: CGEventFlags = CGEventFlags::MaskCommand
     .union(CGEventFlags::MaskAlternate)
@@ -123,4 +164,40 @@ pub fn run_event_loop() {
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
     app.run();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Toca el clipboard real del usuario: `cargo test -p zapdos-platform -- --ignored`.
+    #[test]
+    #[ignore]
+    fn snapshot_y_restore_conservan_todos_los_tipos() {
+        let original = MacOs.snapshot();
+        let rich = vec![
+            vec![
+                ("public.utf8-plain-text".into(), b"hola".to_vec()),
+                ("public.rtf".into(), b"{\\rtf1 hola}".to_vec()),
+                ("com.example.propio".into(), vec![0, 1, 2, 255]),
+            ],
+            vec![("public.png".into(), vec![0x89, b'P', b'N', b'G'])],
+        ];
+        assert!(MacOs.restore(&rich));
+        let roundtrip = MacOs.snapshot();
+        // macOS añade tipos derivados (p. ej. UTF-16); restaurarlos de nuevo no cambia nada.
+        assert!(MacOs.restore(&roundtrip));
+        let again = MacOs.snapshot();
+
+        assert!(MacOs.write_text("temporal"));
+        let transient = MacOs.snapshot();
+
+        MacOs.restore(&original);
+        assert_eq!(again, roundtrip);
+        assert_eq!(roundtrip.len(), rich.len());
+        for (got, want) in roundtrip.iter().zip(&rich) {
+            assert!(want.iter().all(|pair| got.contains(pair)), "{got:?}");
+        }
+        assert!(transient[0].iter().any(|(t, _)| t == TRANSIENT_TYPE));
+    }
 }
