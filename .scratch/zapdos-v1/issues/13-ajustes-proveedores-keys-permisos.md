@@ -12,10 +12,14 @@ Al arrancar sin permiso de Accesibilidad se muestra un onboarding con un botón 
 
 **Blocked by:** 09, 12
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] Guardar una key y pulsar «Probar» confirma la conexión o muestra el error mapeado
 - [x] El WebView solo recibe «hay key» o «no hay key»; nunca el valor
 - [x] Sin permiso, el onboarding abre el panel correcto de Ajustes del Sistema
 - [x] Revocar el permiso con la app abierta pone el icono en `attention` en ≤ 5 s
 - [x] Los retardos y timeouts editados se aplican sin reiniciar
+
+## Comments
+
+2026-11-07: resuelto en spec/zapdos-v1. Verificado con `./scripts/e2e-fase2.sh` (17 ✅ + launcher escrito a mano) y `./scripts/e2e-icono.sh` (55/55 ✅), tras el panel no activante (ticket 17) y las keys de prueba por archivo (0273cb9, a1e7791).

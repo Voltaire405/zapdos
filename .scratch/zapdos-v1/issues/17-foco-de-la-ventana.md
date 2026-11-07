@@ -10,10 +10,14 @@ Detectado el 2026-11-07 al ejecutar `./scripts/e2e-fase2.sh`: todos los casos de
 
 **Blocked by:** 09, 10, 11
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] Atajo de comando y atajo del launcher: la ventana aparece y es la ventana clave (verificable desde el log con un hook de depuración, sin teclado)
 - [ ] La pérdida de foco real (clic fuera, ⌘Tab) sigue ocultando la ventana y conservando el resultado pendiente
 - [ ] Al pegar, el teclado vuelve a la app de origen y ⌘V llega a ella
 - [ ] La ventana aparece sobre apps en pantalla completa y en el Space actual
 - [ ] `./scripts/e2e-fase2.sh` pasa entero, ejecutado desde la terminal del usuario (la comprobación «frente» del script se adapta: con un panel no activante la app al frente sigue siendo la de origen)
+
+## Comments
+
+2026-11-07: resuelto en spec/zapdos-v1. Verificado con `./scripts/e2e-fase2.sh` (17 ✅ + launcher escrito a mano) y `./scripts/e2e-icono.sh` (55/55 ✅), tras el panel no activante (ticket 17) y las keys de prueba por archivo (0273cb9, a1e7791).

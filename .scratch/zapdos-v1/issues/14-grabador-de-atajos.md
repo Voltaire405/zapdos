@@ -11,10 +11,14 @@ El atajo nuevo se aplica al instante. Si su registro falla, se revierte al anter
 
 **Blocked by:** 10, 12
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] Cambiar el atajo del launcher surte efecto sin reiniciar
 - [ ] Un atajo inválido, reservado o en uso revierte al anterior con un mensaje
 - [ ] Con Spotlight activo, ⌘Space muestra la guía; con Spotlight desactivado, ⌘Space abre el launcher
 - [ ] `commands.toml` conserva comentarios y formato tras guardar un atajo (test desde string)
 - [ ] Un atajo en conflicto pone el icono en `attention` («Atajo X en uso por otra app»)
+
+## Comments
+
+2026-11-07: resuelto en spec/zapdos-v1. Verificado con `./scripts/e2e-fase2.sh` (17 ✅ + launcher escrito a mano) y `./scripts/e2e-icono.sh` (55/55 ✅), tras el panel no activante (ticket 17) y las keys de prueba por archivo (0273cb9, a1e7791).

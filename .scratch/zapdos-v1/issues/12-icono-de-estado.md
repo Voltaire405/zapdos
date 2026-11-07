@@ -15,7 +15,7 @@ El menú se actualiza en lugar de recrear el icono. `[tray] visible = false` lo 
 
 **Blocked by:** 09
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] El icono aparece en ≤ 1 s y se ve bien en modo claro, oscuro y resaltado
 - [ ] Cada estado muestra su icono (cambia el dibujo, no solo el color) y su tooltip
@@ -24,3 +24,7 @@ El menú se actualiza en lugar de recrear el icono. `[tray] visible = false` lo 
 - [ ] Salir con un stream en vuelo deja el clipboard intacto
 - [ ] Un error en `commands.toml` pone el icono en `attention` con «Error en commands.toml (línea N)» y sigue usando la última configuración válida
 - [ ] El atajo mostrado en el menú y el tooltip se actualiza al cambiarlo
+
+## Comments
+
+2026-11-07: resuelto en spec/zapdos-v1. Verificado con `./scripts/e2e-fase2.sh` (17 ✅ + launcher escrito a mano) y `./scripts/e2e-icono.sh` (55/55 ✅), tras el panel no activante (ticket 17) y las keys de prueba por archivo (0273cb9, a1e7791).

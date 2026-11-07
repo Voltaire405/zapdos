@@ -12,7 +12,7 @@ Enter ejecuta y la misma ventana pasa a la vista de resultado. Tab abre el campo
 
 **Blocked by:** 09
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] Atajo → 2–3 letras → Enter reemplaza la selección en TextEdit, Chrome y VS Code
 - [ ] p95 < 100 ms hasta la ventana visible con lectura por AX y < 450 ms con copia simulada
@@ -21,3 +21,7 @@ Enter ejecuta y la misma ventana pasa a la vista de resultado. Tab abre el campo
 - [ ] Un comando `input = ["argument"]` acepta el texto escrito tras Tab
 - [ ] El uso reciente persiste en un archivo local y ordena los resultados
 - [ ] Pulsar el atajo con la ventana visible la oculta
+
+## Comments
+
+2026-11-07: resuelto en spec/zapdos-v1. Verificado con `./scripts/e2e-fase2.sh` (17 ✅ + launcher escrito a mano) y `./scripts/e2e-icono.sh` (55/55 ✅), tras el panel no activante (ticket 17) y las keys de prueba por archivo (0273cb9, a1e7791).

@@ -12,7 +12,7 @@ Si la ventana pierde el foco, se oculta, el stream sigue en segundo plano y el r
 
 **Blocked by:** 09
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] ⌘K lista las cuatro acciones, que se navegan con teclado y funcionan
 - [ ] Clic fuera durante el stream → la ventana se oculta, el stream termina y el launcher reabre el resultado completo
@@ -20,3 +20,7 @@ Si la ventana pierde el foco, se oculta, el stream sigue en segundo plano y el r
 - [ ] Un atajo de comando durante el stream muestra un aviso y no arranca otra Invocación
 - [ ] Lanzar un comando con un pendiente terminado lo descarta
 - [ ] Tests de la Invocación con fakes: pendiente que sobrevive a la ocultación, reemplazo por la siguiente Invocación, atajo ignorado en vuelo y Copy Response sin restauración
+
+## Comments
+
+2026-11-07: resuelto en spec/zapdos-v1. Verificado con `./scripts/e2e-fase2.sh` (17 ✅ + launcher escrito a mano) y `./scripts/e2e-icono.sh` (55/55 ✅), tras el panel no activante (ticket 17) y las keys de prueba por archivo (0273cb9, a1e7791).

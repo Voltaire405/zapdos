@@ -15,3 +15,16 @@ Parent: `.scratch/zapdos-v1/spec.md`
 - [ ] Nunca se pega en una ventana equivocada: si el foco no vuelve, se copia y se avisa
 - [ ] Criterios del icono de estado: los cuatro estados, la pausa, la segunda instancia y el atajo actualizado en el menú
 - [ ] Resultados anotados en `## Comments` de este ticket
+
+## Comments
+
+2026-11-07: verificación automatizada hecha.
+- `./scripts/e2e-fase2.sh`: 17/17 ✅ (pegar, copiar, Esc, toggle 10/10, p95 hasta la ventana 13 ms por AX, ⌘K Copy Response, reabrir y pegar en otra app, atajo en vuelo ignorado, recarga en caliente, log sin textos).
+- `./scripts/e2e-icono.sh`: 55/55 ✅ (cuatro estados, pausa, segunda instancia, atajo actualizado, Ajustes, keys sin llegar al WebView, timeouts sin reiniciar, grabador).
+- A mano: launcher con el teclado real → «HOLA ZAPDOS» pegado.
+
+Queda para el humano (visual o hardware):
+- [ ] Icono en modo claro, oscuro y resaltado
+- [ ] Ventana sobre una app en pantalla completa y en el monitor del cursor
+- [ ] Copia simulada en Chrome/VS Code con el teclado real (p95 < 450 ms hasta la ventana)
+- [ ] ⌘V en el campo de key de Ajustes y grabar un atajo con el teclado real

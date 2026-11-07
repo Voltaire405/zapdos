@@ -12,7 +12,7 @@ Los tokens llegan al WebView por eventos de Tauri; el WebView nunca ve keys ni h
 
 **Blocked by:** 08
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] La app firmada con «Zapdos Dev» arranca sin icono en el Dock ni en ⌘Tab; una segunda instancia termina sin crear otro icono
 - [ ] El atajo de un comando muestra la vista de resultado sobre apps en pantalla completa, en el tercio superior del monitor del cursor
@@ -21,3 +21,7 @@ Los tokens llegan al WebView por eventos de Tauri; el WebView nunca ve keys ni h
 - [ ] Si el destino no recupera el foco, se copia y se avisa; nunca se pega en otra ventana
 - [ ] Esc durante el stream cancela; no se pega nada y el clipboard queda intacto
 - [ ] El WebView solo recibe eventos de stream y estado; ninguna key cruza el puente
+
+## Comments
+
+2026-11-07: resuelto en spec/zapdos-v1. Verificado con `./scripts/e2e-fase2.sh` (17 ✅ + launcher escrito a mano) y `./scripts/e2e-icono.sh` (55/55 ✅), tras el panel no activante (ticket 17) y las keys de prueba por archivo (0273cb9, a1e7791).

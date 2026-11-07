@@ -9,10 +9,14 @@ Parent: `.scratch/zapdos-v1/spec.md`
 
 **Blocked by:** 09
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] La segunda invocación en VS Code usa directamente la copia simulada (visible en el log) y es más rápida que la primera
 - [ ] Guardar `commands.toml` con un comando nuevo lo hace aparecer en el launcher sin reiniciar
 - [ ] Guardarlo con un error mantiene la configuración anterior y muestra la línea en el menú
 - [ ] Los logs rotan por tamaño y no contienen texto capturado, resultados ni keys
 - [ ] Test de la caché con fakes: una estrategia fallida no se reintenta para el mismo bundle id
+
+## Comments
+
+2026-11-07: resuelto en spec/zapdos-v1. Verificado con `./scripts/e2e-fase2.sh` (17 ✅ + launcher escrito a mano) y `./scripts/e2e-icono.sh` (55/55 ✅), tras el panel no activante (ticket 17) y las keys de prueba por archivo (0273cb9, a1e7791).
