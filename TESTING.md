@@ -132,7 +132,7 @@ pnpm --dir app/ui install
 codesign --force --deep --sign "Zapdos Dev" target/debug/bundle/macos/Zapdos.app
 ```
 
-`commands.toml` se lee de `~/Library/Application Support/com.voltaire405.zapdos/commands.toml` (el `app_config_dir` de Tauri). Para pruebas, la variable `ZAPDOS_CONFIG` da otra ruta. Los atajos van en cada `[[command]]` (`hotkey = "Ctrl+Alt+U"`, sintaxis de `tauri-plugin-global-shortcut`); un atajo inválido se informa en el log y se omite.
+`commands.toml` se lee de `~/Library/Application Support/com.voltaire405.zapdos/commands.toml` (el `app_config_dir` de Tauri). Para pruebas, la variable `ZAPDOS_CONFIG` da otra ruta (solo en builds de depuración; la release lee siempre `app_config_dir`). Los atajos van en cada `[[command]]` (`hotkey = "Ctrl+Alt+U"`, sintaxis de `tauri-plugin-global-shortcut`); un atajo inválido se informa en el log y se omite.
 
 ```sh
 open --env ZAPDOS_CONFIG=$PWD/commands.toml --stdout /tmp/zapdos.log --stderr /tmp/zapdos.log \

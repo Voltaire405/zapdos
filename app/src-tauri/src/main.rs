@@ -41,7 +41,8 @@ mod app {
     use zapdos_core::ports::{Destination, FocusTracker};
     use zapdos_platform::macos::{MacOs, float_over_fullscreen, into_panel, ports};
 
-    /// Variable de entorno con la ruta de `commands.toml` (pruebas); si no, `app_config_dir`.
+    /// Solo en depuración: ruta de `commands.toml` para las pruebas; en release, siempre
+    /// `app_config_dir`.
     const CONFIG_ENV: &str = "ZAPDOS_CONFIG";
     /// Cada cuánto se relee `commands.toml` (recarga en caliente).
     const CONFIG_POLL: Duration = Duration::from_secs(1);
@@ -151,7 +152,7 @@ mod app {
     }
 
     fn config_path(app: &AppHandle) -> Option<PathBuf> {
-        match std::env::var_os(CONFIG_ENV) {
+        match zapdos_core::debug_env(CONFIG_ENV) {
             Some(path) => Some(path.into()),
             None => Some(app.path().app_config_dir().ok()?.join("commands.toml")),
         }
