@@ -846,6 +846,18 @@ mod tests {
     }
 
     #[test]
+    fn la_linea_de_log_no_contiene_la_entrada_ni_el_resultado() {
+        let mut f = Fakes::with_selection(None);
+        f.copied = Some("ENTRADA-SECRETA".into());
+        let (e, _) = run_cmd(&f, &FakeLlm::replying(Ok("RESULTADO-SECRETO")), SOURCES);
+        assert_eq!(e.outcome, Outcome::Pasted);
+        let line = e.to_string();
+        for secret in ["ENTRADA-SECRETA", "RESULTADO-SECRETO", "original"] {
+            assert!(!line.contains(secret), "{line}");
+        }
+    }
+
+    #[test]
     fn cancelar_en_vuelo_no_pega_y_restaura_el_clipboard() {
         let mut f = Fakes::with_selection(None);
         f.copied = Some("texto".into());

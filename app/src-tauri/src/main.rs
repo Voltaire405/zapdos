@@ -5,7 +5,20 @@
 
 #[cfg(target_os = "macos")]
 mod app {
+    /// Todo `eprintln!` de este módulo va a stderr y al log rotativo (`app_log_dir`), así
+    /// ninguna línea se escapa de la rotación. Solo se registran líneas sin textos ni keys.
+    macro_rules! eprintln {
+        ($($arg:tt)*) => {{
+            let line = format!($($arg)*);
+            std::eprintln!("{line}");
+            if let Some(log) = LOG.get() {
+                log.write(&line);
+            }
+        }};
+    }
+
     use std::path::PathBuf;
+    use std::sync::OnceLock;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex, mpsc};
     use tauri::menu::{Menu, MenuItem};
@@ -15,12 +28,14 @@ mod app {
     use tauri_plugin_notification::NotificationExt;
     use zapdos_core::config::{Command, Config};
     use zapdos_core::llm::{LlmProvider, connect};
+    use zapdos_core::log::{MAX_LOG_BYTES, RotatingLog};
     use zapdos_core::ports::Permissions;
     use zapdos_core::spike::{Action, Outcome, Ports, RESTORE_DELAY, StrategyCache, Ui, invoke};
     use zapdos_platform::macos::{MacOs, float_over_fullscreen};
 
     /// Variable de entorno con la ruta de `commands.toml` (pruebas); si no, `app_config_dir`.
     const CONFIG_ENV: &str = "ZAPDOS_CONFIG";
+    static LOG: OnceLock<RotatingLog> = OnceLock::new();
     /// Caché de estrategia de lectura de la sesión.
     static CACHE: StrategyCache = StrategyCache::new();
 
@@ -40,6 +55,9 @@ mod app {
             .invoke_handler(tauri::generate_handler![primary, cancel])
             .setup(|app| {
                 app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+                if let Ok(dir) = app.path().app_log_dir() {
+                    let _ = LOG.set(RotatingLog::new(dir.join("zapdos.log"), MAX_LOG_BYTES));
+                }
                 let window = app.get_webview_window("main").expect("ventana main");
                 // SAFETY: `setup` corre en el hilo principal y la ventana existe.
                 unsafe { float_over_fullscreen(window.ns_window()?) };
