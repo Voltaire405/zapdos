@@ -2453,6 +2453,7 @@ dependencies = [
 name = "zapdos-core"
 version = "0.1.0"
 dependencies = [
+ "keyring",
  "reqwest",
  "serde",
  "serde_json",
