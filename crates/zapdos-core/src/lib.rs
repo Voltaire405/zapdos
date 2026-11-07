@@ -2,5 +2,6 @@
 
 pub mod config;
 pub mod llm;
+pub mod log;
 pub mod ports;
 pub mod spike;
