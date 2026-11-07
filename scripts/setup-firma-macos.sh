@@ -186,52 +186,65 @@ finish() {
 # ──────────────────────────────────────────────────────────────────────────
 
 IDENTITY="Zapdos Dev"
-TOTAL_STAGES=4
+KEYCHAIN="${KEYCHAIN:-$HOME/Library/Keychains/login.keychain-db}"
+# LibreSSL del sistema: su .p12 lo importa `security` sin flags extra
+# (el OpenSSL 3 de Homebrew necesitaría -legacy).
+OPENSSL=/usr/bin/openssl
+TOTAL_STAGES=3
 
 [[ "$(uname -s)" == "Darwin" ]] || { printf 'Este wizard solo aplica a macOS.\n' >&2; exit 1; }
 
-_has_identity() { security find-identity -v -p codesigning 2>/dev/null | grep -q "\"$IDENTITY\""; }
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+
+# Identidad válida (confiable) para firma de código.
+_has_valid_identity() { security find-identity -v -p codesigning "$KEYCHAIN" 2>/dev/null | grep -q "\"$IDENTITY\""; }
+# Existe el certificado con clave privada, aunque aún no sea de confianza.
+_has_identity() { security find-identity -p codesigning "$KEYCHAIN" 2>/dev/null | grep -q "\"$IDENTITY\""; }
 
 banner "Firma estable «${IDENTITY}» (macOS)"
 
-stage "Crear el certificado con Certificate Assistant"
+stage "Crear el certificado e importarlo al llavero login"
 if _has_identity; then
-  say "Ya existe una identidad válida «${IDENTITY}»: puedes saltar a la verificación."
-  pause "Enter para continuar"
+  say "Ya existe «${IDENTITY}» en el llavero login; no se crea otro."
 else
-  say "Abrimos Acceso a Llaveros (Keychain Access)."
-  open -a "Keychain Access" 2>/dev/null || warn "No se pudo abrir; búscalo con Spotlight: «Acceso a Llaveros»."
-  step "Menú Acceso a Llaveros → Asistente para Certificados → Crear un certificado…"
-  step "Nombre: $IDENTITY  (exacto, con mayúsculas y espacio)"
-  step "Tipo de identidad: Raíz autofirmada (Self-Signed Root)"
-  step "Tipo de certificado: Firma de código (Code Signing)"
-  note "Opcional: marca «Permitirme anular valores por omisión» para alargar la validez (por defecto 365 días)."
-  step "Pulsa Crear → Continuar → Aceptar. Debe quedar en el llavero «inicio de sesión» (login)."
-  pause "Enter cuando el certificado esté creado"
+  say "Generando un certificado auto-firmado de firma de código (10 años)…"
+  "$OPENSSL" req -x509 -newkey rsa:2048 -nodes -days 3650 \
+    -keyout "$WORK/key.pem" -out "$WORK/cert.pem" -subj "/CN=${IDENTITY}" \
+    -addext "basicConstraints=critical,CA:false" \
+    -addext "keyUsage=critical,digitalSignature" \
+    -addext "extendedKeyUsage=critical,codeSigning" >/dev/null 2>&1
+  P12_PASS=$("$OPENSSL" rand -hex 16)
+  "$OPENSSL" pkcs12 -export -out "$WORK/zapdos.p12" -inkey "$WORK/key.pem" \
+    -in "$WORK/cert.pem" -name "$IDENTITY" -passout "pass:${P12_PASS}"
+  security import "$WORK/zapdos.p12" -k "$KEYCHAIN" -P "$P12_PASS" -T /usr/bin/codesign >/dev/null
+  printf '  %s✓ importado%s «%s» en %s\n' "$GREEN" "$RESET" "$IDENTITY" "$KEYCHAIN"
 fi
+pause "Enter para continuar"
 
 stage "Confiar en el certificado para firma de código"
-step "En Acceso a Llaveros, llavero «inicio de sesión» → pestaña Mis certificados."
-step "Doble clic en «${IDENTITY}» → despliega Confiar (Trust)."
-step "Firma de código (Code Signing): Confiar siempre (Always Trust)."
-step "Cierra la ventana y escribe tu contraseña para guardar el cambio."
-pause "Enter cuando esté guardado"
-
-stage "Verificar la identidad"
-until _has_identity; do
-  warn "«${IDENTITY}» no aparece en: security find-identity -v -p codesigning"
-  note "Revisa el nombre exacto, el tipo «Firma de código» y la confianza «Confiar siempre»."
-  confirm "¿Reintentar la verificación?" || { SKIPPED+=("crear/confiar «${IDENTITY}» y re-ejecutar este wizard"); break; }
-done
-if _has_identity; then
-  security find-identity -v -p codesigning | grep "\"$IDENTITY\"" | sed 's/^/  /'
+if _has_valid_identity; then
+  say "«${IDENTITY}» ya es de confianza para firma de código."
+else
+  security find-certificate -c "$IDENTITY" -p "$KEYCHAIN" > "$WORK/cert.pem"
+  say "macOS abrirá un diálogo pidiendo tu contraseña para cambiar la configuración de confianza."
+  step "Escribe tu contraseña de usuario del Mac y pulsa «Update Settings» / «Actualizar ajustes»."
+  pause "Enter para lanzar el diálogo"
+  if ! security add-trusted-cert -p codeSign -k "$KEYCHAIN" "$WORK/cert.pem"; then
+    warn "No se guardó la confianza (¿cancelaste el diálogo?)."
+    SKIPPED+=("confiar en «${IDENTITY}»: re-ejecuta este wizard")
+  fi
+fi
+if _has_valid_identity; then
+  security find-identity -v -p codesigning "$KEYCHAIN" | grep "\"$IDENTITY\"" | sed 's/^/  /'
   printf '  %s✓ identidad «%s» lista para firmar%s\n' "$GREEN" "$IDENTITY" "$RESET"
 fi
 pause "Enter para continuar"
 
 stage "Firmar el binario tras cada compilación"
 say "Después de cada \`cargo build\`, firma el binario del spike:"
-printf '\n    %scodesign --force --sign "%s" <ruta-al-binario>%s\n\n' "$BOLD" "$IDENTITY" "$RESET"
+printf '\n    %scodesign --force --sign "%s" target/debug/zapdos-spike%s\n\n' "$BOLD" "$IDENTITY" "$RESET"
+note "La primera vez macOS puede preguntar si codesign usa la clave: elige «Always Allow» / «Permitir siempre»."
 note "Concede Accesibilidad una vez (Ajustes del Sistema → Privacidad y seguridad → Accesibilidad);"
 note "al recompilar y volver a firmar con la misma identidad, el permiso se conserva."
 pause "Enter para terminar"

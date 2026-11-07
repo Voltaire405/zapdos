@@ -6,31 +6,26 @@ macOS asocia el permiso de Accesibilidad a la firma del binario. Si firmas cada 
 
 ### Crear el certificado (una vez)
 
-Ejecuta el wizard, que te guía paso a paso:
+Ejecuta el wizard. Genera el certificado con `openssl`, lo importa al llavero login con `security import` y lo marca de confianza para firma de código con `security add-trusted-cert`. Solo te pide tu contraseña del Mac en un diálogo del sistema:
 
 ```sh
 ./scripts/setup-firma-macos.sh
 ```
 
-Si prefieres hacerlo a mano, sigue estos pasos:
+El wizard es idempotente: si «Zapdos Dev» ya existe, no crea otro. Al terminar, comprueba que aparece:
 
-1. Abre Acceso a Llaveros y ve a **Asistente para Certificados → Crear un certificado…**
-2. Rellena los campos así: nombre `Zapdos Dev`, tipo de identidad **Raíz autofirmada** y tipo de certificado **Firma de código**. Guárdalo en el llavero «inicio de sesión».
-3. Haz doble clic en el certificado y, en **Confiar → Firma de código**, elige **Confiar siempre**.
-4. Comprueba que aparece:
+```sh
+security find-identity -v -p codesigning
+```
 
-   ```sh
-   security find-identity -v -p codesigning
-   ```
-
-   La salida debe incluir `"Zapdos Dev"`.
+La salida debe incluir `"Zapdos Dev"`.
 
 ### Firmar el spike tras compilar
 
 Firma el binario después de cada `cargo build`:
 
 ```sh
-codesign --force --sign "Zapdos Dev" <ruta-al-binario>
+codesign --force --sign "Zapdos Dev" target/debug/zapdos-spike
 ```
 
-Concede Accesibilidad al binario firmado una sola vez, en Ajustes del Sistema → Privacidad y seguridad → Accesibilidad. Mientras lo vuelvas a firmar con «Zapdos Dev» tras cada recompilación, el permiso se mantiene.
+Concede Accesibilidad al binario firmado una sola vez, en Ajustes del Sistema → Privacidad y seguridad → Accesibilidad. La primera vez, macOS puede preguntar si `codesign` puede usar la clave: elige **Always Allow**. Mientras lo vuelvas a firmar con «Zapdos Dev» tras cada recompilación, el permiso se mantiene.
