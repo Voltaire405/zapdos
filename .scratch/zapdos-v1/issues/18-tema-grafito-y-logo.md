@@ -10,11 +10,15 @@ Parent: `.scratch/zapdos-v1/spec.md`
 
 **Blocked by:** 17 (panel no activante), simplify de la rama de integración
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Launcher, vista de resultado y Ajustes translúcidos con vibrancy oscura; el panel no activante (ticket 17) sigue recibiendo el teclado (`key=true` en el log)
-- [ ] Sin barra de título ni botones de cerrar/minimizar/zoom en ninguna ventana, como Raycast; Ajustes se cierra con Esc o ⌘W (petición del usuario, 2026-11-07)
-- [ ] Paleta grafito + acento dorado en variables CSS, aplicada a las tres vistas, con contraste de texto AA
-- [ ] Icono de estado = logo en color en los cuatro estados, distinguibles a 18 pt, en modo claro y oscuro de la barra de menús
-- [ ] `./scripts/e2e-fase2.sh` y `./scripts/e2e-icono.sh` siguen en verde
+- [x] Launcher, vista de resultado y Ajustes translúcidos con vibrancy oscura; el panel no activante (ticket 17) sigue recibiendo el teclado (`key=true` en el log)
+- [x] Sin barra de título ni botones de cerrar/minimizar/zoom en ninguna ventana, como Raycast; Ajustes se cierra con Esc o ⌘W (petición del usuario, 2026-11-07)
+- [x] Paleta grafito + acento dorado en variables CSS, aplicada a las tres vistas, con contraste de texto AA
+- [x] Icono de estado = logo en color en los cuatro estados, distinguibles a 18 pt, en modo claro y oscuro de la barra de menús
+- [x] `./scripts/e2e-fase2.sh` y `./scripts/e2e-icono.sh` siguen en verde
 - [ ] Captura de pantalla de cada vista guardada para revisión (`screencapture` desde script)
+
+## Comments
+
+2026-11-07: resuelto (merge 4c8ba06). vibrancy `hudWindow`, sin barra de título ni botones, acento `#f4bc35`, logo en color en los 4 estados (lámina en `target/capturas/iconos-estado.png` de zapdos-t18). `e2e-fase2.sh` 17/17, `e2e-icono.sh` 55/55, `--panel` key=true. Pendiente: ejecutar `scripts/capturas.sh` tras reiniciar la terminal con el permiso de Grabación de pantalla.
