@@ -153,6 +153,19 @@ pub fn dump(menu: &[Item]) -> String {
     labels.join(" | ")
 }
 
+/// «commands.toml, línea N: detalle» → «Error en commands.toml (línea N)».
+pub fn config_alert(message: &str) -> String {
+    let line = message.split_once("línea ").map(|(_, rest)| {
+        rest.chars()
+            .take_while(char::is_ascii_digit)
+            .collect::<String>()
+    });
+    match line.filter(|n| !n.is_empty()) {
+        Some(n) => format!("Error en commands.toml (línea {n})"),
+        None => "Error en commands.toml".into(),
+    }
+}
+
 /// `Ctrl+Alt+K` → `⌃⌥K`, como lo escribe macOS.
 fn symbols(hotkey: &str) -> String {
     hotkey
@@ -171,6 +184,13 @@ fn symbols(hotkey: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn el_aviso_de_config_conserva_solo_la_linea() {
+        let msg = "\"commands.toml, línea 12: falta `model`\"";
+        assert_eq!(config_alert(msg), "Error en commands.toml (línea 12)");
+        assert_eq!(config_alert("no existe"), "Error en commands.toml");
+    }
 
     #[test]
     fn la_prioridad_es_attention_running_paused_idle() {

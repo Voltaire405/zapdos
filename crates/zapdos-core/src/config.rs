@@ -3,6 +3,8 @@
 use serde::Deserialize;
 use std::collections::HashSet;
 use std::fmt;
+use std::path::PathBuf;
+use std::sync::Arc;
 use toml::Spanned;
 
 #[derive(Debug, Deserialize)]
@@ -205,6 +207,41 @@ impl Config {
     }
 }
 
+/// `commands.toml` en disco y su última versión válida (recarga en caliente).
+pub struct LiveConfig {
+    path: PathBuf,
+    /// Lo último leído (contenido o error de lectura): sin cambios no se vuelve a validar.
+    seen: Option<Result<String, String>>,
+    /// La última configuración válida; una versión inválida no la sustituye.
+    pub current: Option<Arc<Config>>,
+}
+
+impl LiveConfig {
+    pub fn new(path: PathBuf) -> Self {
+        LiveConfig {
+            path,
+            seen: None,
+            current: None,
+        }
+    }
+
+    /// Relee el archivo. `Ok(true)` si cambió y es válido (pasa a `current`), `Ok(false)` si
+    /// no cambió, y `Err` con la línea si es inválido o no se puede leer: `current` se queda.
+    pub fn poll(&mut self) -> Result<bool, ConfigError> {
+        let read = std::fs::read_to_string(&self.path).map_err(|e| e.to_string());
+        if self.seen.as_ref() == Some(&read) {
+            return Ok(false);
+        }
+        self.seen = Some(read.clone());
+        let config = Config::parse(&read.map_err(|message| ConfigError {
+            line: None,
+            message,
+        })?)?;
+        self.current = Some(Arc::new(config));
+        Ok(true)
+    }
+}
+
 /// Textos de cada fuente capturados para una Invocación.
 #[derive(Debug, Default, Clone)]
 pub struct Inputs {
@@ -268,6 +305,34 @@ fn render<'a>(template: &str, value: impl Fn(&str) -> Option<&'a str>) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recargar_aplica_los_cambios_y_un_archivo_invalido_mantiene_la_ultima_config_valida() {
+        let path = std::env::temp_dir().join(format!("zapdos-live-{}.toml", std::process::id()));
+        std::fs::write(&path, VALID).unwrap();
+        let mut live = LiveConfig::new(path.clone());
+        assert_eq!(live.poll(), Ok(true));
+        assert_eq!(live.poll(), Ok(false), "sin cambios no se recarga");
+        let commands = |live: &LiveConfig| live.current.as_ref().unwrap().commands.len();
+        let before = commands(&live);
+
+        let added = format!(
+            "{VALID}\n[[command]]\nid = \"nuevo\"\ntitle = \"Nuevo\"\nprovider = \"ollama\"\nmodel = \"m\"\nprompt = \"{{{{input}}}}\"\n"
+        );
+        std::fs::write(&path, &added).unwrap();
+        assert_eq!(live.poll(), Ok(true));
+        assert_eq!(commands(&live), before + 1);
+
+        std::fs::write(&path, format!("{added}\n[[command]]\nid = 3\n")).unwrap();
+        let err = live.poll().unwrap_err();
+        assert!(err.line.is_some(), "{err}");
+        assert_eq!(commands(&live), before + 1, "se mantiene la última válida");
+        assert_eq!(live.poll(), Ok(false), "el mismo error no se repite");
+
+        std::fs::remove_file(&path).unwrap();
+        assert!(live.poll().is_err());
+        assert_eq!(commands(&live), before + 1);
+    }
 
     const VALID: &str = r#"
 [launcher]

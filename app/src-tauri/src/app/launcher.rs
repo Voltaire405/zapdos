@@ -1,7 +1,9 @@
 //! Launcher (ticket 10): su atajo captura el destino, muestra la búsqueda y el comando
 //! elegido sigue en la misma ventana como vista de resultado.
 
-use super::{Current, WindowUi, config_path, hide, llm_for, notify, place_in_upper_third, report};
+use super::{
+    CACHE, Current, WindowUi, config_path, hide, llm_for, notify, place_in_upper_third, report,
+};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
@@ -109,6 +111,7 @@ fn pick_and_run(
         selection: &MacOs,
         clipboard: &MacOs,
         keyboard: &MacOs,
+        cache: &CACHE,
     };
     let launch = match Launch::begin(&ports) {
         Ok(launch) => launch,

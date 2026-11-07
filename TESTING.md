@@ -173,3 +173,15 @@ Manual (sin script):
 - Un reciente lanzado desde el menú pega en la app activa (requiere Accesibilidad y una key).
 - Salir con un stream en vuelo deja el clipboard intacto: lanza `largo` de `e2e-fase2.sh`, pulsa Salir durante el stream y compara el clipboard.
 - «Acerca de» y «Abrir commands.toml».
+
+No corras este e2e a la vez que otro (`e2e-fase2.sh`): comparten bundle id, instancia única y `pkill -x zapdos`.
+
+## Fase 3 — endurecimiento: caché de estrategia, recarga en caliente y logs (ticket 15)
+
+```sh
+./scripts/e2e-fase2.sh --recarga   # sin key, Accesibilidad ni teclas
+```
+
+Con la app en marcha, añade un `[[command]]` con atajo a `commands.toml` (aparece `atajo … → nuevo` y `configuración cargada` en ≤ 1 s), lo rompe (`commands.toml, línea N: …; se mantiene la configuración anterior`, evento `config://invalid` para el icono) y lo restaura. Después comprueba que el log rotativo `~/Library/Logs/com.voltaire405.zapdos/zapdos.log` existe y no contiene keys ni los textos del e2e. El e2e completo (`./scripts/e2e-fase2.sh`) también lo ejecuta, tras pegar y copiar, así que ahí se busca además el texto real capturado. El log rota a `zapdos.log.1` al pasar de 1 MiB (test en `zapdos-core`).
+
+Caché de estrategia: cubierta con fakes (`cargo test -p zapdos-core estrategia`). Manual: selecciona texto en VS Code y lanza un comando dos veces; la segunda línea `app=com.microsoft.VSCode` no tiene etapa `ax:` y termina en `cache=copia_simulada`, con `captura_ms` menor.

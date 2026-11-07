@@ -1,18 +1,18 @@
 //! El icono de estado en la barra de menús: aplica el `tray::Model` a la bandeja de Tauri y
 //! atiende su menú. Se crea una vez; después solo cambian icono, tooltip, menú y visibilidad.
 
-use super::{Current, hide, register, register_commands, send, start};
-use crate::tray::{Kind, Model, Status, dump};
+use super::{CONFIG_INVALID, Current, hide, register_commands, send, start};
+use crate::tray::{Kind, Model, Status, config_alert, dump};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Listener, Manager};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_global_shortcut::GlobalShortcutExt;
 use tauri_plugin_opener::OpenerExt;
-use zapdos_core::config::Config;
+use zapdos_core::config::{Config, LiveConfig};
 use zapdos_core::spike::Action;
 
 const ID: &str = "zapdos";
@@ -74,6 +74,15 @@ pub fn loaded(app: &AppHandle, config: &Arc<Config>) {
         m.launcher_hotkey = Some(hotkey);
         m.visible = config.tray.visible;
         m.alert("config", None);
+    });
+}
+
+/// `attention` mientras `commands.toml` no sea válido; `loaded` lo quita al recargar.
+pub fn listen_config(app: &AppHandle) {
+    let handle = app.clone();
+    app.listen_any(CONFIG_INVALID, move |e| {
+        let reason = config_alert(e.payload());
+        update(&handle, |m| m.alert("config", Some(reason)));
     });
 }
 
@@ -161,10 +170,14 @@ pub fn on_menu(app: &AppHandle, id: &str) {
             }
             update(app, |m| m.paused = pause);
             if let (false, Some(config)) = (pause, &config) {
-                register(app, config);
+                register_commands(app, config.clone());
             }
         }
-        "reload" => register_commands(app),
+        "reload" => {
+            if let Some(live) = app.try_state::<Arc<Mutex<LiveConfig>>>() {
+                super::reload(app, &mut live.lock().unwrap());
+            }
+        }
         "open-config" => {
             if let Some(path) = super::config_path(app)
                 && let Err(e) = app.opener().open_path(path.to_string_lossy(), None::<&str>)
