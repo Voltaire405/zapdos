@@ -5,12 +5,17 @@
 #   2. atajo → vista de resultado → Return → la respuesta reemplaza la selección y el
 #      clipboard queda intacto;
 #   3. `output = "copy"` → Return deja el resultado en el clipboard sin tocar el documento;
-#   4. Esc durante el stream → no se pega nada y el clipboard queda intacto.
+#   4. Esc durante el stream → no se pega nada y el clipboard queda intacto;
+#   5. recarga en caliente (ticket 15): un comando nuevo en commands.toml registra su atajo
+#      sin reiniciar, un archivo inválido mantiene la configuración anterior con su línea, y
+#      el log rotativo no contiene los textos ni keys.
 # Requiere la key en el llavero (service `zapdos`, account `anthropic`) y Accesibilidad
 # concedida a Zapdos.app (el script lo comprueba y explica cómo).
 #
-# Uso: ./scripts/e2e-fase2.sh
+# Uso: ./scripts/e2e-fase2.sh            # todo
+#      ./scripts/e2e-fase2.sh --recarga   # solo 5: sin key, Accesibilidad ni teclas
 set -euo pipefail
+ONLY_RELOAD=$([[ "${1:-}" == --recarga ]] && echo 1 || true)
 
 cd "$(dirname "$0")/.."
 # Reutiliza los helpers del gate (osa, jxa, say, row, select_all, stop_spike, clip_*…).
@@ -23,8 +28,9 @@ OUT=target/e2e2; mkdir -p "$OUT"
 LOG="$PWD/$OUT/app.log"
 REPORT="$OUT/resultado.md"
 TOML="$PWD/$OUT/commands.toml"
+FILE_LOG="$HOME/Library/Logs/$BUNDLE_ID/zapdos.log"
 
-security find-generic-password -s zapdos -a anthropic >/dev/null 2>&1 \
+[[ -n "$ONLY_RELOAD" ]] || security find-generic-password -s zapdos -a anthropic >/dev/null 2>&1 \
   || { echo "Falta la key: security add-generic-password -U -s zapdos -a anthropic -w"; exit 1; }
 
 # Sin `temperature`: claude-haiku-5-5 la rechaza.
@@ -92,6 +98,47 @@ clip_intact() { # nombre
   row "$1" "$([[ -z "$lost" ]] && echo ✅ || echo ❌)" "${lost:-tipos con datos idénticos}"
 }
 
+# 5. Recarga en caliente y log rotativo (no necesita Accesibilidad ni la key).
+check_reload() {
+  say "Recarga en caliente de commands.toml"
+  cp "$TOML" "$OUT/commands.orig.toml"
+  local loads; loads=$(count "configuración cargada")
+  cat >> "$TOML" <<'EOT'
+
+[[command]]
+id = "nuevo"
+title = "Nuevo"
+hotkey = "Ctrl+Alt+N"
+provider = "anthropic"
+model = "m"
+prompt = "{{input}}"
+EOT
+  if wait_count "configuración cargada" $((loads + 1)) 5 && grep -q "atajo Ctrl+Alt+N → nuevo" "$LOG"; then
+    row "Comando nuevo sin reiniciar" "✅" "$(grep 'atajo Ctrl+Alt+N' "$LOG" | tail -1)"
+  else
+    row "Comando nuevo sin reiniciar" "❌" "$(tail -1 "$LOG")"
+  fi
+  printf '\n[[command]]\nid = 3\n' >> "$TOML"
+  local bad; bad=$(grep -n '^id = 3$' "$TOML" | cut -d: -f1)
+  loads=$(count "configuración cargada")
+  if wait_count "se mantiene la configuración anterior" 1 5 \
+     && grep -q "línea $bad:.*se mantiene la configuración anterior" "$LOG" \
+     && [[ "$(count "configuración cargada")" == "$loads" ]]; then
+    row "Archivo inválido" "✅" "$(grep 'se mantiene' "$LOG" | tail -1)"
+  else
+    row "Archivo inválido" "❌ (esperaba la línea $bad)" "$(tail -1 "$LOG")"
+  fi
+  cp "$OUT/commands.orig.toml" "$TOML"
+  wait_count "configuración cargada" $((loads + 1)) 5 \
+    && row "Vuelta a la config original" "✅" "" || row "Vuelta a la config original" "❌" "$(tail -1 "$LOG")"
+  local leaks; leaks=$(grep -c -i -E 'sk-ant|hola zapdos|relámpagos' "$FILE_LOG" 2>/dev/null || true)
+  if [[ -s "$FILE_LOG" && "${leaks:-0}" == 0 ]]; then
+    row "Log rotativo sin textos" "✅" "$FILE_LOG ($(wc -c < "$FILE_LOG" | tr -d ' ') bytes)"
+  else
+    row "Log rotativo sin textos" "❌" "$FILE_LOG: ${leaks:-?} coincidencias o vacío"
+  fi
+}
+
 say "Compilando Zapdos.app (debug) y firmándola con «Zapdos Dev»"
 [[ -d app/ui/node_modules ]] || pnpm --dir app/ui install --frozen-lockfile
 (cd app && ui/node_modules/.bin/tauri build --debug --bundles app) >"$OUT/build.log" 2>&1 \
@@ -104,6 +151,10 @@ stop_app; : > "$LOG"
 trap stop_app EXIT
 open --env "ZAPDOS_CONFIG=$TOML" --stdout "$LOG" --stderr "$LOG" "$APP"
 wait_count "zapdos: residente" 1 15 || { echo "Zapdos no arrancó. Log:"; cat "$LOG"; exit 1; }
+if [[ -n "$ONLY_RELOAD" ]]; then
+  printf '# E2E recarga — %s\n\n| Prueba | Resultado | Detalle |\n|---|---|---|\n' "$(date '+%F %T')" > "$REPORT"
+  check_reload; cat "$REPORT"; exit 0
+fi
 if grep -q "falta el permiso de Accesibilidad" "$LOG"; then
   cat <<EOF
 
@@ -189,6 +240,7 @@ else
 fi
 close_doc
 clip_intact "Clipboard tras Esc"
+check_reload
 grep -q "sk-ant" "$LOG" && row "Keys en el log" "❌" "revisa $LOG" || true
 
 say "Resumen en $REPORT"
