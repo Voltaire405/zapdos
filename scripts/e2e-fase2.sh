@@ -6,6 +6,12 @@
 #      clipboard queda intacto;
 #   3. `output = "copy"` → Return deja el resultado en el clipboard sin tocar el documento;
 #   4. Esc durante el stream → no se pega nada y el clipboard queda intacto.
+# Ticket 11:
+#   5. ⌘K → Copy Response deja el resultado en el clipboard sin tocar el documento;
+#   6. clic fuera (a Script Editor) durante el stream oculta la ventana; un atajo de
+#      comando en vuelo se ignora; ⌥Space reabre el resultado y Return pega en Script
+#      Editor, la app activa al reabrir, sin tocar TextEdit;
+#   7. un comando con un resultado pendiente terminado lo descarta y arranca.
 # Requiere la key en el llavero (service `zapdos`, account `anthropic`) y Accesibilidad
 # concedida a Zapdos.app (el script lo comprueba y explica cómo).
 #
@@ -84,6 +90,14 @@ new_doc() { # texto
   osa "tell application \"TextEdit\" to make new document with properties {text:\"$1\"}" >/dev/null
   sleep 0.5; select_all; sleep 0.2
 }
+# Otra app como destino al reabrir: el destino se identifica por pid.
+SE=com.apple.ScriptEditor2
+se_doc() { # texto
+  osa "tell application \"Script Editor\" to make new document with properties {contents:\"$1\"}" >/dev/null
+  osa 'tell application "Script Editor" to activate' >/dev/null; sleep 0.5; select_all; sleep 0.2
+}
+se_text()  { osa 'tell application "Script Editor" to get contents of front document'; }
+se_close() { osa 'tell application "Script Editor" to close front document saving no' >/dev/null || true; }
 doc_text()  { osa 'tell application "TextEdit" to get text of front document'; }
 close_doc() { osa 'tell application "TextEdit" to close front document saving no'; }
 clip_intact() { # nombre
@@ -189,6 +203,86 @@ else
 fi
 close_doc
 clip_intact "Clipboard tras Esc"
+# 5. ⌘K → Copy Response.
+say "⌘K → Copy Response"
+new_doc "hola zapdos"
+ready=$(count "resultado listo"); reports=$(count "^zapdos: app=")
+key 32 "control down, option down"   # ⌃⌥U
+if wait_count "resultado listo" $((ready + 1)) 60 && [[ "$(frontmost)" == "$BUNDLE_ID" ]]; then
+  key 40 "command down"; sleep 0.3     # ⌘K
+  key 125; sleep 0.2; key 36           # ↓ (Copy Response) y Return
+  wait_count "^zapdos: app=" $((reports + 1)) 10 || true
+  got=$(doc_text); clip=$(pbpaste); rep=$(last_report)
+  if [[ "$got" == "hola zapdos" && "$(printf '%s' "$clip" | tr -d '[:space:][:punct:]')" == "HOLAZAPDOS" && "$rep" == *resultado=Copied* ]]; then
+    row "⌘K Copy Response" "✅" "$rep"
+  else
+    row "⌘K Copy Response" "❌ (doc «$got», clipboard «${clip:0:40}»)" "$rep"
+  fi
+else
+  row "⌘K Copy Response" "❌" "la vista de resultado no apareció con foco (frente: $(frontmost)); $(tail -1 "$LOG")"
+fi
+close_doc
+
+# 6. Clic fuera durante el stream → pendiente; atajo en vuelo ignorado; ⌥Space reabre.
+say "Clic fuera durante el stream y reabrir con ⌥Space"
+new_doc "los relámpagos"
+ready=$(count "resultado listo"); reports=$(count "^zapdos: app=")
+key 37 "control down, option down"   # ⌃⌥L
+if wait_front "$BUNDLE_ID" 30; then
+  sleep 1
+  hidden=$(count "oculta al perder el foco")
+  se_doc "destino"                     # activar otra app = clic fuera
+  ignored=$(count "atajo ignorado")
+  key 32 "control down, option down"   # ⌃⌥U en vuelo
+  sleep 1
+  if [[ "$(count "oculta al perder el foco")" -gt "$hidden" && "$(count "atajo ignorado")" -gt "$ignored" && "$(count "^zapdos: app=")" == "$reports" ]]; then
+    row "Atajo en vuelo ignorado" "✅" "ventana oculta, stream sigue, sin nueva Invocación"
+  else
+    row "Atajo en vuelo ignorado" "❌" "ocultas=$hidden; $(tail -2 "$LOG" | tr '\n' ' ')"
+  fi
+  wait_count "resultado listo" $((ready + 1)) 90 || true
+  key 49 "option down"                 # ⌥Space
+  if wait_front "$BUNDLE_ID" 5; then
+    sleep 0.5; key 36
+    wait_count "^zapdos: app=" $((reports + 1)) 10 || true
+    sleep 1.5
+    front=$(frontmost); got=$(se_text); first=$(doc_text); rep=$(last_report)
+    if [[ "$front" == "$SE" && "$got" != "destino" && ${#got} -gt 100 && "$first" == "los relámpagos" && "$rep" == *resultado=Pasted* ]]; then
+      row "Reabrir y pegar" "✅" "pegó en Script Editor (activa al reabrir); $rep"
+    else
+      row "Reabrir y pegar" "❌ (frente $front, Script Editor «${got:0:40}», TextEdit «${first:0:40}»)" "$rep"
+    fi
+  else
+    row "Reabrir y pegar" "❌" "⌥Space no reabrió la vista (frente: $(frontmost)); $(tail -1 "$LOG")"
+  fi
+  se_close
+else
+  row "Reabrir y pegar" "❌" "la vista de resultado no tomó el foco; $(tail -1 "$LOG")"
+fi
+close_doc
+
+# 7. Un comando con un resultado pendiente terminado lo descarta.
+say "Comando nuevo con un resultado pendiente"
+new_doc "hola zapdos"
+ready=$(count "resultado listo"); reports=$(count "^zapdos: app=")
+key 32 "control down, option down"   # ⌃⌥U
+if wait_count "resultado listo" $((ready + 1)) 60; then
+  osa 'tell application "TextEdit" to activate' >/dev/null; sleep 0.5; select_all
+  key 38 "control down, option down"   # ⌃⌥J
+  wait_count "^zapdos: app=" $((reports + 1)) 10 || true
+  first=$(grep '^zapdos: app=' "$LOG" | tail -1)
+  if [[ "$first" == *resultado=Cancelled* ]] && wait_count "resultado listo" $((ready + 2)) 60; then
+    key 36
+    wait_count "^zapdos: app=" $((reports + 2)) 10 || true
+    row "Comando descarta el pendiente" "$([[ "$(last_report)" == *resultado=Copied* ]] && echo ✅ || echo ❌)" "$(last_report)"
+  else
+    row "Comando descarta el pendiente" "❌" "${first:-sin informe}"
+  fi
+else
+  row "Comando descarta el pendiente" "❌" "no hubo resultado; $(tail -1 "$LOG")"
+fi
+close_doc
+
 grep -q "sk-ant" "$LOG" && row "Keys en el log" "❌" "revisa $LOG" || true
 
 say "Resumen en $REPORT"
