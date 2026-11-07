@@ -192,11 +192,11 @@ TOTAL_STAGES=4
 
 _has_identity() { security find-identity -v -p codesigning 2>/dev/null | grep -q "\"$IDENTITY\""; }
 
-banner "Firma estable «$IDENTITY» (macOS)"
+banner "Firma estable «${IDENTITY}» (macOS)"
 
 stage "Crear el certificado con Certificate Assistant"
 if _has_identity; then
-  say "Ya existe una identidad válida «$IDENTITY»: puedes saltar a la verificación."
+  say "Ya existe una identidad válida «${IDENTITY}»: puedes saltar a la verificación."
   pause "Enter para continuar"
 else
   say "Abrimos Acceso a Llaveros (Keychain Access)."
@@ -212,16 +212,16 @@ fi
 
 stage "Confiar en el certificado para firma de código"
 step "En Acceso a Llaveros, llavero «inicio de sesión» → pestaña Mis certificados."
-step "Doble clic en «$IDENTITY» → despliega Confiar (Trust)."
+step "Doble clic en «${IDENTITY}» → despliega Confiar (Trust)."
 step "Firma de código (Code Signing): Confiar siempre (Always Trust)."
 step "Cierra la ventana y escribe tu contraseña para guardar el cambio."
 pause "Enter cuando esté guardado"
 
 stage "Verificar la identidad"
 until _has_identity; do
-  warn "«$IDENTITY» no aparece en: security find-identity -v -p codesigning"
+  warn "«${IDENTITY}» no aparece en: security find-identity -v -p codesigning"
   note "Revisa el nombre exacto, el tipo «Firma de código» y la confianza «Confiar siempre»."
-  confirm "¿Reintentar la verificación?" || { SKIPPED+=("crear/confiar «$IDENTITY» y re-ejecutar este wizard"); break; }
+  confirm "¿Reintentar la verificación?" || { SKIPPED+=("crear/confiar «${IDENTITY}» y re-ejecutar este wizard"); break; }
 done
 if _has_identity; then
   security find-identity -v -p codesigning | grep "\"$IDENTITY\"" | sed 's/^/  /'
