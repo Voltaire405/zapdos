@@ -92,8 +92,11 @@ pub fn read_key(p: &Provider) -> Result<Option<String>, String> {
     }
     // Solo en depuración: los e2e pasan la key en un archivo 0600 (`<dir>/<id>`) porque cada
     // compilación cambia el cdhash y el llavero volvería a pedir la contraseña.
-    if let (true, Ok(dir)) = (cfg!(debug_assertions), std::env::var(TEST_KEYS_ENV)) {
-        return Ok(key_from_test_dir(std::path::Path::new(&dir), id));
+    // Si el proveedor no tiene archivo, se sigue con el llavero.
+    if let (true, Ok(dir)) = (cfg!(debug_assertions), std::env::var(TEST_KEYS_ENV))
+        && let Some(key) = key_from_test_dir(std::path::Path::new(&dir), id)
+    {
+        return Ok(Some(key));
     }
     match keyring::Entry::new(SERVICE, id).and_then(|e| e.get_password()) {
         Ok(key) => Ok(Some(key)),
