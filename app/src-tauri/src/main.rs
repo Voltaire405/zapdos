@@ -5,24 +5,51 @@
 
 #[cfg(target_os = "macos")]
 mod app {
+    /// Todo `eprintln!` de este módulo (y de sus hijos) va a stderr y al log rotativo (`app_log_dir`), así
+    /// ninguna línea se escapa de la rotación. Solo se registran líneas sin textos ni keys.
+    macro_rules! eprintln {
+        ($($arg:tt)*) => {{
+            let line = format!($($arg)*);
+            std::eprintln!("{line}");
+            if let Some(log) = $crate::app::LOG.get() {
+                log.write(&line);
+            }
+        }};
+    }
+
     mod launcher;
 
     use std::path::PathBuf;
+    use std::sync::OnceLock;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex, mpsc};
+    use std::time::Duration;
     use tauri::menu::{Menu, MenuItem};
     use tauri::tray::TrayIconBuilder;
     use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewWindow};
     use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
     use tauri_plugin_notification::NotificationExt;
-    use zapdos_core::config::{Command, Config};
+    use zapdos_core::config::{Command, Config, LiveConfig};
     use zapdos_core::llm::{LlmProvider, connect};
+    use zapdos_core::log::{MAX_LOG_BYTES, RotatingLog};
     use zapdos_core::ports::Permissions;
-    use zapdos_core::spike::{Action, Outcome, Ports, RESTORE_DELAY, Report, Ui, invoke};
+    use zapdos_core::spike::{
+        Action, Outcome, Ports, RESTORE_DELAY, Report, StrategyCache, Ui, invoke,
+    };
     use zapdos_platform::macos::{MacOs, float_over_fullscreen};
 
     /// Variable de entorno con la ruta de `commands.toml` (pruebas); si no, `app_config_dir`.
     const CONFIG_ENV: &str = "ZAPDOS_CONFIG";
+    /// Cada cuánto se relee `commands.toml` (recarga en caliente).
+    const CONFIG_POLL: Duration = Duration::from_secs(1);
+    /// Eventos para el icono de estado: `config://invalid` (mensaje con la línea) y
+    /// `config://reloaded`.
+    pub const CONFIG_INVALID: &str = "config://invalid";
+    pub const CONFIG_RELOADED: &str = "config://reloaded";
+
+    static LOG: OnceLock<RotatingLog> = OnceLock::new();
+    /// Caché de estrategia de lectura de la sesión.
+    static CACHE: StrategyCache = StrategyCache::new();
 
     /// La Invocación actual: su cancelación y el canal por el que llega la acción del usuario.
     #[derive(Default)]
@@ -48,6 +75,9 @@ mod app {
             ])
             .setup(|app| {
                 app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+                if let Ok(dir) = app.path().app_log_dir() {
+                    let _ = LOG.set(RotatingLog::new(dir.join("zapdos.log"), MAX_LOG_BYTES));
+                }
                 let window = app.get_webview_window("main").expect("ventana main");
                 // SAFETY: `setup` corre en el hilo principal y la ventana existe.
                 unsafe { float_over_fullscreen(window.ns_window()?) };
@@ -66,7 +96,7 @@ mod app {
                 } else {
                     eprintln!("zapdos: falta el permiso de Accesibilidad");
                 }
-                register_commands(app.handle());
+                watch_config(app.handle());
                 eprintln!("zapdos: residente");
                 Ok(())
             })
@@ -81,23 +111,51 @@ mod app {
         }
     }
 
-    /// Lee `commands.toml` y registra el atajo de cada comando. Un error se avisa y Zapdos
-    /// sigue residente sin atajos.
-    fn register_commands(app: &AppHandle) {
+    /// Carga `commands.toml` y lo relee cada `CONFIG_POLL`: un cambio válido sustituye los
+    /// atajos; uno inválido se avisa y se sigue con la última configuración válida.
+    fn watch_config(app: &AppHandle) {
         let Some(path) = config_path(app) else {
             return notify(app, "No se encontró la carpeta de configuración");
         };
-        let config = match std::fs::read_to_string(&path)
-            .map_err(|e| e.to_string())
-            .and_then(|src| Config::parse(&src).map_err(|e| e.to_string()))
-        {
-            Ok(config) => Arc::new(config),
-            Err(e) => {
-                eprintln!("zapdos: {}: {e}", path.display());
-                return notify(app, &format!("commands.toml no válido: {e}"));
-            }
-        };
         eprintln!("zapdos: configuración {}", path.display());
+        let mut live = LiveConfig::new(path);
+        reload(app, &mut live);
+        let app = app.clone();
+        // ponytail: sondeo del contenido cada segundo en vez de FSEvents; basta para un
+        // archivo pequeño editado a mano.
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(CONFIG_POLL);
+                reload(&app, &mut live);
+            }
+        });
+    }
+
+    fn reload(app: &AppHandle, live: &mut LiveConfig) {
+        match live.poll() {
+            Ok(false) => {}
+            Ok(true) => {
+                let config = live.current.clone().expect("recién cargada");
+                let _ = app.global_shortcut().unregister_all();
+                register_commands(app, config);
+                eprintln!("zapdos: configuración cargada");
+                let _ = app.emit(CONFIG_RELOADED, ());
+            }
+            Err(e) => {
+                let kept = if live.current.is_some() {
+                    "se mantiene la configuración anterior"
+                } else {
+                    "sin configuración"
+                };
+                eprintln!("zapdos: {e}; {kept}");
+                let _ = app.emit(CONFIG_INVALID, e.to_string());
+                notify(app, &e.to_string());
+            }
+        }
+    }
+
+    /// Registra el atajo de cada comando de `config`.
+    fn register_commands(app: &AppHandle, config: Arc<Config>) {
         launcher::register(app, config.clone());
         for (i, command) in config.commands.iter().enumerate() {
             let Some(hotkey) = &command.hotkey else {
@@ -171,6 +229,7 @@ mod app {
             selection: &MacOs,
             clipboard: &MacOs,
             keyboard: &MacOs,
+            cache: &CACHE,
         };
         let r = invoke(&ports, command, &*llm, cancel, RESTORE_DELAY, &mut ui);
         report(app, &window, &r);

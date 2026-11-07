@@ -154,3 +154,13 @@ Pasos manuales, una sola vez:
 - **Notificaciones:** la primera notificación («Resultado copiado al portapapeles») puede pedir permiso.
 
 Manual (sin script): la vista sobre una app en pantalla completa y en el tercio superior del monitor del cursor, Chrome como destino y el aviso cuando el destino no recupera el foco (cubierto con fakes en `cargo test -p zapdos-core`).
+
+## Fase 3 — endurecimiento: caché de estrategia, recarga en caliente y logs (ticket 15)
+
+```sh
+./scripts/e2e-fase2.sh --recarga   # sin key, Accesibilidad ni teclas
+```
+
+Con la app en marcha, añade un `[[command]]` con atajo a `commands.toml` (aparece `atajo … → nuevo` y `configuración cargada` en ≤ 1 s), lo rompe (`commands.toml, línea N: …; se mantiene la configuración anterior`, evento `config://invalid` para el icono) y lo restaura. Después comprueba que el log rotativo `~/Library/Logs/com.voltaire405.zapdos/zapdos.log` existe y no contiene keys ni los textos del e2e. El e2e completo (`./scripts/e2e-fase2.sh`) también lo ejecuta, tras pegar y copiar, así que ahí se busca además el texto real capturado. El log rota a `zapdos.log.1` al pasar de 1 MiB (test en `zapdos-core`).
+
+Caché de estrategia: cubierta con fakes (`cargo test -p zapdos-core estrategia`). Manual: selecciona texto en VS Code y lanza un comando dos veces; la segunda línea `app=com.microsoft.VSCode` no tiene etapa `ax:` y termina en `cache=copia_simulada`, con `captura_ms` menor.
