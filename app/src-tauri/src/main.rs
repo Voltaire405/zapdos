@@ -25,13 +25,14 @@ mod app {
     mod settings;
     mod status_icon;
 
+    use crate::hotkey::PressGate;
     use std::path::PathBuf;
     use std::sync::OnceLock;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex, mpsc};
     use std::time::Duration;
     use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewWindow, WindowEvent};
-    use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+    use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
     use tauri_plugin_notification::NotificationExt;
     use zapdos_core::config::{Command, Config, LiveConfig};
     use zapdos_core::invocation::{Action, FOCUS_POLL, FOCUS_TIMEOUT, Outcome, Report, Ui, invoke};
@@ -200,8 +201,26 @@ mod app {
         }
     }
 
-    /// Registra el atajo de cada comando de `config`.
+    /// Una pulsación por atajo, para todos los atajos globales.
+    static GATE: PressGate = PressGate::new();
+
+    /// Registra `shortcut`: `on_press` corre una vez por pulsación (ver `PressGate`).
+    pub fn on_press(
+        app: &AppHandle,
+        shortcut: Shortcut,
+        on_press: impl Fn(&AppHandle) + Send + Sync + 'static,
+    ) -> Result<(), tauri_plugin_global_shortcut::Error> {
+        app.global_shortcut()
+            .on_shortcut(shortcut, move |app, _, e| {
+                if GATE.pass(e.id, e.state) {
+                    on_press(app);
+                }
+            })
+    }
+
+    /// Registra el atajo del launcher y el de cada comando de `config`.
     fn register_commands(app: &AppHandle, config: Arc<Config>) {
+        GATE.reset();
         launcher::register(app, config.clone());
         for (i, command) in config.commands.iter().enumerate() {
             let Some(hotkey) = &command.hotkey else {
@@ -216,13 +235,7 @@ mod app {
                 }
             };
             let config = config.clone();
-            let registered = app
-                .global_shortcut()
-                .on_shortcut(shortcut, move |app, _, e| {
-                    if e.state == ShortcutState::Pressed {
-                        start(app, config.clone(), i);
-                    }
-                });
+            let registered = on_press(app, shortcut, move |app| start(app, config.clone(), i));
             match registered {
                 Ok(()) => eprintln!("zapdos: atajo {hotkey} → {id}"),
                 Err(e) => eprintln!("zapdos: no se pudo registrar `{hotkey}` de `{id}`: {e}"),
