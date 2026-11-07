@@ -1,0 +1,126 @@
+//! Adapters de macOS: NSWorkspace, AX, CGEvent y NSPasteboard.
+
+use std::ptr::NonNull;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString, NSWorkspace};
+use objc2_application_services::{
+    AXError, AXIsProcessTrustedWithOptions, AXUIElement, kAXTrustedCheckOptionPrompt,
+};
+use objc2_core_foundation::{CFBoolean, CFDictionary, CFRetained, CFString, CFType};
+use objc2_core_graphics::{
+    CGEvent, CGEventFlags, CGEventSource, CGEventSourceStateID, CGEventTapLocation,
+};
+use objc2_foundation::NSString;
+use zapdos_core::ports::*;
+
+/// Implementa todos los puertos del spike sobre las APIs de macOS.
+pub struct MacOs;
+
+impl FocusTracker for MacOs {
+    fn capture(&self) -> Option<Destination> {
+        let app = NSWorkspace::sharedWorkspace().frontmostApplication()?;
+        Some(Destination {
+            bundle_id: app.bundleIdentifier().map(|s| s.to_string()),
+            pid: app.processIdentifier(),
+        })
+    }
+}
+
+/// Lee un atributo AX; `None` si falla o no existe.
+fn ax_attribute(element: &AXUIElement, name: &'static str) -> Option<CFRetained<CFType>> {
+    let mut value: *const CFType = std::ptr::null();
+    // SAFETY: `value` es un puntero válido; si la llamada tiene éxito nos cede una referencia (+1).
+    let err = unsafe {
+        element.copy_attribute_value(&CFString::from_static_str(name), NonNull::from(&mut value))
+    };
+    if err != AXError::Success {
+        return None;
+    }
+    NonNull::new(value as *mut CFType).map(|p| unsafe { CFRetained::from_raw(p) })
+}
+
+impl SelectionReader for MacOs {
+    fn read(&self, destination: &Destination) -> Option<String> {
+        // Desde la app del destino es más fiable que desde el elemento system-wide.
+        let app = unsafe { AXUIElement::new_application(destination.pid) };
+        let focused = ax_attribute(&app, "AXFocusedUIElement")?
+            .downcast::<AXUIElement>()
+            .ok()?;
+        let text = ax_attribute(&focused, "AXSelectedText")?
+            .downcast::<CFString>()
+            .ok()?;
+        Some(text.to_string())
+    }
+}
+
+impl ClipboardStore for MacOs {
+    fn read_text(&self) -> Option<String> {
+        let pb = NSPasteboard::generalPasteboard();
+        unsafe { pb.stringForType(NSPasteboardTypeString) }.map(|s| s.to_string())
+    }
+
+    fn write_text(&self, text: &str) -> bool {
+        let pb = NSPasteboard::generalPasteboard();
+        pb.clearContents();
+        unsafe { pb.setString_forType(&NSString::from_str(text), NSPasteboardTypeString) }
+    }
+}
+
+const MODIFIERS: CGEventFlags = CGEventFlags::MaskCommand
+    .union(CGEventFlags::MaskAlternate)
+    .union(CGEventFlags::MaskControl)
+    .union(CGEventFlags::MaskShift);
+
+/// Tecla virtual de «V» (kVK_ANSI_V).
+const KEY_V: u16 = 9;
+
+impl KeyboardSimulator for MacOs {
+    fn wait_modifiers_released(&self, timeout: Duration) -> bool {
+        let start = Instant::now();
+        loop {
+            let flags = CGEventSource::flags_state(CGEventSourceStateID::CombinedSessionState);
+            if !flags.intersects(MODIFIERS) {
+                return true;
+            }
+            if start.elapsed() >= timeout {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn paste(&self) -> bool {
+        for key_down in [true, false] {
+            let Some(event) = CGEvent::new_keyboard_event(None, KEY_V, key_down) else {
+                return false;
+            };
+            // Flags explícitas: solo ⌘, aunque el usuario aún tenga otro modificador pulsado.
+            CGEvent::set_flags(Some(&event), CGEventFlags::MaskCommand);
+            CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&event));
+        }
+        true
+    }
+}
+
+impl Permissions for MacOs {
+    fn accessibility_trusted(&self, prompt: bool) -> bool {
+        let key: &CFString = unsafe { kAXTrustedCheckOptionPrompt };
+        let value = CFBoolean::new(prompt);
+        let options = CFDictionary::<CFString, CFBoolean>::from_slices(&[key], &[value]);
+        unsafe { AXIsProcessTrustedWithOptions(Some(options.as_opaque())) }
+    }
+}
+
+/// Corre el bucle de eventos de AppKit en el hilo principal, sin icono en el Dock.
+/// `global-hotkey` lo necesita para entregar los atajos en macOS. No retorna.
+pub fn run_event_loop() {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
+
+    let mtm = MainThreadMarker::new().expect("run_event_loop debe llamarse en el hilo principal");
+    let app = NSApplication::sharedApplication(mtm);
+    app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+    app.run();
+}
