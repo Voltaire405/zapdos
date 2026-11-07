@@ -5,6 +5,8 @@
 
 #[cfg(target_os = "macos")]
 mod app {
+    mod launcher;
+
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, mpsc};
@@ -18,7 +20,7 @@ mod app {
     use zapdos_core::llm::{LlmProvider, connect};
     use zapdos_core::ports::{Destination, FocusTracker, Permissions};
     use zapdos_core::spike::{
-        Action, FOCUS_POLL, FOCUS_TIMEOUT, Outcome, Ports, RESTORE_DELAY, Ui, invoke,
+        Action, FOCUS_POLL, FOCUS_TIMEOUT, Outcome, Ports, RESTORE_DELAY, Report, Ui, invoke,
     };
     use zapdos_platform::macos::{MacOs, float_over_fullscreen};
 
@@ -34,7 +36,17 @@ mod app {
             .plugin(tauri_plugin_global_shortcut::Builder::new().build())
             .plugin(tauri_plugin_notification::init())
             .manage(Live::default())
-            .invoke_handler(tauri::generate_handler![primary, cancel, menu])
+            .manage(launcher::Picking::default())
+            .manage(launcher::Loaded::default())
+            .invoke_handler(tauri::generate_handler![
+                primary,
+                cancel,
+                menu,
+                launcher::search,
+                launcher::launch,
+                launcher::close_launcher,
+                launcher::open_settings
+            ])
             .setup(|app| {
                 app.set_activation_policy(tauri::ActivationPolicy::Accessory);
                 let window = app.get_webview_window("main").expect("ventana main");
@@ -97,7 +109,7 @@ mod app {
             }
         };
         eprintln!("zapdos: configuración {}", path.display());
-        register_launcher(app, &config);
+        launcher::register(app, config.clone());
         for (i, command) in config.commands.iter().enumerate() {
             let Some(hotkey) = &command.hotkey else {
                 continue;
@@ -125,46 +137,17 @@ mod app {
         }
     }
 
-    /// El atajo del launcher reabre el resultado pendiente o en vuelo.
-    // ponytail: solo reabre; ticket 10 abre aquí el launcher cuando `reopen` da `false`.
-    fn register_launcher(app: &AppHandle, config: &Config) {
-        let launcher = &config.launcher;
-        let hotkey = launcher
-            .hotkey_macos
-            .as_deref()
-            .or(launcher.hotkey.as_deref())
-            .unwrap_or("Alt+Space");
-        let registered = hotkey
-            .parse::<Shortcut>()
-            .map_err(|e| e.to_string())
-            .and_then(|s| {
-                app.global_shortcut()
-                    .on_shortcut(s, |app, _, e| {
-                        if e.state == ShortcutState::Pressed {
-                            reopen(app);
-                        }
-                    })
-                    .map_err(|e| e.to_string())
-            });
-        match registered {
-            Ok(()) => eprintln!("zapdos: atajo {hotkey} → launcher"),
-            Err(e) => eprintln!("zapdos: no se pudo registrar el launcher `{hotkey}`: {e}"),
-        }
-    }
-
     /// Reabre la vista de resultado si hay una Invocación pendiente o en vuelo; `false` si no.
     /// Captura antes de mostrar: Enter pegará en la app activa en este momento.
-    pub fn reopen(app: &AppHandle) -> bool {
+    fn reopen(app: &AppHandle) -> bool {
         let live = app.state::<Live>();
         if !live.is_live() {
             return false;
         }
-        if let Some(d) = MacOs
-            .capture()
-            .filter(|d| d.pid != std::process::id() as i32)
-        {
+        if let Some(d) = MacOs.capture().filter(|d| !is_own(d)) {
             live.send(Action::Retarget(d));
         }
+        REOPENED.store(true, Ordering::Relaxed);
         eprintln!("zapdos: resultado reabierto");
         // Sin `invocation://start`: la vista conserva el texto mientras está oculta.
         let window = app.get_webview_window("main").expect("ventana main");
@@ -175,9 +158,23 @@ mod app {
         true
     }
 
-    /// La app activa es Zapdos.
-    fn is_own(d: Option<Destination>) -> bool {
-        d.is_some_and(|d| d.pid == std::process::id() as i32)
+    /// La vista de resultado se reabrió: Esc sobre el pendiente vuelve a la búsqueda.
+    static REOPENED: AtomicBool = AtomicBool::new(false);
+
+    fn is_own(d: &Destination) -> bool {
+        d.pid == std::process::id() as i32
+    }
+
+    /// Con la vista al frente, el destino es la app de debajo: se oculta Zapdos y se espera
+    /// (hasta `FOCUS_TIMEOUT`) a que deje de ser la app activa antes de capturar.
+    fn yield_focus(app: &AppHandle) {
+        if MacOs.capture().is_some_and(|d| is_own(&d)) {
+            hide(app);
+            let t = std::time::Instant::now();
+            while MacOs.capture().is_some_and(|d| is_own(&d)) && t.elapsed() < FOCUS_TIMEOUT {
+                std::thread::sleep(FOCUS_POLL);
+            }
+        }
     }
 
     /// Arranca una Invocación en otro hilo: el guard del clipboard duerme y el stream
@@ -188,19 +185,13 @@ mod app {
             eprintln!("zapdos: atajo ignorado: hay un stream en vuelo");
             return notify(app, "Ya hay una invocación en curso");
         };
+        REOPENED.store(false, Ordering::Relaxed);
         let app = app.clone();
         std::thread::spawn(move || {
             let live = app.state::<Live>();
             // La anterior termina de restaurar el clipboard antes de capturar.
             let _turn = live.turn();
-            // Con la vista al frente, el destino es la app de debajo: se oculta y se espera.
-            if is_own(MacOs.capture()) {
-                hide(&app);
-                let t = std::time::Instant::now();
-                while is_own(MacOs.capture()) && t.elapsed() < FOCUS_TIMEOUT {
-                    std::thread::sleep(FOCUS_POLL);
-                }
-            }
+            yield_focus(&app);
             run_invocation(
                 &app,
                 &config.commands[index],
@@ -243,7 +234,12 @@ mod app {
             clipboard: &MacOs,
             keyboard: &MacOs,
         };
-        let report = invoke(&ports, command, &*llm, &cancel, RESTORE_DELAY, &mut ui);
+        let r = invoke(&ports, command, &*llm, &cancel, RESTORE_DELAY, &mut ui);
+        report(app, &window, &r);
+    }
+
+    /// Registra la Invocación terminada y avisa de su desenlace.
+    fn report(app: &AppHandle, window: &WebviewWindow, report: &Report) {
         eprintln!("zapdos: {report}");
         match &report.outcome {
             Outcome::NoInput => notify(app, "No hay texto seleccionado"),
@@ -343,11 +339,16 @@ mod app {
         live.send(Action::Primary);
     }
 
-    /// Esc: cancela el stream o descarta el resultado sin tocar nada.
+    /// Esc: cancela el stream o descarta el resultado sin tocar nada. Sobre un resultado
+    /// pendiente reabierto, vuelve a la búsqueda.
     #[tauri::command]
     fn cancel(app: AppHandle, live: tauri::State<Live>) {
         hide(&app);
+        let pending = REOPENED.swap(false, Ordering::Relaxed) && !live.is_streaming();
         live.send(Action::Cancel);
+        if pending {
+            launcher::open(&app);
+        }
     }
 
     /// Menú de acciones (⌘K). Retry deja la ventana abierta con el nuevo stream.

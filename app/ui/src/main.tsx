@@ -1,9 +1,10 @@
-import { StrictMode, useEffect, useRef, useState } from "react";
+import { StrictMode, useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 // Sin HTML crudo: el resultado del LLM no puede inyectar marcado en un WebView con IPC.
 import Markdown from "react-markdown";
+import { Launcher } from "./Launcher";
 import "./style.css";
 
 type Phase = "streaming" | "done" | "error";
@@ -16,8 +17,10 @@ const ACTIONS = [
   { id: "copy_input", label: "Copiar la entrada" },
 ];
 
-/// Vista de resultado: solo recibe eventos de stream y estado desde Rust.
-function ResultView() {
+/// Vista de resultado: solo recibe eventos de stream y estado desde Rust. Sigue montada
+/// tras el launcher para no perder eventos; `active` dice si las teclas son suyas y
+/// `review` (⌘Enter en el launcher) quita la acción primaria.
+function ResultView({ active, review }: { active: boolean; review: boolean }) {
   const [title, setTitle] = useState("");
   const [text, setText] = useState("");
   const [error, setError] = useState("");
@@ -28,6 +31,8 @@ function ResultView() {
   phaseRef.current = phase;
   const menuRef = useRef(menu);
   menuRef.current = menu;
+  const props = useRef({ active, review });
+  props.current = { active, review };
 
   useEffect(() => {
     const unlisten = [
@@ -46,6 +51,7 @@ function ResultView() {
       }),
     ];
     const onKey = (e: KeyboardEvent) => {
+      if (!props.current.active) return;
       const open = menuRef.current;
       if (open !== null) {
         e.preventDefault();
@@ -65,7 +71,7 @@ function ResultView() {
         return;
       }
       // Enter solo actúa con el resultado completo: nunca se pega a medias.
-      if (e.key === "Enter" && phaseRef.current === "done") {
+      if (e.key === "Enter" && phaseRef.current === "done" && !props.current.review) {
         e.preventDefault();
         invoke("primary");
       } else if (e.key === "Escape") {
@@ -106,15 +112,48 @@ function ResultView() {
       )}
       <footer>
         {phase === "streaming" && "Generando…  Esc cancela"}
-        {phase === "done" && "↵ Acción primaria   ⌘K Acciones   Esc descarta"}
+        {phase === "done" &&
+          `${review ? "" : "↵ Acción primaria   "}⌘K Acciones   Esc descarta`}
         {phase === "error" && "Esc cierra"}
       </footer>
     </main>
   );
 }
 
+/// Una ventana, dos vistas: el launcher y la vista de resultado.
+function Root() {
+  const [view, setView] = useState<"launcher" | "result">("result");
+  const [review, setReview] = useState(false);
+  const launched = useRef(false);
+  const onOpen = useCallback(() => setView("launcher"), []);
+  useEffect(() => {
+    // El atajo de un comando abre directamente la vista de resultado, con acción primaria.
+    const unlisten = listen("invocation://start", () => {
+      if (!launched.current) setReview(false);
+      launched.current = false;
+      setView("result");
+    });
+    return () => void unlisten.then((f) => f());
+  }, []);
+  const onLaunch = useCallback((r: boolean) => {
+    launched.current = true;
+    setReview(r);
+    setView("result");
+  }, []);
+  return (
+    <>
+      <div hidden={view !== "launcher"}>
+        <Launcher onOpen={onOpen} onLaunch={onLaunch} />
+      </div>
+      <div hidden={view !== "result"}>
+        <ResultView active={view === "result"} review={view === "result" && review} />
+      </div>
+    </>
+  );
+}
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <ResultView />
+    <Root />
   </StrictMode>,
 );

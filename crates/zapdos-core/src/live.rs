@@ -81,6 +81,13 @@ impl Live {
         self.slot().is_some()
     }
 
+    /// Hay un stream en vuelo.
+    pub fn is_streaming(&self) -> bool {
+        self.slot()
+            .as_ref()
+            .is_some_and(|s| s.streaming.load(Ordering::Relaxed))
+    }
+
     /// El hilo de la Invocación `id` terminó: solo libera el hueco si sigue siendo suyo.
     pub fn end(&self, id: u64) {
         let mut slot = self.slot();
