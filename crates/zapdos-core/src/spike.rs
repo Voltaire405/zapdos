@@ -42,6 +42,8 @@ pub struct Report {
     pub capture: Duration,
     pub paste: Option<Duration>,
     pub modifiers_released: Option<bool>,
+    /// Desglose de la captura por etapa, en orden.
+    pub stages: Vec<(&'static str, Duration)>,
     pub outcome: Outcome,
 }
 
@@ -63,7 +65,12 @@ impl fmt::Display for Report {
             self.modifiers_released
                 .map_or("-".into(), |b| b.to_string()),
             self.outcome,
-        )
+        )?;
+        for (i, (name, d)) in self.stages.iter().enumerate() {
+            let sep = if i == 0 { " etapas=" } else { "," };
+            write!(f, "{sep}{name}:{:.1}", d.as_secs_f64() * 1e3)?;
+        }
+        Ok(())
     }
 }
 
@@ -88,17 +95,21 @@ impl Drop for RestoreGuard<'_> {
 /// Respaldo: simula ⌘C y detecta la copia por el `change_token`, no por el contenido.
 fn read_by_copy(p: &Ports, report: &mut Report) -> Option<String> {
     let before = p.clipboard.change_token();
+    let t = Instant::now();
     report.modifiers_released = Some(p.keyboard.wait_modifiers_released(MODIFIER_TIMEOUT));
+    report.stages.push(("espera_mods", t.elapsed()));
     if !p.keyboard.copy() {
         return None;
     }
     let start = Instant::now();
     while p.clipboard.change_token() == before {
         if start.elapsed() >= COPY_TIMEOUT {
+            report.stages.push(("copia", start.elapsed()));
             return None;
         }
         thread::sleep(COPY_POLL);
     }
+    report.stages.push(("copia", start.elapsed()));
     p.clipboard.read_text().filter(|s| !s.is_empty())
 }
 
@@ -113,6 +124,7 @@ pub fn run_uppercase(p: &Ports, restore_delay: Duration) -> Report {
         capture: Duration::ZERO,
         paste: None,
         modifiers_released: None,
+        stages: Vec::new(),
         outcome: Outcome::NoDestination,
     };
     let Some(destination) = destination else {
@@ -120,12 +132,17 @@ pub fn run_uppercase(p: &Ports, restore_delay: Duration) -> Report {
         return report;
     };
     // Antes de la captura: la copia simulada pisa el clipboard. El guard cubre todas las salidas.
+    let t = Instant::now();
     let mut restore = RestoreGuard {
         clipboard: p.clipboard,
         snapshot: p.clipboard.snapshot(),
         delay: Duration::ZERO,
     };
-    let text = match p.selection.read(&destination).filter(|s| !s.is_empty()) {
+    report.stages.push(("snapshot", t.elapsed()));
+    let t = Instant::now();
+    let ax = p.selection.read(&destination).filter(|s| !s.is_empty());
+    report.stages.push(("ax", t.elapsed()));
+    let text = match ax {
         Some(text) => Some((text, ReadStrategy::Ax)),
         None => read_by_copy(p, &mut report).map(|t| (t, ReadStrategy::SimulatedCopy)),
     };
