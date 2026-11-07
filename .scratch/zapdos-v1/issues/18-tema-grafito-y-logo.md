@@ -22,3 +22,5 @@ Parent: `.scratch/zapdos-v1/spec.md`
 ## Comments
 
 2026-11-07: resuelto (merge 4c8ba06). vibrancy `hudWindow`, sin barra de título ni botones, acento `#f4bc35`, logo en color en los 4 estados (lámina en `target/capturas/iconos-estado.png` de zapdos-t18). `e2e-fase2.sh` 17/17, `e2e-icono.sh` 55/55, `--panel` key=true. Pendiente: ejecutar `scripts/capturas.sh` tras reiniciar la terminal con el permiso de Grabación de pantalla.
+
+2026-11-07 (usuario): la barra de menús usa solo el rayo interno, monocromo y como template image (el logo completo sigue siendo el icono de la app). Ajustes añade «General» con «Mostrar en la barra de menús» e «Iniciar con la sesión». Se implementa junto a los arreglos de la revisión de código (rama fix/code-review).
