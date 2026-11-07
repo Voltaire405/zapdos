@@ -13,6 +13,7 @@ Parent: `.scratch/zapdos-v1/spec.md`
 **Status:** ready-for-agent
 
 - [ ] Launcher, vista de resultado y Ajustes translúcidos con vibrancy oscura; el panel no activante (ticket 17) sigue recibiendo el teclado (`key=true` en el log)
+- [ ] Sin barra de título ni botones de cerrar/minimizar/zoom en ninguna ventana, como Raycast; Ajustes se cierra con Esc o ⌘W (petición del usuario, 2026-11-07)
 - [ ] Paleta grafito + acento dorado en variables CSS, aplicada a las tres vistas, con contraste de texto AA
 - [ ] Icono de estado = logo en color en los cuatro estados, distinguibles a 18 pt, en modo claro y oscuro de la barra de menús
 - [ ] `./scripts/e2e-fase2.sh` y `./scripts/e2e-icono.sh` siguen en verde
