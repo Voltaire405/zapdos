@@ -465,7 +465,7 @@ fn stream(
 ) -> Result<String, Outcome> {
     ui.show();
     let start = Instant::now();
-    let result = llm.stream_cancellable(request, cancel, &mut |d| ui.delta(d));
+    let result = llm.stream(request, cancel, &mut |d| ui.delta(d));
     report.llm = Some(start.elapsed());
     if cancel.load(Ordering::Relaxed) {
         return Err(Outcome::Cancelled);
@@ -773,11 +773,7 @@ mod tests {
     }
 
     impl LlmProvider for FakeLlm {
-        fn stream(&self, _: &ChatRequest, _: &mut dyn FnMut(&str)) -> Result<String, String> {
-            unreachable!("la Invocación usa stream_cancellable")
-        }
-
-        fn stream_cancellable(
+        fn stream(
             &self,
             request: &ChatRequest,
             cancel: &AtomicBool,
@@ -901,7 +897,7 @@ mod tests {
             crate::llm::fake_server::serve_once("200 OK", include_str!("../fixtures/ollama.sse"));
         let config = command(&base_url, SOURCES);
         let provider = config.provider("local").unwrap();
-        let llm = crate::llm::OpenAiCompat::new(provider.base_url(), None);
+        let llm = crate::llm::OpenAiCompat::new(provider.base_url(), None, Default::default());
         let f = Fakes::with_selection(Some("hola nandu"));
         let (e, events) = invoke_ui(&f, &llm, &config, vec![Action::Primary]);
         assert_eq!(deltas(&events), ["Hola", ", ñandú"]);

@@ -13,7 +13,7 @@ fn main() {
     use std::sync::atomic::{AtomicBool, Ordering};
     use zapdos_core::config::Config;
     use zapdos_core::invocation::RESTORE_DELAY;
-    use zapdos_core::llm::connect;
+    use zapdos_core::llm::{Timeouts, connect};
     use zapdos_core::ports::Permissions;
     use zapdos_platform::macos::{MacOs, run_event_loop};
 
@@ -51,7 +51,7 @@ fn main() {
                 Err(e) => fail(format!("no se pudo leer la key de `{id}` del llavero: {e}")),
             },
         };
-        let llm = connect(provider, key)
+        let llm = connect(provider, key, Timeouts::default())
             .unwrap_or_else(|e| fail(format!("{e}; guárdala con `zapdos-spike key {id}`")));
         eprintln!(
             "zapdos-spike: comando `{}` con {} en {}",

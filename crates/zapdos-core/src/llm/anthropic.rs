@@ -1,6 +1,8 @@
 //! Adapter `anthropic`: `POST {base_url}/messages` en streaming (Messages API).
 
-use super::{ChatRequest, LlmProvider, Timeouts, http_client, lines, provider_error, send};
+use super::{
+    ChatRequest, LlmProvider, Timeouts, http_client, parse_event, provider_error, read_sse, send,
+};
 use serde_json::{Value, json};
 use std::io::BufRead;
 use std::sync::atomic::AtomicBool;
@@ -16,11 +18,7 @@ pub struct Anthropic {
 }
 
 impl Anthropic {
-    pub fn new(base_url: &str, api_key: String) -> Self {
-        Self::with_timeouts(base_url, api_key, Timeouts::default())
-    }
-
-    pub fn with_timeouts(base_url: &str, api_key: String, timeouts: Timeouts) -> Self {
+    pub fn new(base_url: &str, api_key: String, timeouts: Timeouts) -> Self {
         Anthropic {
             base_url: base_url.trim_end_matches('/').to_string(),
             api_key,
@@ -31,14 +29,6 @@ impl Anthropic {
 
 impl LlmProvider for Anthropic {
     fn stream(
-        &self,
-        request: &ChatRequest,
-        on_delta: &mut dyn FnMut(&str),
-    ) -> Result<String, String> {
-        self.stream_cancellable(request, &AtomicBool::new(false), on_delta)
-    }
-
-    fn stream_cancellable(
         &self,
         request: &ChatRequest,
         cancel: &AtomicBool,
@@ -65,41 +55,28 @@ impl LlmProvider for Anthropic {
                 .header("Accept", "text/event-stream")
                 .json(&body),
         )?;
-        parse_sse_lines(lines(std::io::BufReader::new(response), cancel), on_delta)
+        parse_sse(std::io::BufReader::new(response), cancel, on_delta)
     }
 }
 
 /// Lee eventos SSE de la Messages API hasta `message_stop`. Cada `data:` lleva su `type`,
 /// así que las líneas `event:` se ignoran; los eventos desconocidos (`ping`, …) también.
-pub fn parse_sse(reader: impl BufRead, on_delta: &mut dyn FnMut(&str)) -> Result<String, String> {
-    parse_sse_lines(lines(reader, &AtomicBool::new(false)), on_delta)
-}
-
-fn parse_sse_lines(
-    lines: impl Iterator<Item = Result<String, String>>,
+pub fn parse_sse(
+    reader: impl BufRead,
+    cancel: &AtomicBool,
     on_delta: &mut dyn FnMut(&str),
 ) -> Result<String, String> {
-    let mut text = String::new();
-    for line in lines {
-        let line = line?;
-        let Some(data) = line.trim_end_matches('\r').strip_prefix("data:") else {
-            continue;
-        };
-        let event: Value =
-            serde_json::from_str(data.trim()).map_err(|e| format!("respuesta inválida: {e}"))?;
+    let end = "el stream terminó sin message_stop";
+    read_sse(reader, cancel, on_delta, end, |data, emit| {
+        let event: Value = parse_event(data.trim())?;
         match event["type"].as_str() {
-            Some("content_block_delta") => {
-                if let Some(delta) = event["delta"]["text"].as_str().filter(|d| !d.is_empty()) {
-                    on_delta(delta);
-                    text.push_str(delta);
-                }
-            }
-            Some("message_stop") => return Ok(text),
+            Some("content_block_delta") => emit(event["delta"]["text"].as_str().unwrap_or("")),
+            Some("message_stop") => return Ok(true),
             Some("error") => return Err(provider_error(&event["error"])),
             _ => {}
         }
-    }
-    Err("el stream terminó sin message_stop".into())
+        Ok(false)
+    })
 }
 
 #[cfg(test)]
@@ -113,7 +90,9 @@ mod tests {
 
     fn parse(sse: &str) -> (Result<String, String>, Vec<String>) {
         let mut deltas = Vec::new();
-        let r = parse_sse(sse.as_bytes(), &mut |d| deltas.push(d.to_string()));
+        let r = parse_sse(sse.as_bytes(), &AtomicBool::new(false), &mut |d| {
+            deltas.push(d.to_string())
+        });
         (r, deltas)
     }
 
@@ -134,14 +113,16 @@ mod tests {
     #[test]
     fn el_adapter_hace_post_a_messages_con_key_version_y_system_de_nivel_superior() {
         let (base_url, server) = crate::llm::fake_server::serve_once("200 OK", TEXT);
-        let llm = Anthropic::new(&base_url, "sk-prueba".into());
+        let llm = Anthropic::new(&base_url, "sk-prueba".into(), Timeouts::default());
         let request = ChatRequest {
             model: "claude-haiku-5-5",
             system: Some("Corrige."),
             prompt: "hola",
             temperature: Some(0.2),
         };
-        let text = llm.stream(&request, &mut |_| {}).unwrap();
+        let text = llm
+            .stream(&request, &AtomicBool::new(false), &mut |_| {})
+            .unwrap();
         assert_eq!(text, "uno, dos, tres, cuatro, cinco, seis");
         let got = server.join().unwrap();
         assert_eq!(got.request_line, "POST /v1/messages HTTP/1.1");
@@ -176,7 +157,9 @@ mod tests {
             let p = provider(&format!(
                 "[[provider]]\nid = \"nube\"\nkind = \"{kind}\"\nbase_url = \"http://127.0.0.1:9/v1\"\n"
             ));
-            let err = crate::llm::connect(&p, None).err().unwrap();
+            let err = crate::llm::connect(&p, None, Timeouts::default())
+                .err()
+                .unwrap();
             assert_eq!(
                 err,
                 "el proveedor `nube` requiere una API key y no hay ninguna en el llavero"
@@ -190,14 +173,17 @@ mod tests {
         let p = provider(&format!(
             "[[provider]]\nid = \"anthropic\"\nkind = \"anthropic\"\nbase_url = \"{base_url}\"\n"
         ));
-        let llm = crate::llm::connect(&p, Some("sk-prueba".into())).unwrap();
+        let llm = crate::llm::connect(&p, Some("sk-prueba".into()), Timeouts::default()).unwrap();
         let request = ChatRequest {
             model: "m",
             system: None,
             prompt: "hola",
             temperature: None,
         };
-        assert!(llm.stream(&request, &mut |_| {}).is_ok());
+        assert!(
+            llm.stream(&request, &AtomicBool::new(false), &mut |_| {})
+                .is_ok()
+        );
         assert_eq!(
             server.join().unwrap().request_line,
             "POST /v1/messages HTTP/1.1"
@@ -223,8 +209,8 @@ mod tests {
     fn un_401_se_traduce_sin_mostrar_el_cuerpo() {
         let body = "{\"type\":\"error\",\"error\":{\"type\":\"authentication_error\",\"message\":\"invalid x-api-key sk-ant-FAKE9xQz\"}}";
         let (base_url, _server) = crate::llm::fake_server::serve_once("401 Unauthorized", body);
-        let err = Anthropic::new(&base_url, "sk-ant-FAKE9xQz".into())
-            .stream(&hola(), &mut |_| {})
+        let err = Anthropic::new(&base_url, "sk-ant-FAKE9xQz".into(), Timeouts::default())
+            .stream(&hola(), &AtomicBool::new(false), &mut |_| {})
             .unwrap_err();
         assert_eq!(err.to_string(), "key inválida (401)");
     }
@@ -237,8 +223,8 @@ mod tests {
         let (base_url, _server) = crate::llm::fake_server::serve_chunks("200 OK", chunks);
         let cancel = AtomicBool::new(false);
         let mut deltas = vec![];
-        let err = Anthropic::new(&base_url, "k".into())
-            .stream_cancellable(&hola(), &cancel, &mut |d| {
+        let err = Anthropic::new(&base_url, "k".into(), Timeouts::default())
+            .stream(&hola(), &cancel, &mut |d| {
                 deltas.push(d.to_string());
                 cancel.store(true, Ordering::Relaxed);
             })

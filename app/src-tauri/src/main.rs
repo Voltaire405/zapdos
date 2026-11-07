@@ -36,7 +36,7 @@ mod app {
     use zapdos_core::config::{Command, Config, LiveConfig};
     use zapdos_core::invocation::{Action, FOCUS_POLL, FOCUS_TIMEOUT, Outcome, Report, Ui, invoke};
     use zapdos_core::live::{Live, Ticket};
-    use zapdos_core::llm::{LlmProvider, connect_with};
+    use zapdos_core::llm::{LlmProvider, connect};
     use zapdos_core::log::{MAX_LOG_BYTES, RotatingLog};
     use zapdos_core::ports::{Destination, FocusTracker};
     use zapdos_platform::macos::{MacOs, float_over_fullscreen, into_panel, ports};
@@ -360,7 +360,7 @@ mod app {
             .expect("validado al cargar");
         let id = provider.id.get_ref();
         let key = settings::read_key(provider)?;
-        connect_with(provider, key, settings::get(app).timeouts())
+        connect(provider, key, settings::get(app).timeouts())
             .map_err(|e| format!("{e} (llavero: service zapdos, account {id})"))
     }
 
