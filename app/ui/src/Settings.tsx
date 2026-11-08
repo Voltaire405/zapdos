@@ -20,14 +20,16 @@ type View = {
   trusted: boolean;
   visible: boolean;
   autostart: boolean;
+  version: string;
 };
 
-/** Pestañas de la barra superior, al estilo de los Ajustes de Raycast (⌘1…⌘4). */
+/** Pestañas de la barra superior, al estilo de los Ajustes de Raycast (⌘1…⌘5). */
 const TABS = [
   { id: "general", label: "General", icon: "settings" },
   { id: "ia", label: "IA", icon: "sparkles" },
   { id: "atajos", label: "Atajos", icon: "keyboard" },
   { id: "avanzado", label: "Avanzado", icon: "sliders" },
+  { id: "acerca", label: "Acerca de", icon: "info" },
 ] as const;
 type Tab = (typeof TABS)[number]["id"];
 
@@ -169,6 +171,18 @@ function Advanced({ view, timings, setTimings }: { view: View; timings: Timings;
   );
 }
 
+/** Acerca de, como el de Raycast: en inglés, con la empresa que produce la app. */
+function About({ version }: { version: string }) {
+  return (
+    <div className="about">
+      <span className="app-icon" aria-hidden="true" />
+      <h1>Zapdos</h1>
+      <p>Version {version}</p>
+      <p className="muted">© Micromegasoft 2026. All Rights Reserved.</p>
+    </div>
+  );
+}
+
 /** Ventana de Ajustes (`index.html#settings:<sección>`): una pestaña a la vez. */
 export function Settings() {
   const [view, setView] = useState<View>();
@@ -184,7 +198,7 @@ export function Settings() {
       const t = tabOf(e.payload);
       if (t) setTab(t);
     });
-    // Esc o ⌘W cierran; ⌘1…⌘4 cambian de pestaña. El grabador de atajos y los desplegables se
+    // Esc o ⌘W cierran; ⌘1…⌘5 cambian de pestaña. El grabador de atajos y los desplegables se
     // quedan sus teclas (preventDefault).
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
@@ -219,6 +233,7 @@ export function Settings() {
         {tab === "ia" && <Ai view={view} reload={reload} />}
         {tab === "atajos" && <Shortcuts />}
         {tab === "avanzado" && <Advanced view={view} timings={timings} setTimings={setTimings} />}
+        {tab === "acerca" && <About version={view.version} />}
       </section>
     </div>
   );

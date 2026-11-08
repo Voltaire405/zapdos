@@ -315,6 +315,29 @@ pre {
   flex-direction: column;
   gap: 16px;
 }
+.about {
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  text-align: center;
+}
+.about .app-icon {
+  width: 72px;
+  height: 72px;
+  margin-bottom: 10px;
+}
+.about h1 {
+  margin: 0;
+  font-size: 20px;
+}
+.about p {
+  margin: 0;
+}
+.about .muted {
+  color: var(--muted);
+}
 .pref {
   display: grid;
   grid-template-columns: 180px 1fr;

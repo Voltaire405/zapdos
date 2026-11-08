@@ -65,6 +65,8 @@ pub struct View {
     /// `[tray] visible` de la configuración vigente.
     visible: bool,
     autostart: bool,
+    /// Versión de la app (la del workspace), para «Acerca de».
+    version: &'static str,
 }
 
 #[derive(Serialize)]
@@ -107,6 +109,7 @@ pub fn settings_state(app: AppHandle) -> View {
         trusted: trusted(),
         visible,
         autostart: app.autolaunch().is_enabled().unwrap_or(false),
+        version: env!("CARGO_PKG_VERSION"),
     };
     if cfg!(debug_assertions) {
         // Resumen para el e2e (key, modelo y permiso), en el orden de los campos: `json!`
