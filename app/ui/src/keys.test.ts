@@ -1,7 +1,7 @@
 // Teclado del launcher: `pnpm test` (node --test, sin dependencias).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { COMMAND_ACTIONS, CREATE_ROW, EXPORT_ROW, IMPORT_ROW, SETTINGS_ROW, initial, onKey, opened, typed, type Row } from "./keys.ts";
+import { COMMAND_ACTIONS, CREATE_ROW, EXPORT_ROW, IMPORT_ROW, SETTINGS_ROW, hints, initial, onKey, opened, typed, type Row } from "./keys.ts";
 
 const row = (id: string, args: Row["arguments"] = []): Row => ({
   id,
@@ -200,4 +200,18 @@ test("⌘K → Exportar exporta ese comando y la fila «Exportar comandos», tod
   assert.deepEqual(onKey(s, rows, key("Enter")).effect, { type: "export", id: "sel" });
   const withExport = [...rows, row(EXPORT_ROW)];
   assert.deepEqual(onKey({ ...initial, selected: 3 }, withExport, key("Enter")).effect, { type: "export", id: null });
+});
+
+test("el pie solo muestra las acciones que la fila resaltada admite", () => {
+  const labels = (s: Parameters<typeof hints>[0], rs: Row[]) => hints(s, rs).map((h) => h.label);
+  const settings = { ...row(SETTINGS_ROW), title: "Ajustes", model: "" };
+  assert.deepEqual(labels(initial, [settings]), ["Abrir Ajustes", "Cerrar"]);
+  assert.deepEqual(labels(initial, rows), ["Ejecutar", "Sin acción", "Acciones", "Ajustes", "Cerrar"]);
+  assert.deepEqual(labels({ ...initial, selected: 1, query: "a" }, rows), ["Ejecutar", "Sin acción", "Argumentos", "Acciones", "Ajustes", "Limpiar"]);
+  // En un campo de argumento ⌘K no abre el menú.
+  assert.deepEqual(labels({ ...initial, selected: 1, field: 0 }, rows), ["Ejecutar", "Sin acción", "Argumentos", "Ajustes", "Volver"]);
+  assert.deepEqual(labels({ ...initial, menu: 0 }, rows), ["Elegir", "Cerrar menú"]);
+  assert.deepEqual(labels({ ...initial, confirm: "fix" }, rows), []);
+  // Cada botón dispara una tecla que `onKey` atiende.
+  for (const h of hints(initial, [settings])) assert.ok(onKey(initial, [settings], key(h.key, { meta: h.meta })).handled);
 });

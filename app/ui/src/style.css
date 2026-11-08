@@ -71,6 +71,36 @@ footer {
   border-top: 1px solid var(--line);
   font-size: 12px;
 }
+/* Barra de acciones al estilo Raycast: botón sin borde con sus teclas en cápsulas. */
+footer.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  padding: 6px 10px;
+}
+footer.actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: none;
+  border-color: transparent;
+  color: var(--muted);
+  padding: 2px 6px;
+}
+footer.actions button:hover {
+  background: var(--chip);
+  color: var(--fg);
+}
+footer.actions kbd {
+  min-width: 18px;
+  padding: 0 4px;
+  box-sizing: border-box;
+  text-align: center;
+  border-radius: 4px;
+  background: var(--chip);
+  color: var(--fg);
+}
 .result {
   flex: 1;
   overflow-y: auto;

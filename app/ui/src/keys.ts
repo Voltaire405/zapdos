@@ -83,6 +83,38 @@ export function typed(s: State, text: string): State {
   return { ...s, values, marked: s.marked.filter((m) => m !== f) };
 }
 
+/** Un botón del pie: `keys` son los glifos de cada tecla; `key`/`meta`, lo que envía al pulsarlo. */
+export type Hint = { label: string; keys: string[]; key: string; meta?: boolean };
+
+const ENTER_LABEL: Record<string, string> = {
+  [CREATE_ROW]: "Crear comando",
+  [SETTINGS_ROW]: "Abrir Ajustes",
+  [IMPORT_ROW]: "Importar",
+  [EXPORT_ROW]: "Exportar",
+};
+
+/** Las acciones que `onKey` atendería ahora: el pie no anuncia teclas que no hacen nada. */
+export function hints(s: State, rows: Row[]): Hint[] {
+  if (s.confirm !== null) return [];
+  if (s.menu !== null) {
+    return [
+      { label: "Elegir", keys: ["↵"], key: "Enter" },
+      { label: "Cerrar menú", keys: ["esc"], key: "Escape" },
+    ];
+  }
+  const row = rows[s.selected];
+  const command = !!row?.model;
+  const out: Hint[] = [];
+  if (row) out.push({ label: ENTER_LABEL[row.id] ?? "Ejecutar", keys: ["↵"], key: "Enter" });
+  if (command) out.push({ label: "Sin acción", keys: ["⌘", "↵"], key: "Enter", meta: true });
+  if (row?.arguments.length) out.push({ label: "Argumentos", keys: ["⇥"], key: "Tab" });
+  if (command && s.field === null) out.push({ label: "Acciones", keys: ["⌘", "K"], key: "k", meta: true });
+  if (row?.id !== SETTINGS_ROW) out.push({ label: "Ajustes", keys: ["⌘", ","], key: ",", meta: true });
+  const esc = s.field !== null ? "Volver" : s.query ? "Limpiar" : "Cerrar";
+  out.push({ label: esc, keys: ["esc"], key: "Escape" });
+  return out;
+}
+
 /** `handled`: la tecla es del launcher (preventDefault). */
 export function onKey(s: State, rows: Row[], k: Key): { state: State; effect: Effect; handled: boolean } {
   const done = (state: State, effect: Effect = null) => ({ state, effect, handled: true });

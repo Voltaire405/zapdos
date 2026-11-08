@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { COMMAND_ACTIONS, EXPORT_ROW, IMPORT_ROW, initial, onKey, opened, typed, type Row, type State } from "./keys";
+import { COMMAND_ACTIONS, EXPORT_ROW, IMPORT_ROW, hints, initial, onKey, opened, typed, type Row, type State } from "./keys";
 
 /** Búsqueda de comandos. `onOpen` avisa a la raíz; `onLaunch` pasa a la vista de resultado y
  * `onEdit`, al editor de comandos (`null`: uno nuevo; `from`: una copia de ese comando). */
@@ -40,7 +40,8 @@ export function Launcher({
     setState(s);
   };
 
-  const key = (k: string) => keyDownRef.current({ key: k, metaKey: false, ctrlKey: false, preventDefault: () => {} } as KeyboardEvent);
+  const key = (k: string, meta = false) =>
+    keyDownRef.current({ key: k, metaKey: meta, ctrlKey: false, preventDefault: () => {} } as KeyboardEvent);
   const keyDown = (e: KeyboardEvent) => {
     const r = onKey(state, rows, { key: e.key, meta: e.metaKey, ctrl: e.ctrlKey, shift: e.shiftKey });
     if (!r.handled) return;
@@ -167,7 +168,21 @@ export function Launcher({
           </button>
         </div>
       )}
-      <footer>↵ Ejecutar ⌘↵ Sin acción ⇥ Argumentos ⌘K Acciones ⌘, Ajustes Esc Cerrar</footer>
+      {/* Solo las acciones que la fila resaltada admite; clic = la misma tecla. */}
+      <footer className="actions">
+        {hints(state, rows).map((h) => (
+          <button
+            key={h.label}
+            type="button"
+            onMouseDown={(e) => (e.preventDefault(), key(h.key, h.meta))}
+          >
+            {h.label}
+            {h.keys.map((k) => (
+              <kbd key={k}>{k}</kbd>
+            ))}
+          </button>
+        ))}
+      </footer>
     </main>
   );
 }
