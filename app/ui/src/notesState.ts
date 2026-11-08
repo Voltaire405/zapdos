@@ -145,3 +145,42 @@ export function zoom(z: number, step: -1 | 0 | 1): number {
 
 /** Palabras de un texto (racha de la sesión: las escritas desde que se abrió la nota). */
 export const words = (text: string) => (text.match(/[\p{L}\p{N}_]+/gu) ?? []).length;
+
+/** Lo que escribe el selector tras ```: el nombre del lenguaje en minúsculas («javascript»,
+ * «c++») o, si lleva espacios, su primer alias. CodeMirror reconoce ambos. */
+export function languageTag(name: string, alias: readonly string[]): string {
+  const n = name.toLowerCase();
+  return /^[a-z0-9+#.-]+$/.test(n) ? n : (alias[0] ?? n.replace(/\s+/g, "-"));
+}
+
+/** Pistas para «Detectar automáticamente», de la más específica a la más general: gana la primera
+ * que casa. ponytail: heurística por palabras clave para los lenguajes habituales; un detector
+ * estadístico (highlight.js) si se queda corta. */
+const DETECT: [string, RegExp][] = [
+  ["rust", /\bfn\s+\w+\s*[<(]|\blet\s+mut\b|\bimpl\b|\w+!\(|::\w+\(|\bpub\s+(fn|struct|enum)\b/],
+  ["go", /^\s*package\s+\w+|\bfunc\s+(\(\w+ \*?\w+\)\s*)?\w+\(|\w+\s*:=/m],
+  ["typescript", /\binterface\s+\w+\s*\{|\btype\s+\w+\s*=|\w+\s*:\s*(string|number|boolean)\b/],
+  ["java", /\bpublic\s+(static\s+)?(class|void|final)\b|System\.out\./],
+  ["python", /^\s*(def|class)\s+\w+[^\n]*:\s*$|^\s*(from\s+[\w.]+\s+)?import\s+\w+\s*$|\bself\.\w+|\belif\b/m],
+  ["javascript", /\b(const|let|var)\s+\w+\s*=|=>|\bfunction\b|console\.log|\brequire\(/],
+  ["sql", /^\s*(select\s[\s\S]+\sfrom|insert\s+into|update\s+\w+\s+set|delete\s+from|create\s+table)\b/im],
+  ["html", /^\s*<(!doctype|html|head|body|div|span|p|a|ul|section)\b/im],
+  ["css", /^\s*[\w.#:\-[\]="]+(\s*,\s*[\w.#:-]+)*\s*\{\s*[\w-]+\s*:/m],
+  ["bash", /^#!.*\b(ba|z)?sh\b|^\s*\$\s|^\s*(sudo|echo|cd|export|grep|curl|brew|npm|pnpm|cargo|git)\s/m],
+  ["yaml", /^[\w-]+:\s*\S*\n[\w-]+:/m],
+];
+
+/** El lenguaje de un bloque sin etiqueta, o `null` si no se reconoce. */
+export function detectLanguage(code: string): string | null {
+  const t = code.trim();
+  if (!t) return null;
+  if (/^[[{]/.test(t)) {
+    try {
+      JSON.parse(t);
+      return "json";
+    } catch {
+      /* no es JSON: sigue con las pistas */
+    }
+  }
+  return DETECT.find(([, re]) => re.test(t))?.[0] ?? null;
+}

@@ -1,7 +1,7 @@
 // Zapdos Notes sin React: `pnpm test` (node --test, sin dependencias).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { EMPTY_HISTORY, actionOptions, ago, browseOptions, forget, go, noteTitle, plainText, visit, words, zoom } from "./notesState.ts";
+import { EMPTY_HISTORY, actionOptions, ago, browseOptions, detectLanguage, forget, go, languageTag, noteTitle, plainText, visit, words, zoom } from "./notesState.ts";
 
 test("el título es la primera línea con texto, sin almohadillas", () => {
   assert.equal(noteTitle("\n## Glosario\ntexto".split("\n")), "Glosario");
@@ -74,4 +74,29 @@ test("el zoom va de 0,6 a 2 y ⌘0 vuelve a 1", () => {
 test("cuenta palabras con acentos y números", () => {
   assert.equal(words("Él escribió 3 notas, ¿sí?"), 5);
   assert.equal(words(""), 0);
+});
+
+test("la etiqueta del lenguaje es su nombre corto, nunca un alias raro", () => {
+  assert.equal(languageTag("JavaScript", ["ecmascript", "js", "node"]), "javascript");
+  assert.equal(languageTag("C++", ["cpp"]), "c++");
+  assert.equal(languageTag("Common Lisp", ["lisp"]), "lisp");
+});
+
+test("detectar el lenguaje de un bloque sin etiqueta", () => {
+  const cases: [string, string | null][] = [
+    ['{"a": [1, 2]}', "json"],
+    ["fn main() {\n    let mut x = 1;\n    println!(\"{x}\");\n}", "rust"],
+    ["package main\n\nfunc main() {\n\tx := 1\n}", "go"],
+    ["interface User {\n  name: string;\n}", "typescript"],
+    ["def saludo(nombre):\n    return f'hola {nombre}'", "python"],
+    ["const xs = [1, 2].map((x) => x * 2);", "javascript"],
+    ["public class App {\n  public static void main(String[] a) {}\n}", "java"],
+    ["SELECT id, nombre\nFROM usuarios\nWHERE activo = 1;", "sql"],
+    ["<div class=\"a\">hola</div>", "html"],
+    [".boton {\n  color: red;\n}", "css"],
+    ["cargo test -p zapdos-core\ngit status", "bash"],
+    ["nombre: zapdos\nversion: 1", "yaml"],
+    ["solo una frase normal", null],
+  ];
+  for (const [code, lang] of cases) assert.equal(detectLanguage(code), lang, code);
 });

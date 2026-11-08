@@ -5,6 +5,7 @@
 import { EditorState, RangeSetBuilder, type Extension, type Text } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, drawSelection, keymap, placeholder, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentWithTab, moveLineDown, moveLineUp } from "@codemirror/commands";
+import { moveListItem } from "./listMove";
 import { HighlightStyle, bracketMatching, indentOnInput, syntaxHighlighting, syntaxTree } from "@codemirror/language";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { languages } from "@codemirror/language-data";
@@ -18,7 +19,7 @@ export type Hooks = {
   /** El documento cambió (sin convertirlo a texto: eso, al guardar). */
   onChange: (doc: Text) => void;
   /** Clic en el lenguaje de un bloque: `from`–`to` es su info string (vacía si no tiene). */
-  onLanguage: (from: number, to: number) => void;
+  onLanguage: (from: number, to: number, code: string) => void;
   onCopy: (code: string) => void;
 };
 
@@ -115,8 +116,10 @@ function decorations(view: EditorView): DecorationSet {
           }
           const info = node.node.getChild("CodeInfo");
           const mark = node.node.getChild("CodeMark");
-          const at = info ? [info.from, info.to] : [mark?.to ?? node.from, mark?.to ?? node.from];
-          const lang = info ? doc.sliceString(info.from, info.to) : "";
+          // El lenguaje es la primera palabra de la info string; lo que siga (`title=x`) se conserva.
+          const lang = info ? doc.sliceString(info.from, info.to).split(/\s/)[0] : "";
+          const start = info?.from ?? mark?.to ?? node.from;
+          const at = [start, start + lang.length];
           const end = doc.line(first).to;
           marks.push({ from: end, deco: Decoration.widget({ widget: new CodeHeader(lang, at[0], at[1]), side: 1 }) });
         } else if (node.name === "TaskMarker") {
@@ -157,12 +160,11 @@ function blocks(hooks: Hooks, effects: () => boolean) {
           if (header) {
             e.preventDefault();
             const from = +header.dataset.from!;
-            if (el.closest(".cm-code-copy")) {
-              const node = syntaxTree(view.state).resolveInner(from, 1);
-              const block = node.name === "FencedCode" ? node : node.parent;
-              const code = block?.getChild("CodeText");
-              hooks.onCopy(code ? view.state.sliceDoc(code.from, code.to) : "");
-            } else if (el.closest(".cm-code-lang")) hooks.onLanguage(from, +header.dataset.to!);
+            const node = syntaxTree(view.state).resolveInner(from, 1);
+            const text = (node.name === "FencedCode" ? node : node.parent)?.getChild("CodeText");
+            const code = text ? view.state.sliceDoc(text.from, text.to) : "";
+            if (el.closest(".cm-code-copy")) hooks.onCopy(code);
+            else if (el.closest(".cm-code-lang")) hooks.onLanguage(from, +header.dataset.to!, code);
             return true;
           }
           if (el.classList.contains("cm-task")) {
@@ -214,6 +216,16 @@ function typing(enabled: () => boolean) {
     last = now;
     spark(u.view, u.state.selection.main.head);
   });
+}
+
+/** ⌃⌘↑/↓: el ítem de lista entero (con sus subítems); fuera de una lista, la línea. */
+export function moveItem(dir: -1 | 1) {
+  return (view: EditorView) => {
+    const spec = moveListItem(view.state, dir);
+    if (spec === undefined) return (dir < 0 ? moveLineUp : moveLineDown)(view);
+    if (spec) view.dispatch(spec);
+    return true;
+  };
 }
 
 /** Textos del panel de búsqueda (⌘F) en español. */
@@ -274,8 +286,8 @@ export function extensions(hooks: Hooks, effects: () => boolean): Extension[] {
     blocks(hooks, effects),
     typing(effects),
     keymap.of([
-      { key: "Ctrl-Mod-ArrowUp", run: moveLineUp },
-      { key: "Ctrl-Mod-ArrowDown", run: moveLineDown },
+      { key: "Ctrl-Mod-ArrowUp", run: moveItem(-1) },
+      { key: "Ctrl-Mod-ArrowDown", run: moveItem(1) },
       indentWithTab,
       ...searchKeymap,
       ...historyKeymap,

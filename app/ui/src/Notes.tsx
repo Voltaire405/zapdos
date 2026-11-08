@@ -4,19 +4,20 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { EditorState, Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { moveLineDown, moveLineUp } from "@codemirror/commands";
 import { openSearchPanel, searchPanelOpen } from "@codemirror/search";
 import { Glyph } from "./Glyph";
 import { Popup } from "./Popup";
-import { extensions, languages } from "./noteEditor";
+import { extensions, languages, moveItem } from "./noteEditor";
 import {
   COPY_OPTIONS,
   EMPTY_HISTORY,
   actionOptions,
   browseOptions,
   chars,
+  detectLanguage,
   forget,
   go,
+  languageTag,
   matches,
   noteTitle,
   plainText,
@@ -32,7 +33,8 @@ import {
 type Opened = { id: string; text: string; pinned: boolean };
 type Note = { id: string; pinned: boolean };
 type PopupKind = "actions" | "browse" | "trash" | "copy" | "language";
-type Menu = { kind: PopupKind; query: string; at: number; range?: [number, number] };
+/** El menú abierto; el de lenguaje trae la etiqueta que reemplaza (`range`) y el código del bloque. */
+type Menu = { kind: PopupKind; query: string; at: number; range?: [number, number]; code?: string };
 
 const PLACEHOLDERS: Record<PopupKind, string> = {
   actions: "Buscar acciones…",
@@ -41,8 +43,12 @@ const PLACEHOLDERS: Record<PopupKind, string> = {
   copy: "Buscar formatos…",
   language: "Buscar lenguajes…",
 };
-const TITLES: Partial<Record<PopupKind, string>> = { trash: "Notas borradas · ↵ restaura", copy: "Copiar nota como…", language: "Lenguaje del bloque" };
-const LANGUAGES: Option[] = [{ id: "", label: "Texto plano" }, ...languages.map((l) => ({ id: l.alias[0] ?? l.name.toLowerCase(), label: l.name }))];
+const TITLES: Partial<Record<PopupKind, string>> = { trash: "Notas borradas", copy: "Copiar nota como…", language: "Lenguaje del bloque" };
+const LANGUAGES: Option[] = [
+  { id: "auto", label: "Detectar automáticamente", icon: "sparkles" },
+  { id: "", label: "Texto plano" },
+  ...languages.map((l) => ({ id: languageTag(l.name, l.alias), label: l.name })),
+];
 
 /** Preferencias de esta ventana: comodidades por usuario, nunca estado que deba sobrevivir. */
 const stored = (key: string, fallback: number) => {
@@ -137,7 +143,7 @@ export function Notes() {
     extensions(
       {
         onChange: (d) => latest.current.onChange(d),
-        onLanguage: (from, to) => setMenu({ kind: "language", query: "", at: 0, range: [from, to] }),
+        onLanguage: (from, to, code) => setMenu({ kind: "language", query: "", at: 0, range: [from, to], code }),
         onCopy: (code) => invoke("notes_copy", { text: code }).then(() => flash("Código copiado"), fail),
       },
       () => latest.current.effects,
@@ -192,7 +198,7 @@ export function Notes() {
         return v && (v.focus(), openSearchPanel(v));
       case "up":
       case "down":
-        return v && (v.focus(), (id === "up" ? moveLineUp : moveLineDown)(v));
+        return v && (v.focus(), moveItem(id === "up" ? -1 : 1)(v));
       case "zoom_in":
       case "zoom_out":
       case "zoom_reset": {
@@ -241,7 +247,9 @@ export function Notes() {
       return invoke("notes_copy", { text: out }).then(() => flash(`Copiada como ${o.label.toLowerCase()}`), fail);
     }
     if (m.kind === "language" && m.range && v) {
-      v.dispatch({ changes: { from: m.range[0], to: m.range[1], insert: o.id } });
+      const tag = o.id === "auto" ? detectLanguage(m.code ?? "") : o.id;
+      if (tag === null) return flash("No se reconoció el lenguaje");
+      v.dispatch({ changes: { from: m.range[0], to: m.range[1], insert: tag } });
       v.focus();
     }
   };
@@ -332,7 +340,8 @@ export function Notes() {
               ",": () => run("settings"),
             }[k]
           : shifted
-            ? { p: () => run("pin"), c: () => toggle("copy") }[k]
+            ? // «+» lleva ⇧ en un teclado estadounidense: ⌘+ amplía igual.
+              { p: () => run("pin"), c: () => toggle("copy"), "+": () => run("zoom_in") }[k]
             : e.ctrlKey && !e.metaKey && k === "x"
               ? () => run(e.shiftKey ? "delete_all" : "delete")
               : undefined;
@@ -390,7 +399,15 @@ export function Notes() {
         <Popup
           className={"notes-popup " + menu.kind}
           label={TITLES[menu.kind] ?? PLACEHOLDERS[menu.kind]}
-          title={TITLES[menu.kind]}
+          title={
+            menu.kind === "trash" ? (
+              <>
+                Notas borradas · <kbd>↵</kbd> restaura
+              </>
+            ) : (
+              TITLES[menu.kind]
+            )
+          }
           placeholder={PLACEHOLDERS[menu.kind]}
           empty={menu.kind === "trash" && !menu.query ? "No hay notas borradas" : undefined}
           items={items}
