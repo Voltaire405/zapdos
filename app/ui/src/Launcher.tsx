@@ -7,6 +7,7 @@ import { initial, onKey, typed, type Row, type State } from "./keys";
 export function Launcher({ onOpen, onLaunch }: { onOpen: () => void; onLaunch: (review: boolean) => void }) {
   const [rows, setRows] = useState<Row[]>([]);
   const [state, setState] = useState<State>(initial);
+  const [opens, setOpens] = useState(0);
   const input = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -14,10 +15,13 @@ export function Launcher({ onOpen, onLaunch }: { onOpen: () => void; onLaunch: (
       setRows(e.payload);
       setState(initial);
       onOpen();
-      input.current?.focus();
+      setOpens((n) => n + 1);
     });
     return () => void unlisten.then((f) => f());
   }, [onOpen]);
+  // Tras el render: viniendo de la vista de resultado, el campo aún estaba oculto y no
+  // podía recibir el foco.
+  useEffect(() => input.current?.focus(), [opens]);
 
   const change = (s: State) => {
     if (s.query !== state.query) invoke<Row[]>("search", { query: s.query }).then(setRows);
