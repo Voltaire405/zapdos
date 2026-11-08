@@ -41,6 +41,18 @@ stop_spike() {
 }
 stop_app() { pkill -x zapdos 2>/dev/null || true; wait_until 5 not pgrep -xq zapdos || true; }
 not() { ! "$@"; }
+at_least() { [[ "$(count "$1")" -ge "$2" ]]; } # patrón, mínimo
+wait_count() { wait_until "$3" at_least "$1" "$2"; } # patrón, mínimo, segundos
+frontmost() { osa 'tell application "System Events" to get bundle identifier of first process whose frontmost is true'; }
+front_is() { [[ "$(frontmost)" == "$1" ]]; }
+wait_front() { wait_until "$2" front_is "$1"; } # bundle id, segundos
+# La ventana es un panel no activante (ticket 17): recibe el teclado sin activar Zapdos, así
+# que la app al frente sigue siendo la de origen. «Con foco» = la última línea `ventana` del
+# log (hook de depuración) dice key=true y Zapdos (`$BUNDLE_ID`) no está al frente.
+panel_key() { [[ "$(grep "^$PREFIX: ventana " "$LOG" | tail -1)" == *key=true* && "$(frontmost)" != "$BUNDLE_ID" ]]; }
+wait_key() { wait_until "$1" panel_key; } # segundos
+hidden() { grep "^$PREFIX: ventana " "$LOG" | tail -1 | grep -q oculta; }
+wait_hidden() { wait_until "$1" hidden; } # segundos
 
 # El diálogo del llavero (SecurityAgent) queda al frente: si el script sigue, el binario
 # captura y pega sobre él. Se espera a que el usuario lo responda.
@@ -57,7 +69,8 @@ new_doc() { # texto
   wait_keychain_dialog; open -a TextEdit; until pgrep -xq TextEdit; do sleep 0.2; done
   osa 'tell application "TextEdit" to activate' >/dev/null
   osa "tell application \"TextEdit\" to make new document with properties {text:\"$1\"}" >/dev/null
-  sleep 0.5; select_all; sleep 0.2
+  wait_front com.apple.TextEdit 5 || true
+  select_all; sleep 0.2   # la selección no deja rastro observable
 }
 doc_text() { osa 'tell application "TextEdit" to get text of front document'; }
 close_doc() { osa 'tell application "TextEdit" to close front document saving no'; }

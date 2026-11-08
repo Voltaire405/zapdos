@@ -120,12 +120,23 @@ open --env ZAPDOS_CONFIG=$PWD/commands.toml --stdout /tmp/zapdos.log --stderr /t
 E2E automático contra Anthropic (`claude-haiku-5-5`, sin `temperature`), conduciendo TextEdit:
 
 ```sh
-./scripts/e2e-fase2.sh
+./scripts/e2e-fase2.sh                     # todos los grupos
+./scripts/e2e-fase2.sh importar exportar   # solo esos grupos
 ```
+
+Grupos (se ejecutan en el orden del script, y cada uno funciona solo; un nombre desconocido aborta): `panel`, `arranque`, `pegar` (atajo de comando y vista de resultado), `launcher`, `argumentos`, `importar`, `exportar`, `editor` (crear, editar, duplicar, eliminar) y `recarga`. `panel` y `recarga` no necesitan key ni Accesibilidad; `--panel` y `--recarga` siguen valiendo. El script sale con código distinto de 0 si alguna fila tiene ❌.
 
 Comprueba: activación Accessory (sin Dock ni ⌘Tab), instancia única, atajo → vista de resultado con foco → Return pega y el clipboard queda idéntico, `output = "copy"` → Return copia sin tocar el documento, y Esc durante el stream no pega nada y deja el clipboard idéntico. Ticket 11: ⌘K → Copy Response copia sin tocar el documento; clic fuera durante el stream oculta la ventana, un atajo de comando en vuelo se ignora y el atajo del launcher reabre el resultado, que Return pega en Script Editor (la app activa al reabrir, con Automatización concedida); un comando con un resultado pendiente lo descarta. Resumen en `target/e2e2/resultado.md` y log de la app en `target/e2e2/app.log`.
 
-«Con foco» significa que el panel es la ventana clave (ticket 17): la app al frente sigue siendo la de origen, y el script lo lee de la línea de depuración `zapdos: ventana key=true app_activa=false` del log. Sin teclas ni key (sirve desde una shell de agente): `./scripts/e2e-fase2.sh --panel` abre y cierra el launcher con el hook `--icono=launcher` y comprueba `key=true`, que no se oculta por pérdida de foco y que TextEdit sigue al frente; después abre Ajustes (`--icono=settings`) y comprueba `zapdos: ajustes key=true`; la cierra como Esc/⌘W (`--settings=close`, que solo la oculta) y al reabrirla sigue siendo clave sin crear otra ventana.
+«Con foco» significa que el panel es la ventana clave (ticket 17): la app al frente sigue siendo la de origen, y el script lo lee de la línea de depuración `zapdos: ventana key=true app_activa=false` del log. Sin teclas ni key (sirve desde una shell de agente): `./scripts/e2e-fase2.sh panel` abre y cierra el launcher con el hook `--icono=launcher` y comprueba `key=true`, que no se oculta por pérdida de foco y que TextEdit sigue al frente; después abre Ajustes (`--icono=settings`) y comprueba `zapdos: ajustes key=true`; la cierra como Esc/⌘W (`--settings=close`, que solo la oculta) y al reabrirla sigue siendo clave sin crear otra ventana.
+
+Latencia de apertura del launcher (ticket 02), aparte porque abre el launcher 20 veces:
+
+```sh
+./scripts/e2e-latencia.sh            # SKIP_BUILD=1 reutiliza el .app compilado
+```
+
+Con TextEdit al frente, ⌃⌥K 20 veces: p95 de `launcher visible_ms` < 200 ms con la ventana visible y clave en las 20, y la misma tecla la cierra (toggle). Abrir el launcher no lee nada del destino, así que basta una app (p95 medidos el 2026-11-08: 5,7/5,2/5,8 ms con TextEdit/Chrome/VS Code). Córrelo al tocar la apertura del launcher o el panel. Resumen en `target/e2e-latencia/resultado.md`.
 
 Pasos manuales, una sola vez:
 
@@ -158,12 +169,12 @@ Manual (sin script):
 - Salir con un stream en vuelo deja el clipboard intacto: lanza `largo` de `e2e-fase2.sh`, pulsa Salir durante el stream y compara el clipboard.
 - «Acerca de» y «Abrir commands.toml».
 
-No corras este e2e a la vez que otro (`e2e-fase2.sh`): comparten bundle id, instancia única y `pkill -x zapdos`.
+No corras este e2e a la vez que otro (`e2e-fase2.sh`, `e2e-latencia.sh`): comparten bundle id, instancia única y `pkill -x zapdos`. Con varios agentes, cada e2e va bajo `/usr/bin/lockf -k /private/tmp/zapdos-e2e.lock`.
 
 ## Fase 3 — endurecimiento: caché de estrategia, recarga en caliente y logs (ticket 15)
 
 ```sh
-./scripts/e2e-fase2.sh --recarga   # sin key, Accesibilidad ni teclas
+./scripts/e2e-fase2.sh recarga   # sin key, Accesibilidad ni teclas
 ```
 
 Con la app en marcha, añade un `[[command]]` con atajo a `commands.toml` (aparece `atajo … → nuevo` y `configuración cargada` en ≤ 1 s), lo rompe (`commands.toml, línea N: …; se mantiene la configuración anterior`, evento `config://invalid` para el icono) y lo restaura. Después comprueba que el log rotativo `~/Library/Logs/com.voltaire405.zapdos/zapdos.log` existe y no contiene keys ni los textos del e2e. El e2e completo (`./scripts/e2e-fase2.sh`) también lo ejecuta, tras pegar y copiar, así que ahí se busca además el texto real capturado. El log rota a `zapdos.log.1` al pasar de 1 MiB (test en `zapdos-core`).

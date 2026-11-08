@@ -136,7 +136,9 @@ printf 'hola' | pbcopy
 # Key FALSA de prueba para la Invocación; se quita antes de Ajustes.
 (umask 077; echo "sk-ant-e2e-stall" > "$KEYS/$FAKE_ACCOUNT")
 nc -l "$FAKE_PORT" >/dev/null 2>&1 & stall=$!
-sleep 0.3
+# Sin conectar: el servidor acepta una sola conexión.
+listening() { lsof -nP -iTCP:"$FAKE_PORT" -sTCP:LISTEN >/dev/null 2>&1; }
+wait_until 2 listening || true
 expect "Running" recent:mayus 'Cancelar: Mayúsculas'
 click cancel
 kill "$stall" 2>/dev/null || true; wait "$stall" 2>/dev/null || true
@@ -227,7 +229,7 @@ pay=""; [[ -n "$line" ]] && { n=$(lines); settings open:ia; pay=$(wait_log "$n" 
 say "Comando sin key: aviso y Enter abre Ajustes en IA"
 printf 'hola' | pbcopy
 settings close
-osa 'tell application "Finder" to activate' >/dev/null; sleep 0.5
+osa 'tell application "Finder" to activate' >/dev/null; wait_front com.apple.finder 5 || true
 n=$(lines); click recent:mayus
 line=$(wait_log "$n" 'resultado=LlmFailed("Configura tu key de Anthropic")' 50)
 key_line=$(wait_log "$n" 'ventana key=true' 30)
@@ -238,8 +240,9 @@ row "Enter abre Ajustes en IA" "$([[ -n "$line" ]] && echo ✅ || echo ❌)" "${
 printf '%s' "$clip_saved" | pbcopy
 
 say "IA: modelo predeterminado"
+loads=$(count 'configuración cargada')
 sed -i '' '1s/^/default_model = "claude-haiku-5-5"  # mío\n/' "$TOML"
-click reload; sleep 1.5
+click reload; wait_count 'configuración cargada' $((loads + 1)) 5 || true
 before=$(cat "$TOML")
 n=$(lines); settings default_model:claude-opus-5-5
 line=$(wait_log "$n" 'modelo predeterminado claude-opus-5-5')
@@ -256,7 +259,7 @@ row "La key nunca sale" "$( ((leaks == 0)) && echo ✅ || echo ❌)" "$leaks apa
 
 say "Ajustes desde el launcher: ⌘, y la fila «Ajustes»"
 settings close
-osa 'tell application "Finder" to activate' >/dev/null; sleep 0.5
+osa 'tell application "Finder" to activate' >/dev/null; wait_front com.apple.finder 5 || true
 n=$(lines); click launcher; wait_log "$n" 'launcher visible_ms' 50 >/dev/null; wait_log "$n" 'ventana key=true' 30 >/dev/null
 # Las teclas de System Events no llegan al campo del launcher: `--launcher-key` las entrega
 # al mismo manejador.
@@ -265,10 +268,11 @@ n=$(lines); lkey "Meta+,"
 line=$(wait_log "$n" 'ajustes abiertos' 50)
 row "⌘, abre Ajustes" "$([[ -n "$line" ]] && echo ✅ || echo ❌)" "${line:-$(tail -1 "$LOG")}"
 settings close
-osa 'tell application "Finder" to activate' >/dev/null; sleep 0.5
+osa 'tell application "Finder" to activate' >/dev/null; wait_front com.apple.finder 5 || true
 n=$(lines); click launcher; wait_log "$n" 'launcher visible_ms' 50 >/dev/null; wait_log "$n" 'ventana key=true' 30 >/dev/null
 # Con la búsqueda vacía, «Ajustes» es la última fila: ↓ se para en ella aunque haya más
 # filas fijas («Importar comandos»…).
+# Las teclas del panel no salen en el log: una pausa corta entre ellas.
 n=$(lines); for _ in 1 2 3 4 5 6; do lkey ArrowDown; sleep 0.1; done; sleep 0.1; lkey Enter
 line=$(wait_log "$n" 'ajustes abiertos' 50)
 row "Fila «Ajustes» abre Ajustes" "$([[ -n "$line" ]] && echo ✅ || echo ❌)" "${line:-$(tail -1 "$LOG")}"
@@ -323,10 +327,11 @@ pay=$(wait_log "$n" '"trusted":false' 50)
 echo 1 > "$AX"; wait_log "$n" 'permiso de Accesibilidad concedido' 60 >/dev/null
 
 say "Grabador de atajos (zapdos --hotkey=<destino>:<atajo>)"
+loads=$(count 'configuración cargada')
 valid true
 # Comentarios del usuario que la escritura debe conservar.
 sed -i '' -e '1s/^/# mis atajos\n/' -e 's/^hotkey = "Ctrl+Alt+U"$/hotkey = "Ctrl+Alt+U"  # mío/' "$TOML"
-click reload; sleep 0.5
+click reload; wait_count 'configuración cargada' $((loads + 1)) 5 || true
 # Guarda un atajo y espera su línea `atajo <destino> = <atajo>: <estado> …`.
 hk() { # nombre, destino:atajo, estado esperado
   local before; before=$(count '^zapdos: atajo .* = ')
@@ -339,7 +344,7 @@ hk() { # nombre, destino:atajo, estado esperado
   row "$1" "$([[ "$line" == *": $3 "* ]] && echo ✅ || echo ❌)" "${line:-sin respuesta}"
 }
 before=$(cat "$TOML")
-osa 'tell application "Finder" to activate' >/dev/null; sleep 0.5
+osa 'tell application "Finder" to activate' >/dev/null; wait_front com.apple.finder 5 || true
 # Control: antes del cambio, ⌥Space abre el launcher (y lo cierra).
 n=$(lines); key 49 "option down"
 line=$(wait_log "$n" 'launcher visible_ms' 30)
@@ -358,7 +363,7 @@ n=$(lines); key 38 "control down, option down"
 line=$(wait_log "$n" 'launcher visible_ms' 30)
 key 38 "control down, option down"; wait_log "$n" 'ventana oculta' 30 >/dev/null
 row "⌃⌥J abre el launcher" "$([[ -n "$line" ]] && echo ✅ || echo ❌)" "${line:-$(tail -1 "$LOG")}"
-n=$(lines); key 49 "option down"; sleep 1.5
+n=$(lines); key 49 "option down"; sleep 1.5   # negativa: que no se abra
 line=$(wait_log "$n" 'launcher visible_ms' 1)
 row "⌥Space ya no responde" "$([[ -z "$line" ]] && echo ✅ || echo ❌)" "${line:-sin launcher en 1,5 s}"
 sha=$(shasum "$TOML")
