@@ -30,32 +30,38 @@ impl Recents {
     }
 }
 
-/// Orden de los comandos para `query`, por coincidencia y luego por uso reciente
-/// (índices en `commands`). Con la búsqueda vacía, todos y los recientes primero.
-pub fn rank(commands: &[Command], query: &str, recents: &Recents) -> Vec<usize> {
-    let query = fold(query.trim());
-    let mut scored: Vec<(u8, usize)> = commands
-        .iter()
-        .enumerate()
-        .filter_map(|(i, c)| {
-            let fields = [c.title.as_str(), c.id.get_ref()]
-                .into_iter()
-                .chain(c.keywords.iter().map(String::as_str));
-            fields
-                .map(|f| score(&fold(f), &query))
-                .max()
-                .flatten()
-                .map(|s| (s, i))
-        })
-        .collect();
-    // Estable: a igual puntuación y recencia, el orden de `commands.toml`.
-    scored.sort_by_key(|&(s, i)| Reverse((s, recents.last(commands[i].id.get_ref()))));
-    scored.into_iter().map(|(_, i)| i).collect()
+/// Una fila que ordena `rank`: un comando (índice en `commands`) o una fila fija del launcher
+/// («Crear comando», «Ajustes»…; índice en `fixed`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hit {
+    Command(usize),
+    Fixed(usize),
 }
 
-/// Si una fila fija del launcher («Ajustes»…) aparece para `query`, con el fuzzy de `rank`.
-pub fn fixed_row_matches(title: &str, query: &str) -> bool {
-    score(&fold(title), &fold(query.trim())).is_some()
+/// Orden de las filas para `query`: por coincidencia y luego por uso reciente, comandos y filas
+/// fijas (por su título) juntos. Con la búsqueda vacía, todos: los recientes primero, luego los
+/// comandos en el orden de `commands.toml` y al final las fijas en el de `fixed`.
+pub fn rank(commands: &[Command], fixed: &[&str], query: &str, recents: &Recents) -> Vec<Hit> {
+    let query = fold(query.trim());
+    let best = |fields: &mut dyn Iterator<Item = &str>| {
+        fields.map(|f| score(&fold(f), &query)).max().flatten()
+    };
+    let mut scored: Vec<(u8, u64, Hit)> =
+        (commands.iter().enumerate())
+            .filter_map(|(i, c)| {
+                let mut fields = [c.title.as_str(), c.id.get_ref()]
+                    .into_iter()
+                    .chain(c.keywords.iter().map(String::as_str));
+                let s = best(&mut fields)?;
+                Some((s, recents.last(c.id.get_ref()), Hit::Command(i)))
+            })
+            .chain((fixed.iter().enumerate()).filter_map(|(i, title)| {
+                Some((best(&mut std::iter::once(*title))?, 0, Hit::Fixed(i)))
+            }))
+            .collect();
+    // Estable: a igual puntuación y recencia, el orden de entrada (comandos, luego fijas).
+    scored.sort_by_key(|&(s, last, _)| Reverse((s, last)));
+    scored.into_iter().map(|(_, _, hit)| hit).collect()
 }
 
 /// La franja del launcher: qué leerá el comando al ejecutarlo («Usa: selección»); vacía
@@ -99,7 +105,8 @@ pub(crate) fn fold(s: &str) -> String {
 }
 
 /// Cuánto coincide `query` con `text` (ya plegados): prefijo > inicio de palabra >
-/// subcadena > subsecuencia; `None` si no coincide.
+/// subcadena > subsecuencia que empieza en una palabra («ajs» → «ajustes»); `None` si no
+/// coincide. La subsecuencia suelta no cuenta: «cre» no es «tradu(c)i(r) al ingl(e)s».
 fn score(text: &str, query: &str) -> Option<u8> {
     if text.starts_with(query) {
         return Some(4);
@@ -110,8 +117,21 @@ fn score(text: &str, query: &str) -> Option<u8> {
     if text.contains(query) {
         return Some(2);
     }
-    let mut chars = text.chars();
-    query.chars().all(|q| chars.any(|c| c == q)).then_some(1)
+    let mut rest = query.chars();
+    let first = rest.next()?;
+    (text.char_indices())
+        .filter(|&(i, c)| {
+            c == first
+                && text[..i]
+                    .chars()
+                    .next_back()
+                    .is_none_or(char::is_whitespace)
+        })
+        .any(|(i, c)| {
+            let mut chars = text[i + c.len_utf8()..].chars();
+            rest.clone().all(|q| chars.any(|c| c == q))
+        })
+        .then_some(1)
 }
 
 #[cfg(test)]
@@ -130,10 +150,14 @@ mod tests {
         Config::parse(&src).unwrap()
     }
 
-    fn ids(config: &Config, order: Vec<usize>) -> Vec<&str> {
-        order
+    /// Los ids de los comandos en el orden de `rank` (sin filas fijas).
+    fn ids<'a>(config: &'a Config, query: &str, recents: &Recents) -> Vec<&'a str> {
+        rank(&config.commands, &[], query, recents)
             .into_iter()
-            .map(|i| config.commands[i].id.get_ref().as_str())
+            .map(|hit| match hit {
+                Hit::Command(i) => config.commands[i].id.get_ref().as_str(),
+                Hit::Fixed(_) => unreachable!("sin filas fijas"),
+            })
             .collect()
     }
 
@@ -144,31 +168,39 @@ mod tests {
             ("translate", "Traducir al inglés", "\"english\""),
             ("tone", "Tono formal", ""),
         ]);
-        assert_eq!(
-            ids(&c, rank(&c.commands, "cor", &Recents::default())),
-            ["fix"]
-        );
-        assert_eq!(
-            ids(&c, rank(&c.commands, "eng", &Recents::default())),
-            ["translate"]
-        );
-        assert_eq!(
-            ids(&c, rank(&c.commands, "FIX", &Recents::default())),
-            ["fix"]
-        );
+        assert_eq!(ids(&c, "cor", &Recents::default()), ["fix"]);
+        assert_eq!(ids(&c, "eng", &Recents::default()), ["translate"]);
+        assert_eq!(ids(&c, "FIX", &Recents::default()), ["fix"]);
         // Sin tildes también: «ortografia» encuentra «ortografía».
-        assert_eq!(
-            ids(&c, rank(&c.commands, "ortografia", &Recents::default())),
-            ["fix"]
-        );
+        assert_eq!(ids(&c, "ortografia", &Recents::default()), ["fix"]);
     }
 
     #[test]
-    fn una_fila_fija_se_busca_con_el_mismo_fuzzy_que_los_comandos() {
-        assert!(fixed_row_matches("Ajustes", ""));
-        assert!(fixed_row_matches("Ajustes", "aju"));
-        assert!(fixed_row_matches("Ajustes", "AJS"));
-        assert!(!fixed_row_matches("Ajustes", "traducir"));
+    fn una_fila_fija_se_ordena_junto_a_los_comandos_por_coincidencia() {
+        let c = config(&[
+            ("translate", "Traducir al inglés", ""),
+            ("explain", "Explicar de forma simple", ""),
+            ("recrear", "Recrear imagen", ""),
+        ]);
+        let fixed = ["Zapdos Notes", "Crear comando", "Ajustes"];
+        let rank = |q| rank(&c.commands, &fixed, q, &Recents::default());
+        // «cre»: el prefijo de «Crear comando» antes que la subcadena de «Recrear»; las
+        // letras sueltas de «Traducir…» y «Explicar…» no cuentan.
+        assert_eq!(rank("cre"), [Hit::Fixed(1), Hit::Command(2)]);
+        assert_eq!(rank("aju"), [Hit::Fixed(2)]);
+        assert_eq!(rank("AJS"), [Hit::Fixed(2)]);
+        assert_eq!(rank("traducir"), [Hit::Command(0)]);
+        // Vacía: los comandos y después las fijas, cada uno en su orden.
+        assert_eq!(rank("").len(), 6);
+        assert_eq!(rank("")[3..], [Hit::Fixed(0), Hit::Fixed(1), Hit::Fixed(2)]);
+    }
+
+    #[test]
+    fn la_subsecuencia_empieza_en_una_palabra() {
+        assert_eq!(score("ajustes", "ajs"), Some(1));
+        assert_eq!(score("traducir al ingles", "tai"), Some(1));
+        assert_eq!(score("traducir al ingles", "cre"), None);
+        assert_eq!(score("explicar de forma simple", "cre"), None);
     }
 
     #[test]
@@ -181,22 +213,13 @@ mod tests {
         let mut recents = Recents::parse("not json");
         recents.record("translate", 100);
         recents.record("fix", 200);
-        assert_eq!(
-            ids(&c, rank(&c.commands, "", &recents)),
-            ["fix", "translate", "tone"]
-        );
+        assert_eq!(ids(&c, "", &recents), ["fix", "translate", "tone"]);
         // «t» es prefijo de los dos títulos: gana el usado hace menos.
         recents.record("translate", 300);
-        assert_eq!(
-            ids(&c, rank(&c.commands, "t", &recents)),
-            ["translate", "tone"]
-        );
+        assert_eq!(ids(&c, "t", &recents), ["translate", "tone"]);
         // El archivo local conserva el orden.
         let reloaded = Recents::parse(&recents.to_json());
-        assert_eq!(
-            ids(&c, rank(&c.commands, "", &reloaded)),
-            ["translate", "fix", "tone"]
-        );
+        assert_eq!(ids(&c, "", &reloaded), ["translate", "fix", "tone"]);
     }
 
     fn with_prompt(prompt: &str) -> Config {

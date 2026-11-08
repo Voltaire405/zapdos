@@ -18,7 +18,7 @@ use zapdos_core::config::{Argument, Config, Marker};
 use zapdos_core::in_flight::Ticket;
 use zapdos_core::invocation::{FOCUS_POLL, FOCUS_TIMEOUT};
 use zapdos_core::invocation::{Launch, Outcome};
-use zapdos_core::launcher::{Recents, fixed_row_matches, rank, uses};
+use zapdos_core::launcher::{Hit, Recents, rank, uses};
 use zapdos_platform::macos::ports;
 
 /// La fila fija «Ajustes»: Enter la abre como ⌘, (`SETTINGS_ROW` en `keys.ts`).
@@ -260,7 +260,7 @@ fn recents_path(app: &AppHandle) -> Option<PathBuf> {
 impl Picker {
     fn rows(&self, query: &str) -> Vec<Row> {
         let commands = &self.config.commands;
-        // Las filas fijas, en este orden, tras los comandos.
+        // Las filas fijas: con la búsqueda vacía, en este orden tras los comandos.
         let notes = self.config.notes.hotkey.as_deref().map(symbols);
         let fixed = [
             (NOTES_ROW, NOTES_TITLE, notes),
@@ -269,25 +269,26 @@ impl Picker {
             (EXPORT_ROW, EXPORT_TITLE, None),
             (SETTINGS_ROW, SETTINGS_TITLE, Some("⌘,".to_string())),
         ];
-        rank(commands, query, &self.recents)
+        let titles = fixed.each_ref().map(|(_, title, _)| *title);
+        rank(commands, &titles, query, &self.recents)
             .into_iter()
-            .map(|i| {
-                let c = &commands[i];
-                Row {
-                    id: c.id.get_ref().clone(),
-                    title: c.title.clone(),
-                    hotkey: c.hotkey.as_deref().map(symbols),
-                    provider: c.registry_model().provider.to_string(),
-                    model: c.registry_model().id.to_string(),
-                    arguments: c.arguments(),
-                    uses: uses(c),
-                    sources: c.sources(),
+            .map(|hit| match hit {
+                Hit::Command(i) => {
+                    let c = &commands[i];
+                    Row {
+                        id: c.id.get_ref().clone(),
+                        title: c.title.clone(),
+                        hotkey: c.hotkey.as_deref().map(symbols),
+                        provider: c.registry_model().provider.to_string(),
+                        model: c.registry_model().id.to_string(),
+                        arguments: c.arguments(),
+                        uses: uses(c),
+                        sources: c.sources(),
+                    }
                 }
-            })
-            .chain(
-                (fixed.into_iter())
-                    .filter(|(_, title, _)| fixed_row_matches(title, query))
-                    .map(|(id, title, hotkey)| Row {
+                Hit::Fixed(i) => {
+                    let (id, title, hotkey) = fixed[i].clone();
+                    Row {
                         id: id.into(),
                         title: title.into(),
                         hotkey,
@@ -296,8 +297,9 @@ impl Picker {
                         arguments: vec![],
                         uses: String::new(),
                         sources: vec![],
-                    }),
-            )
+                    }
+                }
+            })
             .collect()
     }
 }
