@@ -220,6 +220,23 @@ impl Config {
     }
 }
 
+/// Contenido de un `commands.toml` recién creado: válido, con el atajo del launcher a la vista
+/// para que Ajustes pueda cambiarlo.
+const SEED: &str = "# Comandos de Zapdos. Cada [[command]] puede llevar su propio `hotkey`.\n\n[launcher]\nhotkey = \"Alt+Space\"\n";
+
+/// Crea `path` (y su carpeta) con `SEED` si no existe; nunca pisa un archivo existente.
+pub fn seed(path: &Path) -> std::io::Result<()> {
+    use std::io::{ErrorKind, Write};
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    match std::fs::OpenOptions::new().write(true).create_new(true).open(path) {
+        Ok(mut f) => f.write_all(SEED.as_bytes()),
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
 /// `commands.toml` en disco y su última versión válida (recarga en caliente). Seguro entre
 /// hilos: `current` nunca espera a una lectura del disco.
 pub struct ConfigHandle {
@@ -476,6 +493,24 @@ mod tests {
             "la recarga siguiente no ve cambios"
         );
         std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn sin_commands_toml_se_crea_uno_valido_donde_se_puede_fijar_el_atajo() {
+        let dir = std::env::temp_dir().join(format!("zapdos-seed-{}", std::process::id()));
+        let path = dir.join("nueva/commands.toml");
+        seed(&path).unwrap();
+        let live = ConfigHandle::new(path.clone());
+        let config = live.reload().unwrap().expect("válido");
+        assert_eq!(config.launcher.effective_hotkey(), "Alt+Space");
+        let config = live
+            .edit(|src| set_hotkey(src, None, "Ctrl+Alt+K"))
+            .unwrap()
+            .expect("cambió");
+        assert_eq!(config.launcher.effective_hotkey(), "Ctrl+Alt+K");
+        seed(&path).unwrap(); // no pisa el archivo del usuario
+        assert!(std::fs::read_to_string(&path).unwrap().contains("Ctrl+Alt+K"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

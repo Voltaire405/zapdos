@@ -183,6 +183,10 @@ mod app {
             return notify(app, "No se encontró la carpeta de configuración");
         };
         eprintln!("zapdos: configuración {}", path.display());
+        // Sin archivo no hay atajos ni Ajustes que valgan: se crea uno válido.
+        if let Err(e) = zapdos_core::config::seed(&path) {
+            eprintln!("zapdos: no se pudo crear commands.toml: {e}");
+        }
         app.manage(ConfigHandle::new(path));
         let (tx, requests) = mpsc::channel();
         app.manage(ReloadRequest(tx));
