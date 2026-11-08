@@ -20,6 +20,7 @@ mod app {
     }
 
     mod editor;
+    mod import;
     mod launcher;
     mod recorder;
     mod settings;
@@ -144,6 +145,8 @@ mod app {
     /// - `--launcher=<id|close>` elige esa fila del launcher abierto, o lo cierra (como Esc);
     ///   cada `--arg=<nombre>=<valor>` rellena un campo de argumento.
     /// - `--editor=<new|id>:<json>` guarda un comando como ⌘Enter en el editor.
+    /// - `--importar=<ruta>` importa ese JSON de Raycast sin panel ni diálogos; cada conflicto
+    ///   se resuelve con `--conflicto=<reemplazar|ambos|omitir>` (por defecto, omitir).
     /// - `--launcher-key=<tecla>` (`Enter`, `ArrowDown`, `Meta+,`…) llega al launcher como
     ///   del teclado: las teclas de System Events no alcanzan su campo.
     fn debug_argv(app: &AppHandle, argv: &[String]) -> bool {
@@ -163,6 +166,15 @@ mod app {
             std::thread::spawn(move || recorder::apply(&app, &target, &hotkey));
         } else if let Some(order) = flag("--editor=") {
             editor::debug(app, order);
+        } else if let Some(path) = flag("--importar=") {
+            use zapdos_core::config::raycast::Decision;
+            let decision = match flag("--conflicto=") {
+                Some("reemplazar") => Decision::Replace,
+                Some("ambos") => Decision::KeepBoth,
+                _ => Decision::Skip,
+            };
+            let path = path.into();
+            import::run(app, Some(import::Scripted { path, decision }));
         } else if let Some(key) = flag("--launcher-key=") {
             let _ = app.emit_to("main", "debug://launcher-key", key);
         } else if let Some(id) = flag("--launcher=") {

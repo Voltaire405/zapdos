@@ -1,0 +1,12 @@
+[
+  {
+    "title": "Improve Writing",
+    "icon": "brand-google",
+    "prompt": "# Instrucciones\n\nMejora la redacción del texto a continuación y sintetizalo sin perder semántica, manteniendo el idioma original, y respondiendo unicamente con el texto mejorado.\n\n## Texto a mejorar\n\n{selection}",
+    "promptTemplateMentionFormat": "qualified-v1",
+    "model": "google-gemini-3.8-flash",
+    "creativity": "none",
+    "highlightEdits": true,
+    "outputBehavior": "open-in-raycast"
+  }
+]

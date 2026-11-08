@@ -51,6 +51,31 @@ pub fn find(id: &str) -> Option<&'static Model> {
     MODELS.iter().find(|m| m.id == id)
 }
 
+/// Ids del campo `model` de Raycast para los modelos del registro: los valores de `AI.Model`
+/// en los tipos de `@raycast/api` 2.11.1, el mismo espacio de ids que un export real
+/// (`google-gemini-3.8-flash` = `AI.Model["Google_Gemini_3.8_Flash"]`).
+const RAYCAST: [(&str, &str); 3] = [
+    ("anthropic-claude-opus-5-5", "claude-opus-5-5"),
+    ("anthropic-claude-sonnet-5-5", "claude-sonnet-5-5"),
+    ("anthropic-claude-haiku-5-5", "claude-haiku-5-5"),
+];
+
+/// El modelo del registro para un `model` de Raycast, o para un id del registro (un JSON
+/// exportado por Zapdos). `None`: no es un Claude del registro.
+pub fn from_raycast(id: &str) -> Option<&'static Model> {
+    let id = RAYCAST
+        .iter()
+        .find(|(r, _)| *r == id)
+        .map_or(id, |(_, z)| z);
+    find(id)
+}
+
+/// Si un `outputBehavior` de Raycast copia el resultado; el resto pega. El manual solo
+/// documenta `open-in-raycast` y `replace-selection`, que pegan.
+pub fn raycast_copies(output_behavior: &str) -> bool {
+    output_behavior.contains("copy")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -69,5 +94,16 @@ mod tests {
         }
         assert_eq!(find(DEFAULT_MODEL).unwrap().name, "Claude Haiku 5.5");
         assert_eq!(find("gpt-4o-mini"), None);
+    }
+
+    #[test]
+    fn los_ids_de_raycast_de_claude_se_traducen_al_registro_y_el_resto_no() {
+        let id = |r: &str| from_raycast(r).map(|m| m.id);
+        assert_eq!(id("anthropic-claude-opus-5-5"), Some("claude-opus-5-5"));
+        assert_eq!(id("anthropic-claude-sonnet-5-5"), Some("claude-sonnet-5-5"));
+        assert_eq!(id("anthropic-claude-haiku-5-5"), Some("claude-haiku-5-5"));
+        assert_eq!(id("claude-sonnet-5-5"), Some("claude-sonnet-5-5"));
+        assert_eq!(id("anthropic-claude-sonnet-5"), None);
+        assert_eq!(id("google-gemini-3.8-flash"), None);
     }
 }

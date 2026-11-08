@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { COMMAND_ACTIONS, initial, onKey, opened, typed, type Row, type State } from "./keys";
+import { COMMAND_ACTIONS, IMPORT_ROW, initial, onKey, opened, typed, type Row, type State } from "./keys";
 
 /** Búsqueda de comandos. `onOpen` avisa a la raíz; `onLaunch` pasa a la vista de resultado y
  * `onEdit`, al editor de comandos (`null`: uno nuevo). */
@@ -55,6 +55,9 @@ export function Launcher({
       invoke("open_settings");
     } else if (fx?.type === "edit") {
       onEdit(fx.id);
+    } else if (fx?.type === "import") {
+      // Rust cierra el launcher y abre el panel de abrir archivo; no hay vista de resultado.
+      invoke("launch", { id: IMPORT_ROW, arguments: {} });
     }
   };
 

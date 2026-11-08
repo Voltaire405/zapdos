@@ -1,5 +1,7 @@
 //! `commands.toml`: carga, validación con línea y render de marcadores.
 
+pub mod raycast;
+
 use crate::models::{self, MODELS, Model};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};

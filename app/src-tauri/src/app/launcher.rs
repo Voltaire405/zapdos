@@ -2,6 +2,7 @@
 //! comando elegido lee lo que piden sus marcadores y sigue en la misma ventana como vista
 //! de resultado.
 
+use super::import::{IMPORT_ROW, IMPORT_TITLE};
 use super::{
     WindowUi, config_path, current_config, hide, llm_for, notify, on_press, present, reopen,
     report, spawn_invocation,
@@ -168,6 +169,10 @@ fn pick_and_run(
     let Ok(Some((id, arguments))) = choice.recv() else {
         return;
     };
+    if id == IMPORT_ROW {
+        hide(app);
+        return super::import::run(app, None);
+    }
     let Some(command) = config.command(&id) else {
         return;
     };
@@ -257,6 +262,15 @@ impl Picker {
                 }
             })
             .chain(create)
+            .chain(fixed_row_matches(IMPORT_TITLE, query).then(|| Row {
+                id: IMPORT_ROW.into(),
+                title: IMPORT_TITLE.into(),
+                hotkey: None,
+                provider: String::new(),
+                model: String::new(),
+                arguments: vec![],
+                uses: String::new(),
+            }))
             .chain(fixed_row_matches(SETTINGS_TITLE, query).then(|| Row {
                 id: SETTINGS_ROW.into(),
                 title: SETTINGS_TITLE.into(),
