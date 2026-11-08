@@ -1,6 +1,8 @@
 //! Adapters de macOS: NSWorkspace, AX, CGEvent y NSPasteboard.
 
 use std::ptr::NonNull;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -144,7 +146,11 @@ impl ClipboardStore for MacOs {
             .collect();
         let pb = NSPasteboard::generalPasteboard();
         pb.clearContents();
-        items.is_empty() || pb.writeObjects(&NSArray::from_retained_slice(&items))
+        let ok = items.is_empty() || pb.writeObjects(&NSArray::from_retained_slice(&items));
+        // Primero el contador y después la marca: el historial nunca ve el hueco entre ambos.
+        RESTORED.store(pb.changeCount() as u64, Ordering::SeqCst);
+        *COPYING.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        ok
     }
 
     fn change_token(&self) -> u64 {
@@ -154,6 +160,46 @@ impl ClipboardStore for MacOs {
 
 /// Tipo vacío que marca una escritura como transitoria.
 const TRANSIENT_TYPE: &str = "org.nspasteboard.TransientType";
+
+/// Cuándo empezó la copia simulada en curso: lo que el destino escriba hasta `COPY_WINDOW` es la
+/// selección que lee un comando, no una copia del usuario. Con plazo: si algo se saltara la
+/// restauración, el historial no dejaría de guardar.
+static COPYING: Mutex<Option<Instant>> = Mutex::new(None);
+/// Más que la espera de la copia (`COPY_TIMEOUT`) más un sondeo del historial.
+const COPY_WINDOW: Duration = Duration::from_secs(2);
+/// El `changeCount` que dejó la última restauración del clipboard.
+static RESTORED: AtomicU64 = AtomicU64::new(u64::MAX);
+
+/// El cambio `count` del clipboard lo hizo Zapdos (copia simulada o restauración): el historial
+/// no lo guarda.
+pub fn own_change(count: u64) -> bool {
+    let copying = COPYING.lock().unwrap_or_else(|e| e.into_inner());
+    copying.is_some_and(|t| t.elapsed() < COPY_WINDOW) || RESTORED.load(Ordering::SeqCst) == count
+}
+
+/// Una imagen del clipboard (PNG o TIFF) en PNG, con su ancho y alto en píxeles.
+pub fn png(bytes: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
+    use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep};
+    use objc2_foundation::NSDictionary;
+    let rep = NSBitmapImageRep::imageRepWithData(&NSData::with_bytes(bytes))?;
+    let (w, h) = (rep.pixelsWide(), rep.pixelsHigh());
+    let png = if bytes.starts_with(b"\x89PNG") {
+        bytes.to_vec()
+    } else {
+        let props = NSDictionary::new();
+        unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &props) }?
+            .to_vec()
+    };
+    Some((png, w.try_into().ok()?, h.try_into().ok()?))
+}
+
+/// La ruta de una URL de archivo del clipboard, también las referencias `file:///.file/id=…`
+/// de Finder.
+pub fn file_path(url: &str) -> Option<String> {
+    use objc2_foundation::NSURL;
+    let url = NSURL::URLWithString(&NSString::from_str(url.trim_end_matches('\0')))?;
+    Some(url.filePathURL()?.path()?.to_string())
+}
 
 const MODIFIERS: CGEventFlags = CGEventFlags::MaskCommand
     .union(CGEventFlags::MaskAlternate)
@@ -212,6 +258,8 @@ impl KeyboardSimulator for MacOs {
     }
 
     fn copy(&self) -> bool {
+        // La copia simulada siempre va seguida de `restore` (el guard de la Invocación).
+        *COPYING.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
         post_cmd(KEY_C)
     }
 }
