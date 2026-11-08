@@ -287,6 +287,7 @@ pre {
    relleno de abajo deja la última fila entera sobre la píldora al final del scroll. */
 .rows {
   padding-bottom: 72px;
+  scroll-padding: 6px 0 72px;
   mask-image: linear-gradient(to bottom, #000 calc(100% - 72px), transparent);
 }
 .rows ~ footer.actions {

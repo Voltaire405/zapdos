@@ -30,6 +30,9 @@ export function Launcher({
   const fields = useRef<(HTMLInputElement | null)[]>([]);
   const radios = useRef<(HTMLInputElement | null)[]>([]);
   const menuInput = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+  // Solo el teclado arrastra la lista: con el ratón, la fila ya está a la vista.
+  const follow = useRef(false);
 
   useEffect(() => {
     const unlisten = listen<{ rows: Row[]; highlight: string | null }>("launcher://open", (e) => {
@@ -54,6 +57,13 @@ export function Launcher({
     target?.focus();
   }, [opens, state.field, state.radio, state.source, state.menu !== null]);
 
+  // ↑/↓ llevan la fila resaltada a la vista; `scroll-padding` la deja fuera del degradado.
+  useEffect(() => {
+    if (!follow.current) return;
+    follow.current = false;
+    list.current?.children[state.selected]?.scrollIntoView({ block: "nearest" });
+  }, [state.selected]);
+
   const change = (s: State) => {
     if (s.query !== state.query) invoke<Row[]>("search", { query: s.query }).then(setRows);
     setState(s);
@@ -68,6 +78,7 @@ export function Launcher({
     // Sin esto el mismo Enter llega al `keydown` de `window` de la vista de resultado, ya
     // activa y aún en `done` por el resultado anterior: encolaba un Primary que pegaba solo.
     e.stopPropagation?.();
+    follow.current = r.state.selected !== state.selected;
     change(r.state);
     const fx = r.effect;
     if (fx?.type === "launch") {
@@ -184,7 +195,7 @@ export function Launcher({
       </div>
       {/* Qué leerá el comando resaltado: abrir no lee nada. */}
       <div className="context">{rows[state.selected]?.uses}</div>
-      <ul className="rows">
+      <ul className="rows" ref={list}>
         {rows.map((r, i) => (
           <li
             key={r.id}
