@@ -28,10 +28,16 @@ export type State = {
   marked: number[];
   /** Índice en `COMMAND_ACTIONS` del menú ⌘K abierto sobre la fila; `null` = cerrado. */
   menu: number | null;
+  /** El comando que Eliminar pide confirmar; `null` = sin preguntar. */
+  confirm: string | null;
 };
 
 /** Menú ⌘K sobre un comando: `id` es también el tipo del efecto que produce Enter. */
-export const COMMAND_ACTIONS = [{ id: "edit", label: "Editar" }] as const;
+export const COMMAND_ACTIONS = [
+  { id: "edit", label: "Editar" },
+  { id: "duplicate", label: "Duplicar" },
+  { id: "delete", label: "Eliminar" },
+] as const;
 
 export type Key = { key: string; meta: boolean; ctrl: boolean; shift: boolean };
 
@@ -41,6 +47,10 @@ export type Effect =
   | { type: "settings" }
   /** Abre el editor de comandos; `id: null` = comando nuevo. */
   | { type: "edit"; id: string | null }
+  /** Abre el editor con una copia del comando, sin guardarla aún. */
+  | { type: "duplicate"; id: string }
+  /** Ya confirmado. */
+  | { type: "delete"; id: string }
   | { type: "import" }
   | null;
 
@@ -51,7 +61,7 @@ export const CREATE_ROW = "zapdos:crear";
 /** Id de la fila fija «Importar comandos» (`import::IMPORT_ROW` en Rust). */
 export const IMPORT_ROW = "zapdos:importar";
 
-export const initial: State = { query: "", selected: 0, field: null, values: [], marked: [], menu: null };
+export const initial: State = { query: "", selected: 0, field: null, values: [], marked: [], menu: null, confirm: null };
 
 /** Al abrir: el atajo de un comando con argumentos lo resalta con el foco en su primer campo. */
 export function opened(rows: Row[], highlight: string | null): State {
@@ -76,13 +86,23 @@ export function onKey(s: State, rows: Row[], k: Key): { state: State; effect: Ef
   // Otra fila resaltada: sus campos empiezan vacíos.
   const select = (i: number) => done({ ...initial, query: s.query, selected: i });
   const cmdK = k.meta && k.key === "k";
+  if (s.confirm !== null) {
+    const closed = { ...s, confirm: null };
+    if (k.key === "Enter") return done(closed, { type: "delete", id: s.confirm });
+    if (k.key === "Escape") return done(closed);
+    return done(s);
+  }
   if (s.menu !== null) {
     const n = COMMAND_ACTIONS.length;
     const closed = { ...s, menu: null };
     if (k.key === "ArrowDown") return done({ ...s, menu: Math.min(s.menu + 1, n - 1) });
     if (k.key === "ArrowUp") return done({ ...s, menu: Math.max(s.menu - 1, 0) });
     if (k.key === "Escape" || cmdK) return done(closed);
-    if (k.key === "Enter") return done(closed, { type: COMMAND_ACTIONS[s.menu].id, id: row.id });
+    if (k.key === "Enter") {
+      const action = COMMAND_ACTIONS[s.menu].id;
+      if (action === "delete") return done({ ...closed, confirm: row.id });
+      return done(closed, { type: action, id: row.id });
+    }
     return done(s);
   }
   // Solo sobre un comando (las filas fijas no tienen modelo) y desde la búsqueda.

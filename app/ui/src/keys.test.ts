@@ -143,7 +143,7 @@ test("⌘K sobre un comando abre su menú: flechas, Enter en Editar y Esc lo cie
   let s = onKey({ ...initial, selected: 2 }, rows, key("k", { meta: true })).state;
   assert.equal(s.menu, 0);
   assert.equal(COMMAND_ACTIONS[0].label, "Editar");
-  s = onKey(s, rows, key("ArrowDown")).state;
+  s = onKey(s, rows, key("ArrowUp")).state;
   assert.equal(s.menu, 0, "no se sale del menú");
   assert.equal(s.selected, 2, "las flechas no mueven la fila");
   // Con el menú abierto, ninguna tecla llega a la búsqueda.
@@ -155,6 +155,35 @@ test("⌘K sobre un comando abre su menú: flechas, Enter en Editar y Esc lo cie
   assert.equal(closed.state.menu, null);
   assert.equal(closed.effect, null, "Esc cierra el menú, no el launcher");
   assert.equal(onKey(s, rows, key("k", { meta: true })).state.menu, null);
+});
+
+/** El menú ⌘K de la fila `selected`, con la acción `id` resaltada. */
+const atAction = (selected: number, id: string) => ({ ...initial, selected, menu: COMMAND_ACTIONS.findIndex((a) => a.id === id) });
+
+test("⌘K → Duplicar abre el editor con una copia del comando resaltado", () => {
+  assert.equal(COMMAND_ACTIONS[1].label, "Duplicar");
+  const r = onKey(atAction(2, "duplicate"), rows, key("Enter"));
+  assert.deepEqual(r.effect, { type: "duplicate", id: "sel" });
+  assert.equal(r.state.menu, null);
+});
+
+test("⌘K → Eliminar pide confirmación: Enter elimina y Esc lo cancela", () => {
+  assert.equal(COMMAND_ACTIONS.at(-1)!.label, "Eliminar");
+  const asked = onKey(atAction(2, "delete"), rows, key("Enter"));
+  assert.equal(asked.effect, null, "sin confirmar no se borra");
+  assert.equal(asked.state.menu, null);
+  assert.equal(asked.state.confirm, "sel");
+  // Mientras pregunta, ninguna tecla llega a la búsqueda ni mueve la fila.
+  const down = onKey(asked.state, rows, key("ArrowDown"));
+  assert.equal(down.handled, true);
+  assert.deepEqual(down.state, asked.state);
+  assert.equal(onKey(asked.state, rows, key("a")).handled, true);
+  const yes = onKey(asked.state, rows, key("Enter"));
+  assert.deepEqual(yes.effect, { type: "delete", id: "sel" });
+  assert.equal(yes.state.confirm, null);
+  const no = onKey(asked.state, rows, key("Escape"));
+  assert.equal(no.effect, null, "Esc cancela, no cierra el launcher");
+  assert.equal(no.state.confirm, null);
 });
 
 test("⌘K no abre menú sobre una fila fija ni desde un campo de argumento", () => {

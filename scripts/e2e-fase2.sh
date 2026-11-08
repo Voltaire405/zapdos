@@ -20,6 +20,7 @@
 # Ticket 05: crear un comando desde el editor (gancho `--editor`), verlo en el launcher y
 #   ejecutarlo; editarlo y usar su atajo sin reiniciar; con el toml inválido, guardar falla
 #   con la línea y no toca el archivo.
+# Ticket 06: ⌘K → Duplicar y Eliminar, y un atajo de comando con el editor sin guardar.
 # Ticket 11:
 #   7. ⌘K → Copy Response deja el resultado en el clipboard sin tocar el documento;
 #   8. clic fuera (a Script Editor) durante el stream oculta la ventana; un atajo de
@@ -790,7 +791,105 @@ check_editor() {
   wait_count "configuración cargada" $((loads + 1)) 5 || true
 }
 
+# Ticket 06: con el editor abierto y cambios sin guardar, un atajo de comando se ignora con
+# aviso y el borrador sigue ahí; ⌘K → Duplicar abre una copia «… (copia)» sin atajo, y
+# ⌘K → Eliminar (confirmado) lo quita del launcher y del toml y su atajo deja de hacer nada.
+# Las teclas van por `--launcher-key` y `--editor-key`, y los campos por `--editor-set`.
+check_duplicate_delete() {
+  say "Duplicar y eliminar desde ⌘K; atajo con el editor sin guardar"
+  cp "$TOML" "$OUT/commands.orig.toml"
+  local z="$APP/Contents/MacOS/zapdos"
+  lk() { "$z" "--launcher-key=$1"; sleep 0.3; }
+  ek() { "$z" "--editor-key=$1"; sleep 0.3; }
+  last_rows() { grep 'launcher filas=' "$LOG" | tail -1 | sed 's/.*filas=//' | tr ',' '\n'; }
+  highlight() { # id: baja hasta su fila en el launcher recién abierto
+    local i n; i=$(last_rows | grep -nx "$1" | cut -d: -f1)
+    [[ -n "$i" ]] || return 1
+    for ((n = 1; n < i; n++)); do lk ArrowDown; done
+  }
+  field() { # id, campo: el valor en el toml (o «-» si no está)
+    python3 -c 'import tomllib,sys; c=[x for x in tomllib.load(open(sys.argv[1],"rb")).get("command",[]) if x["id"]==sys.argv[2]]; print(c[0].get(sys.argv[3],"-") if c else "sin comando")' "$TOML" "$1" "$2"
+  }
+  local opened editors saved ignored ready reports loads rows
+  pick close; wait_hidden 2 || true            # guardar con el toml inválido reabrió el launcher
+  new_doc "hola zapdos"
+  opened=$(count "launcher visible_ms"); editors=$(count "editor id=mayus")
+  launcher
+  if wait_count "launcher visible_ms" $((opened + 1)) 5 && wait_key 3 && highlight mayus; then
+    lk Meta+k; lk Enter                       # ⌘K → Editar
+    wait_count "editor id=mayus" $((editors + 1)) 5 || true
+    "$z" '--editor-set={"title":"Mayúsculas cambiado"}'; sleep 0.5
+    ignored=$(count "el editor tiene cambios sin guardar"); ready=$(count "resultado listo")
+    key 32 "control down, option down"        # ⌃⌥U
+    wait_count "el editor tiene cambios sin guardar" $((ignored + 1)) 3 || true
+    sleep 2
+    saved=$(count "comando guardado id=mayus$"); rows=$(count "launcher filas=")
+    ek Meta+Enter                             # el borrador sigue: ⌘Enter lo guarda
+    if [[ "$(count "el editor tiene cambios sin guardar")" == $((ignored + 1)) && "$(count "resultado listo")" == "$ready" ]] \
+       && wait_count "comando guardado id=mayus$" $((saved + 1)) 5 && [[ "$(field mayus title)" == "Mayúsculas cambiado" ]]; then
+      row "Atajo con el editor sin guardar" "✅" "$(grep 'atajo ignorado' "$LOG" | tail -1)"
+    else
+      row "Atajo con el editor sin guardar" "❌" "$(grep -E 'atajo ignorado|comando (guardado|sin guardar)|resultado listo' "$LOG" | tail -2 | tr '\n' ' ')"
+    fi
+  else
+    row "Atajo con el editor sin guardar" "❌" "el launcher no apareció con «mayus»; $(tail -1 "$LOG")"
+  fi
+
+  # Guardar reabrió el launcher: ⌘K → Duplicar y ⌘Enter sin tocar nada.
+  local copy=mayusculas-cambiado-copia
+  editors=$(count "editor id=nuevo copia=mayus"); saved=$(count "comando guardado id=$copy$")
+  if wait_count "launcher filas=" $((rows + 1)) 5 && wait_key 3 && highlight mayus; then
+    lk Meta+k; lk ArrowDown; lk Enter         # ⌘K → Duplicar
+    wait_count "editor id=nuevo copia=mayus" $((editors + 1)) 5 || true
+    rows=$(count "launcher filas=")
+    ek Meta+Enter
+    if wait_count "comando guardado id=$copy$" $((saved + 1)) 5 && [[ "$(field $copy title)" == "Mayúsculas cambiado (copia)" \
+         && "$(field $copy hotkey)" == "-" && "$(field $copy keywords)" == "['upper']" ]] \
+       && wait_count "launcher filas=" $((rows + 1)) 5 && last_rows | grep -qx "$copy"; then
+      row "Duplicar: «(copia)» sin atajo" "✅" "$(grep 'launcher filas=' "$LOG" | tail -1)"
+    else
+      row "Duplicar: «(copia)» sin atajo" "❌" "título «$(field $copy title)», atajo «$(field $copy hotkey)»; $(grep 'comando guardado' "$LOG" | tail -1)"
+    fi
+  else
+    row "Duplicar: «(copia)» sin atajo" "❌" "el launcher no volvió con «mayus»; $(tail -1 "$LOG")"
+  fi
+
+  # ⌘K → Eliminar (la última acción) pide confirmar; Enter confirma.
+  local deleted; deleted=$(count "comando eliminado id=mayus$"); loads=$(count "configuración cargada")
+  if wait_key 3 && highlight mayus; then
+    lk Meta+k; for _ in 1 2 3 4 5; do lk ArrowDown; done; lk Enter
+    sleep 0.5
+    if [[ "$(count "comando eliminado id=mayus$")" == "$deleted" ]]; then
+      lk Enter                                # confirmar
+    fi
+    if wait_count "comando eliminado id=mayus$" $((deleted + 1)) 5 && wait_count "configuración cargada" $((loads + 1)) 5 \
+       && ! last_rows | grep -qx mayus && [[ "$(field mayus title)" == "sin comando" ]]; then
+      row "Eliminar: fuera del launcher" "✅" "$(grep 'launcher filas=' "$LOG" | tail -1)"
+    else
+      row "Eliminar: fuera del launcher" "❌" "$(grep -E 'comando (eliminado|sin eliminar)|launcher filas=' "$LOG" | tail -2 | tr '\n' ' ')"
+    fi
+  else
+    row "Eliminar: fuera del launcher" "❌" "el launcher no volvió con «mayus»; $(tail -1 "$LOG")"
+  fi
+  pick close; wait_hidden 2 || true
+  osa 'tell application "TextEdit" to activate' >/dev/null; sleep 0.3; select_all
+  ready=$(count "resultado listo"); reports=$(count "^zapdos: app="); ignored=$(count "atajo ignorado")
+  key 32 "control down, option down"          # ⌃⌥U, ya sin comando
+  sleep 3
+  if [[ "$(count "resultado listo")" == "$ready" && "$(count "^zapdos: app=")" == "$reports" \
+        && "$(count "atajo ignorado")" == "$ignored" ]]; then
+    row "Eliminar: su atajo no hace nada" "✅" "sin Invocación tras ⌃⌥U"
+  else
+    row "Eliminar: su atajo no hace nada" "❌" "listo $ready→$(count "resultado listo"), informes $reports→$(count "^zapdos: app="), ignorados $ignored→$(count "atajo ignorado")"
+  fi
+  close_doc
+  loads=$(count "configuración cargada")
+  cp "$OUT/commands.orig.toml" "$TOML"
+  wait_count "configuración cargada" $((loads + 1)) 5 || true
+}
+
 check_editor
+check_duplicate_delete
 check_reload
 grep -q "sk-ant" "$LOG" && row "Keys en el log" "❌" "revisa $LOG" || true
 

@@ -308,7 +308,8 @@ pre {
   position: static;
   align-self: flex-start;
 }
-.editor .confirm {
+.editor .confirm,
+.launcher-confirm {
   position: absolute;
   inset: auto 12px 44px;
   padding: 10px 12px;

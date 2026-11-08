@@ -84,6 +84,8 @@ mod app {
                 launcher::close_launcher,
                 launcher::leave_launcher,
                 launcher::open_launcher,
+                launcher::editor_dirty,
+                launcher::delete_command,
                 editor::editor_state,
                 editor::save_command,
                 recorder::check_hotkey,
@@ -149,6 +151,8 @@ mod app {
     ///   se resuelve con `--conflicto=<reemplazar|ambos|omitir>` (por defecto, omitir).
     /// - `--launcher-key=<tecla>` (`Enter`, `ArrowDown`, `Meta+,`…) llega al launcher como
     ///   del teclado: las teclas de System Events no alcanzan su campo.
+    /// - `--editor-key=<tecla>` (`Meta+Enter`, `Escape`) llega igual al editor abierto, y
+    ///   `--editor-set=<json>` cambia campos de su borrador como si se escribieran.
     fn debug_argv(app: &AppHandle, argv: &[String]) -> bool {
         if !cfg!(debug_assertions) {
             return false;
@@ -177,6 +181,10 @@ mod app {
             import::run(app, Some(import::Scripted { path, decision }));
         } else if let Some(key) = flag("--launcher-key=") {
             let _ = app.emit_to("main", "debug://launcher-key", key);
+        } else if let Some(key) = flag("--editor-key=") {
+            let _ = app.emit_to("main", "debug://editor-key", key);
+        } else if let Some(patch) = flag("--editor-set=") {
+            let _ = app.emit_to("main", "debug://editor-set", patch);
         } else if let Some(id) = flag("--launcher=") {
             match id {
                 "close" => launcher::close_launcher(app.clone(), app.state()),
@@ -394,6 +402,14 @@ mod app {
     /// El atajo de un comando (o un reciente del menú). Con argumentos abre el launcher con
     /// el comando resaltado, para escribirlos.
     fn start(app: &AppHandle, config: Arc<Config>, index: usize) {
+        // Como en vuelo: el borrador del editor no se descarta por la vista de resultado.
+        if launcher::EDITING.load(Ordering::Relaxed) && launcher::UNSAVED.load(Ordering::Relaxed) {
+            eprintln!("zapdos: atajo ignorado: el editor tiene cambios sin guardar");
+            return notify(
+                app,
+                "Guarda o descarta los cambios del editor antes de usar un atajo",
+            );
+        }
         let command = &config.commands[index];
         let (id, title) = (command.id.get_ref().clone(), command.title.clone());
         if !command.arguments().is_empty() {
