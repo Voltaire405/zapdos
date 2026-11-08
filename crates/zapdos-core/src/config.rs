@@ -504,15 +504,7 @@ pub fn set_hotkey(src: &str, command: Option<&str>, hotkey: &str) -> Result<Stri
             .or_insert(Item::Table(Table::new()))
             .as_table_like_mut()
             .ok_or("`launcher` no es una tabla")?,
-        Some(id) => doc
-            .get_mut("command")
-            .and_then(Item::as_array_of_tables_mut)
-            .and_then(|a| {
-                a.iter_mut()
-                    .find(|t| t.get("id").and_then(Item::as_str) == Some(id))
-            })
-            .map(|t| t as &mut dyn toml_edit::TableLike)
-            .ok_or_else(|| format!("el comando `{id}` no existe"))?,
+        Some(id) => command_table(&mut doc, id)? as &mut dyn toml_edit::TableLike,
     };
     let key = match (command, table.contains_key("hotkey_macos")) {
         (None, true) => "hotkey_macos",
@@ -522,8 +514,23 @@ pub fn set_hotkey(src: &str, command: Option<&str>, hotkey: &str) -> Result<Stri
     Ok(doc.to_string())
 }
 
+/// La tabla `[[command]]` con ese `id`.
+fn command_table<'a>(
+    doc: &'a mut toml_edit::DocumentMut,
+    id: &str,
+) -> Result<&'a mut toml_edit::Table, String> {
+    use toml_edit::Item;
+    doc.get_mut("command")
+        .and_then(Item::as_array_of_tables_mut)
+        .and_then(|a| {
+            a.iter_mut()
+                .find(|t| t.get("id").and_then(Item::as_str) == Some(id))
+        })
+        .ok_or_else(|| format!("el comando `{id}` no existe"))
+}
+
 /// Un comando tal como lo edita el editor de comandos (y lo recibe para editarlo).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Draft {
     pub title: String,
     pub prompt: String,
@@ -558,10 +565,15 @@ fn fresh_id(commands: &toml_edit::ArrayOfTables, title: &str) -> String {
         .iter()
         .filter_map(|t| t.get("id")?.as_str())
         .collect();
+    free_id(title, |id| taken.contains(id))
+}
+
+/// El slug del título, con sufijo `-2`, `-3`… si `taken` ya lo usa.
+pub(super) fn free_id(title: &str, taken: impl Fn(&str) -> bool) -> String {
     let base = slug(title);
     std::iter::once(base.clone())
         .chain((2..).map(|n| format!("{base}-{n}")))
-        .find(|id| !taken.contains(id.as_str()))
+        .find(|id| !taken(id))
         .expect("los sufijos no se acaban")
 }
 
@@ -605,17 +617,8 @@ pub fn delete_command(src: &str, id: &str) -> Result<String, String> {
 
 /// Reescribe el comando `id` con los campos del editor; el id no cambia (recientes y atajos).
 pub fn update_command(src: &str, id: &str, draft: &Draft) -> Result<String, String> {
-    use toml_edit::{DocumentMut, Item};
-    let mut doc: DocumentMut = src.parse().map_err(|e| format!("{e}"))?;
-    let table = doc
-        .get_mut("command")
-        .and_then(Item::as_array_of_tables_mut)
-        .and_then(|a| {
-            a.iter_mut()
-                .find(|t| t.get("id").and_then(Item::as_str) == Some(id))
-        })
-        .ok_or_else(|| format!("el comando `{id}` no existe"))?;
-    write_draft(table, draft)?;
+    let mut doc: toml_edit::DocumentMut = src.parse().map_err(|e| format!("{e}"))?;
+    write_draft(command_table(&mut doc, id)?, draft)?;
     Ok(doc.to_string())
 }
 
@@ -1039,10 +1042,7 @@ mod tests {
         Draft {
             title: title.into(),
             prompt: prompt.into(),
-            model: None,
-            effort: None,
-            output: Output::Paste,
-            hotkey: None,
+            ..Draft::default()
         }
     }
 

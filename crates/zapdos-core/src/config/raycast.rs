@@ -292,7 +292,7 @@ pub fn plan(
                         .expect("hay sufijos libres");
                 }
                 summary.imported += 1;
-                let id = unique_id(&slug(&item.title), &ids);
+                let id = super::free_id(&item.title, |id| ids.iter().any(|t| t == id));
                 ids.push(id.clone());
                 titles.push((item.title.clone(), id.clone()));
                 steps.push((id, item));
@@ -314,39 +314,6 @@ pub fn plan(
         );
     }
     Plan { steps, summary }
-}
-
-/// El id de un comando a partir de su nombre: minúsculas, sin tildes y con guiones.
-fn slug(title: &str) -> String {
-    let mut out = String::new();
-    for c in title.to_lowercase().chars() {
-        let c = match c {
-            'á' | 'à' | 'ä' | 'â' => 'a',
-            'é' | 'è' | 'ë' | 'ê' => 'e',
-            'í' | 'ì' | 'ï' | 'î' => 'i',
-            'ó' | 'ò' | 'ö' | 'ô' => 'o',
-            'ú' | 'ù' | 'ü' | 'û' => 'u',
-            'ñ' => 'n',
-            c if c.is_ascii_alphanumeric() => c,
-            _ => '-',
-        };
-        if c != '-' || !(out.is_empty() || out.ends_with('-')) {
-            out.push(c);
-        }
-    }
-    let out = out.trim_end_matches('-');
-    if out.is_empty() {
-        "comando".into()
-    } else {
-        out.into()
-    }
-}
-
-fn unique_id(base: &str, taken: &[String]) -> String {
-    std::iter::once(base.to_string())
-        .chain((2..).map(|n| format!("{base}-{n}")))
-        .find(|id| !taken.contains(id))
-        .expect("hay ids libres")
 }
 
 /// El texto de `commands.toml` con el plan aplicado, sin tocar el resto del archivo. Todo o
