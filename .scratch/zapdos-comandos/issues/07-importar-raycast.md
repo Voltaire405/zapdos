@@ -14,7 +14,7 @@ Si un nombre ya existe, se pregunta Reemplazar, Conservar ambos (sufijo « (2)»
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] Una función pura de `config` convierte `improve-writing.json` (el ejemplo del usuario, `google-gemini-3.8-flash`) en un comando con el modelo predeterminado, la acción Pegar y el aviso del modelo.
 - [x] Tests del plan de conflictos: reemplazar, conservar ambos y omitir, cada uno con y sin «Aplicar a todos». La aplicación es atómica.
