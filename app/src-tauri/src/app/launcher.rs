@@ -21,6 +21,10 @@ use zapdos_core::invocation::{Launch, Outcome};
 use zapdos_core::launcher::{Recents, RowState, fixed_row_matches, rank, row_state, uses};
 use zapdos_platform::macos::ports;
 
+/// La fila fija «Ajustes»: Enter la abre como ⌘, (`SETTINGS_ROW` en `keys.ts`).
+const SETTINGS_ROW: &str = "zapdos:ajustes";
+const SETTINGS_TITLE: &str = "Ajustes";
+
 /// El launcher abierto: lo que necesita la búsqueda y el canal por el que llega la elección
 /// (`None` = cerrar sin ejecutar).
 #[derive(Default)]
@@ -213,6 +217,16 @@ impl Picker {
                 id: IMPORT_ROW.into(),
                 title: IMPORT_TITLE.into(),
                 hotkey: None,
+                provider: String::new(),
+                model: String::new(),
+                state: RowState::Ready,
+                argument: false,
+                uses: String::new(),
+            }))
+            .chain(fixed_row_matches(SETTINGS_TITLE, query).then(|| Row {
+                id: SETTINGS_ROW.into(),
+                title: SETTINGS_TITLE.into(),
+                hotkey: Some("⌘,".into()),
                 provider: String::new(),
                 model: String::new(),
                 state: RowState::Ready,

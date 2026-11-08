@@ -32,6 +32,8 @@ export type Effect =
   | { type: "import" }
   | null;
 
+/** Id de la fila fija «Ajustes» (`launcher::SETTINGS_ROW` en Rust). */
+export const SETTINGS_ROW = "zapdos:ajustes";
 /** Id de la fila fija «Importar comandos» (`import::IMPORT_ROW` en Rust). */
 export const IMPORT_ROW = "zapdos:importar";
 
@@ -61,6 +63,7 @@ export function onKey(s: State, rows: Row[], k: Key): { state: State; effect: Ef
   }
   if (k.key === "Tab") return row?.argument && !s.argumentFor ? withArgument(row) : done(s);
   if (k.key === "Enter") {
+    if (row?.id === SETTINGS_ROW && !s.argumentFor) return done(s, { type: "settings" });
     if (row?.id === IMPORT_ROW && !s.argumentFor) return done(s, { type: "import" });
     if (s.argumentFor) {
       return done(s, { type: "launch", id: s.argumentFor, argument: s.argument, review: k.meta });

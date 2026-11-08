@@ -10,6 +10,9 @@ import "./style.css";
 
 type Phase = "streaming" | "done" | "error";
 
+/** El error sin key (`llm::NO_KEY` en Rust): Enter abre Ajustes en «IA». */
+const NO_KEY = "Configura tu key de Anthropic";
+
 /// Menú de acciones (⌘K): `id` es el argumento del comando `menu` de Rust.
 const ACTIONS = [
   { id: "paste", label: "Paste" },
@@ -30,6 +33,8 @@ function ResultView({ active, review }: { active: boolean; review: boolean }) {
   const [menu, setMenu] = useState<number | null>(null);
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
+  const errorRef = useRef(error);
+  errorRef.current = error;
   const menuRef = useRef(menu);
   menuRef.current = menu;
   const props = useRef({ active, review });
@@ -72,7 +77,10 @@ function ResultView({ active, review }: { active: boolean; review: boolean }) {
         return;
       }
       // Enter solo actúa con el resultado completo: nunca se pega a medias.
-      if (e.key === "Enter" && phaseRef.current === "done" && !props.current.review) {
+      if (e.key === "Enter" && phaseRef.current === "error" && errorRef.current === NO_KEY) {
+        e.preventDefault();
+        invoke("open_settings", { section: "ia" });
+      } else if (e.key === "Enter" && phaseRef.current === "done" && !props.current.review) {
         e.preventDefault();
         invoke("primary");
       } else if (e.key === "Escape") {
@@ -115,7 +123,7 @@ function ResultView({ active, review }: { active: boolean; review: boolean }) {
         {phase === "streaming" && "Generando…  Esc cancela"}
         {phase === "done" &&
           `${review ? "" : "↵ Acción primaria   "}⌘K Acciones   Esc descarta`}
-        {phase === "error" && "Esc cierra"}
+        {phase === "error" && (error === NO_KEY ? "↵ Abrir Ajustes   Esc cierra" : "Esc cierra")}
       </footer>
     </main>
   );

@@ -429,6 +429,17 @@ pub fn set_status_icon_visible(src: &str, visible: bool) -> Result<String, Strin
     Ok(doc.to_string())
 }
 
+/// Escribe `default_model` sin tocar comentarios ni formato (Ajustes → IA). Solo acepta
+/// modelos del registro (ADR-0004).
+pub fn set_default_model(src: &str, model: &str) -> Result<String, String> {
+    if models::find(model).is_none() {
+        return Err(format!("el modelo `{model}` no está en el registro"));
+    }
+    let mut doc: toml_edit::DocumentMut = src.parse().map_err(|e| format!("{e}"))?;
+    set_value(doc.as_table_mut(), "default_model", model.into());
+    Ok(doc.to_string())
+}
+
 /// Cambia el valor de `key` conservando su comentario de línea, o lo añade al final.
 fn set_value(table: &mut dyn toml_edit::TableLike, key: &str, new: toml_edit::Value) {
     match table.get_mut(key).and_then(toml_edit::Item::as_value_mut) {
@@ -630,6 +641,27 @@ mod tests {
         let added = set_status_icon_visible(COMMENTED, false).unwrap();
         assert!(added.starts_with(COMMENTED), "{added}");
         assert!(added.ends_with("[tray]\nvisible = false\n"), "{added}");
+    }
+
+    #[test]
+    fn elegir_el_modelo_predeterminado_solo_cambia_su_valor_y_conserva_comentarios() {
+        let src = format!("default_model = \"claude-haiku-5-5\"  # el rápido\n{COMMENTED}");
+        let out = set_default_model(&src, "claude-opus-5-5").unwrap();
+        assert_eq!(out, src.replace("claude-haiku-5-5", "claude-opus-5-5"));
+        // Sin la clave, se añade en la raíz, antes de las tablas; el resto queda igual.
+        let added = set_default_model(COMMENTED, "claude-sonnet-5-5").unwrap();
+        assert_eq!(
+            added,
+            format!("default_model = \"claude-sonnet-5-5\"\n{COMMENTED}")
+        );
+    }
+
+    #[test]
+    fn un_modelo_fuera_del_registro_no_se_escribe() {
+        assert_eq!(
+            set_default_model(COMMENTED, "gpt-4o-mini").unwrap_err(),
+            "el modelo `gpt-4o-mini` no está en el registro"
+        );
     }
 
     const COMMENTED: &str = r#"# Mis atajos

@@ -173,10 +173,10 @@ mod tests {
 
     #[test]
     fn una_fila_fija_se_busca_con_el_mismo_fuzzy_que_los_comandos() {
-        assert!(fixed_row_matches("Importar comandos", ""));
-        assert!(fixed_row_matches("Importar comandos", "imp"));
-        assert!(fixed_row_matches("Importar comandos", "IMC"));
-        assert!(!fixed_row_matches("Importar comandos", "traducir"));
+        assert!(fixed_row_matches("Ajustes", ""));
+        assert!(fixed_row_matches("Ajustes", "aju"));
+        assert!(fixed_row_matches("Ajustes", "AJS"));
+        assert!(!fixed_row_matches("Ajustes", "traducir"));
     }
 
     #[test]
