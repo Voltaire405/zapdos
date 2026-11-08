@@ -1,38 +1,58 @@
 # Zapdos
 
-## Desarrollo en macOS: firma
+Utilidad residente de escritorio que ejecuta comandos de IA sobre el texto capturado de la app activa y deja el resultado listo para pegarlo donde estaba el usuario. Los comandos se definen en `commands.toml`. Vocabulario en [`GLOSSARY.md`](GLOSSARY.md), decisiones en [`docs/adr/`](docs/adr/).
 
-macOS asocia el permiso de Accesibilidad a la firma del binario. Si firmas cada compilación con la misma identidad, el permiso sobrevive a las recompilaciones. Para eso se usa un certificado auto-firmado de firma de código llamado **«Zapdos Dev»**, que se crea una sola vez por Mac. No se notariza.
+## Requisitos
 
-### Crear el certificado (una vez)
+macOS, Rust (edición 2024; probado con 1.96) y `pnpm` (la UI de `app/ui` es React + Vite).
 
-Ejecuta el wizard. Genera el certificado con `openssl`, lo importa al llavero login con `security import` y lo marca de confianza para firma de código con `security add-trusted-cert`. Solo te pide tu contraseña del Mac en un diálogo del sistema:
+## Firma (una vez por Mac)
 
-```sh
-./scripts/setup-firma-macos.sh
-```
-
-El wizard es idempotente: si «Zapdos Dev» ya existe, no crea otro. Al terminar, comprueba que aparece:
+macOS asocia el permiso de Accesibilidad a la firma del binario. Firmar cada compilación con la misma identidad, un certificado auto-firmado llamado **«Zapdos Dev»**, hace que el permiso sobreviva a las recompilaciones. No se notariza.
 
 ```sh
-security find-identity -v -p codesigning
+./scripts/setup-firma-macos.sh     # idempotente; solo pide tu contraseña del Mac
+security find-identity -v -p codesigning   # debe incluir "Zapdos Dev"
 ```
 
-La salida debe incluir `"Zapdos Dev"`.
+## Compilar
 
-### Firmar el spike tras compilar
-
-Firma el binario después de cada `cargo build`:
+`cargo build` a secas compila la app en modo desarrollo (carga `devUrl`). El `.app` con la UI embebida sale del CLI de Tauri; fírmalo tras cada compilación:
 
 ```sh
-codesign --force --sign "Zapdos Dev" target/debug/zapdos-spike
+pnpm --dir app/ui install
+(cd app && ui/node_modules/.bin/tauri build --debug --bundles app)
+codesign --force --deep --sign "Zapdos Dev" target/debug/bundle/macos/Zapdos.app
 ```
 
-Concede Accesibilidad al binario firmado una sola vez, en **System Settings → Privacy & Security → Accessibility**. La primera vez, macOS puede preguntar si `codesign` puede usar la clave: elige **Always Allow**. Mientras lo vuelvas a firmar con «Zapdos Dev» tras cada recompilación, el permiso se mantiene.
+## Probar
 
-## Limitaciones del sistema operativo
+Lo mismo que corre el CI, más la UI:
 
-- **Solo macOS en esta primera entrega.** El código de Windows (área de notificación, UIA, SendInput) queda para una fase posterior; en otros sistemas el binario solo avisa y termina.
-- **El icono puede quedar oculto bajo el notch.** En los MacBook con notch, si la barra de menús está llena, macOS esconde los iconos que no caben detrás de la cámara sin avisar. Libera espacio en la barra o abre Zapdos con el atajo del launcher.
-- **El llavero vuelve a pedir «Always Allow» tras cada recompilación o actualización.** La firma auto-firmada «Zapdos Dev» mantiene el permiso de Accesibilidad, pero cada build cambia el cdhash del binario y el llavero lo trata como otra app: la primera lectura de cada key vuelve a mostrar su diálogo.
-- **Escribir en el launcher no se puede automatizar con System Events.** Las pruebas sin teclado conducen la app con los ganchos de depuración (`--icono=`, `--settings=`, `--hotkey=`).
+```sh
+cargo clippy --all-targets -- -D warnings
+cargo test
+pnpm --dir app/ui test
+pnpm --dir app/ui build   # tsc --noEmit + vite build
+```
+
+Los E2E y las pruebas manuales están en [`TESTING.md`](TESTING.md).
+
+## Ejecutar
+
+`commands.toml` se lee de `~/Library/Application Support/com.voltaire405.zapdos/commands.toml`. En depuración, `ZAPDOS_CONFIG` da otra ruta:
+
+```sh
+open --env ZAPDOS_CONFIG=$PWD/commands.toml target/debug/bundle/macos/Zapdos.app
+```
+
+Permisos, una sola vez:
+
+- **Accesibilidad:** System Settings → Privacy & Security → Accessibility → activa «Zapdos». `codesign` puede preguntar si usa la clave: elige **Always Allow**.
+- **Llavero:** las keys de los proveedores viven en él (service `zapdos`, account `<provider.id>`) y se guardan desde Ajustes. Cada compilación cambia el cdhash del binario, así que la primera lectura de cada key vuelve a mostrar el diálogo: elige **Always Allow**.
+
+## Limitaciones
+
+- **Solo macOS en esta entrega.** El código de Windows (área de notificación, UIA, SendInput) queda para una fase posterior; en otros sistemas el binario solo avisa y termina.
+- **El icono puede quedar oculto bajo el notch.** Con la barra de menús llena, macOS esconde sin avisar los iconos que no caben. Libera espacio o abre Zapdos con el atajo del launcher.
+- **Escribir en el launcher no se puede automatizar con System Events.** Las pruebas sin teclado usan los ganchos de depuración (`--icono=`, `--settings=`, `--hotkey=`).
