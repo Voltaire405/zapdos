@@ -171,8 +171,9 @@ pub fn delete_key() -> Result<(), String> {
 }
 
 /// IA → modelo predeterminado: escribe `default_model` en `commands.toml` y lo aplica.
+/// `async`: rearmar los atajos necesita el hilo principal libre.
 #[tauri::command]
-pub fn save_default_model(app: AppHandle, model: String) -> Result<(), String> {
+pub async fn save_default_model(app: AppHandle, model: String) -> Result<(), String> {
     let config = app
         .try_state::<ConfigHandle>()
         .ok_or("No se encontró commands.toml")?
@@ -378,9 +379,12 @@ pub fn debug(app: &AppHandle, order: &str) {
             }
         }
         (Some("default_model"), Some(model), _) => {
-            if let Err(e) = save_default_model(app, model.into()) {
-                eprintln!("zapdos: modelo predeterminado: {e}");
-            }
+            let model = model.to_string();
+            tauri::async_runtime::spawn(async move {
+                if let Err(e) = save_default_model(app, model).await {
+                    eprintln!("zapdos: modelo predeterminado: {e}");
+                }
+            });
         }
         (Some("timings"), Some(ms), Some(rest)) => {
             let (c, i) = rest.split_once(':').unwrap_or((rest, ""));
