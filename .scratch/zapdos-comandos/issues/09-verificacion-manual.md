@@ -10,7 +10,7 @@ Parent: `.scratch/zapdos-comandos/spec.md`
 
 - [ ] `TESTING.md` incluye el checklist de esta entrega.
 - [ ] El launcher se abre sin espera perceptible, y lo escrito justo después del atajo llega al launcher.
-- [ ] Argumentos en línea: Tab, Enter y bloqueo si están vacíos.
+- [ ] Argumentos en línea: Tab, Enter, bloqueo si están vacíos y el atajo del comando con el foco en su primer campo (`TESTING.md`, Fase 2 paso 4).
 - [ ] Editor: crear un comando escribiendo; el menú `{` inserta marcadores; ⌘Enter guarda.
 - [ ] Pegar la key con ⌘V en Ajustes → IA muestra «Key válida».
 - [ ] Importar `~/Downloads/improve-writing.json` con el panel real, y exportar con el panel Guardar real.

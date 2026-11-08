@@ -54,7 +54,7 @@ prompt = """Corrige la ortografía y la gramática. Responde solo con el texto c
 {selection}"""
 ```
 
-El prompt usa marcadores: `{selection}` (la selección del destino), `{clipboard}` (el texto del clipboard) y `{argument}` (lo que se escribe en el launcher). Al ejecutar el comando por su atajo solo se lee lo que piden sus marcadores; si uno queda vacío, avisa («No hay texto seleccionado» / «El clipboard no tiene texto») y no se llama al proveedor. Un prompt sin marcadores se envía tal cual. La sintaxis v1 (`[[provider]]`, `input`, `provider`, `temperature`, `system`, `{{input}}`) da un error con su línea que dice qué cambiar. Nunca se envía `temperature`: los modelos del registro la rechazan.
+El prompt usa marcadores: `{selection}` (la selección del destino), `{clipboard}` (el texto del clipboard) y `{argument name="…"}` (lo que se escribe en el campo con ese nombre del launcher; admite `default="…"` como en Raycast; `{argument}` sin nombre se llama «argumento»). Un argumento vacío sin `default` impide ejecutar. Un comando con argumentos lanzado por su atajo abre el launcher con él resaltado y el foco en su primer campo. Otros marcadores entre llaves (`{snippet}`, `{browser-tab}`) quedan como texto literal. Al ejecutar el comando por su atajo solo se lee lo que piden sus marcadores; si uno queda vacío, avisa («No hay texto seleccionado» / «El clipboard no tiene texto») y no se llama al proveedor. Un prompt sin marcadores se envía tal cual. La sintaxis v1 (`[[provider]]`, `input`, `provider`, `temperature`, `system`, `{{input}}`) da un error con su línea que dice qué cambiar. Nunca se envía `temperature`: los modelos del registro la rechazan.
 
 ```sh
 cargo build && codesign --force --sign "Zapdos Dev" target/debug/zapdos-spike
@@ -215,6 +215,12 @@ open --env ZAPDOS_CONFIG=$PWD/target/e2e2/commands.toml target/debug/bundle/maco
 1. En TextEdit, escribe `hola zapdos` y selecciónalo.
 2. ⌃⌥K → escribe `may` → Return (ejecuta «Mayúsculas») → Return (pega). Esperado: `HOLA ZAPDOS`.
 3. ⌃⌥K → escribe `eco` → Tab → escribe un argumento → Return → Return. Esperado: el argumento procesado en TextEdit.
-4. Comprueba que `recents.json` (en el directorio de datos de la app) lista los comandos usados.
+4. Argumentos en línea (ticket 03), con un documento vacío en TextEdit:
+   - ⌃⌥K → escribe `dos`. Esperado: junto a la búsqueda aparecen los campos `primera` y `segunda`.
+   - Tab salta a `primera`, Tab a `segunda` y Tab vuelve a la búsqueda; ⇧Tab retrocede.
+   - Con `primera` vacío, Return no ejecuta: el campo se marca en rojo y recibe el foco.
+   - Escribe `hola` y `zapdos` → Return → Return. Esperado: `HOLA ZAPDOS`.
+   - ⌃⌥D (atajo de «dos»). Esperado: el launcher abre con «Dos argumentos» resaltado y el cursor en `primera`; escribir llega a ese campo.
+5. Comprueba que `recents.json` (en el directorio de datos de la app) lista los comandos usados.
 
 Verificado a mano el 2026-11-07 (paso 2).
