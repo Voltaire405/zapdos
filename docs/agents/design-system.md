@@ -1,0 +1,35 @@
+# Design system de la UI
+
+La referencia es **Raycast**, adaptada a Zapdos: si una pantalla nueva tiene equivalente en Raycast, se copia su forma (disposición, teclas, textos de las acciones) y se viste con los tokens de aquí. Todo en español.
+
+Los valores viven en `:root` de `app/ui/src/style.css`; este documento dice cuándo usar cada uno y por qué. Un color nuevo es un token nuevo en `:root`, nunca un literal en una regla.
+
+## Superficies
+
+- **Panel**: la ventana (`--panel`, translúcido sobre la vibrancy de macOS). Fondo de todas las vistas.
+- **Acrílico claro**: todo lo que flota sobre el panel: menús emergentes, desplegables, la píldora del pie y las confirmaciones. `--acrylic` + `backdrop-filter: blur(30px) saturate(1.8)` + borde `rgb(255 255 255 / 0.14)` + sombra; esquinas de 14px (999px en píldoras). La opción resaltada es `--acrylic-selected`, sin barra lateral.
+- **Chip**: controles en reposo dentro del panel (campos, burbuja del usuario en el chat, botones redondos): `--chip` con borde `--line`. Foco: borde `--accent`.
+- **Dorado** (`--accent`, el rayo del logo): foco, caret y la fila resaltada de la lista del launcher (`--selected` con barra lateral dorada). Escaso: nunca de relleno.
+
+Cada token de color nuevo lleva su prueba de contraste AA en `theme.test.ts`, medida sobre el peor fondo (escritorio blanco). Esa prueba ya obligó a oscurecer el acrílico una vez: un tono que "se ve bien" sobre fondo oscuro puede fallar.
+
+## Componentes
+
+Reutiliza antes de crear; cada uno tiene una sola implementación:
+
+- **Menú emergente** (`.popup`): título opcional arriba, opciones con icono + etiqueta + texto o atajo a la derecha, grupos separados por una línea (`li[role="separator"]`), "Sin resultados" si el filtro no deja nada, y **búsqueda abajo** ("Buscar acciones…"). ↑/↓ mueven, Enter elige, Esc cierra; lo escrito filtra. Lo usan el ⌘K del launcher, el ⌘K del chat y los selectores de modelo y esfuerzo. Su lógica (opciones, filtro, grupos) va en un módulo puro con prueba (`keys.ts`, `chatState.ts`), no en el componente.
+- **Atajos**: cada tecla en su cápsula `<kbd>` con borde (`⇧` `⌘` `M`), a la derecha de la acción. Solo se muestra un atajo que de verdad funciona.
+- **Píldora del pie** (`footer.actions .pill`): abajo a la derecha, la acción de Enter primero (texto `--fg`) y "Acciones ⌘K" después. Nada más: las demás acciones viven en el ⌘K.
+- **Desplegable** (`Dropdown.tsx`): píldora con icono, etiqueta y flecha que abre una lista acrílica con el elegido marcado. Va siempre este y no un `<select>` nativo: su menú le quita el foco al panel de macOS (ADR-0001).
+- **Iconos** (`Glyph.tsx`): trazo de 24×24 estilo Lucide, `currentColor`, 16px. Un icono nuevo es un path nuevo en ese mapa.
+- **Fila de preferencia** (`Pref.tsx`): etiqueta atenuada alineada a la derecha en una columna fija, y a su derecha el control con su nota debajo. Toda opción de Ajustes es una fila; lo de un mismo tema se separa del resto con `.pref-divider`.
+- **Pestañas** (Ajustes): iconos con su etiqueta debajo, centradas arriba, que además arrastran la ventana; una pestaña a la vez, ⌘1…⌘n. Una sección nueva de Ajustes es una pestaña o una fila en una existente, nunca una tarjeta suelta.
+- **Cabecera de vista**: flecha atrás `‹` (`.icon-button`) a la izquierda; título y, debajo, un subtítulo atenuado. Lo clicable del subtítulo (modelo, esfuerzo) abre su menú.
+
+## Teclado
+
+La navegación de Raycast: **Tab avanza** (launcher → chat) y **Esc retrocede** (cierra el menú abierto; si no hay, vuelve a la vista anterior; desde el launcher, oculta la ventana). Enter es la acción primaria, ⌘K el menú de acciones, ⌘↵ la variante sin acción primaria. Toda acción con ratón tiene su tecla y todo botón con tecla la anuncia (`title` o `<kbd>`).
+
+## Al cambiar la UI
+
+Pantalla nueva o rediseñada: compárala con su equivalente en Raycast (pide la captura si no la tienes), cumple cada regla de arriba y deja verdes `pnpm --dir app/ui test` (incluye el contraste) y `pnpm --dir app/ui build`. La ventana mide 680×420: comprueba que todo cabe sin desplazar el contenido fijo.

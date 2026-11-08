@@ -12,6 +12,10 @@ Vocabulario por defecto (`needs-triage`, `needs-info`, `ready-for-agent`, `ready
 
 Single-context: un `GLOSSARY.md` + `docs/adr/` en la raíz. See `docs/agents/domain.md`.
 
+### Diseño de la UI
+
+Antes de crear o cambiar cualquier vista, menú, control o color de `app/ui`, lee `docs/agents/design-system.md` (estética Raycast en acrílico, componentes reutilizables y teclado).
+
 ### Pruebas
 
 - **En cada entrega, el suite liviano:** `cargo test`, `pnpm --dir app/ui test` y `pnpm --dir app/ui build`. Es toda la comprobación local; el usuario prueba la app y reporta lo que falle.
