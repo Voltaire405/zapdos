@@ -53,6 +53,11 @@ pub fn rank(commands: &[Command], query: &str, recents: &Recents) -> Vec<usize> 
     scored.into_iter().map(|(_, i)| i).collect()
 }
 
+/// Si una fila fija del launcher («Ajustes»…) aparece para `query`, con el fuzzy de `rank`.
+pub fn fixed_row_matches(title: &str, query: &str) -> bool {
+    score(&fold(title), &fold(query.trim())).is_some()
+}
+
 /// Si una fila del launcher se puede ejecutar con lo capturado.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -171,6 +176,14 @@ mod tests {
             ids(&c, rank(&c.commands, "ortografia", &Recents::default())),
             ["fix"]
         );
+    }
+
+    #[test]
+    fn una_fila_fija_se_busca_con_el_mismo_fuzzy_que_los_comandos() {
+        assert!(fixed_row_matches("Ajustes", ""));
+        assert!(fixed_row_matches("Ajustes", "aju"));
+        assert!(fixed_row_matches("Ajustes", "AJS"));
+        assert!(!fixed_row_matches("Ajustes", "traducir"));
     }
 
     #[test]

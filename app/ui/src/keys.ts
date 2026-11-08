@@ -29,6 +29,9 @@ export type Effect =
   | { type: "settings" }
   | null;
 
+/** Id de la fila fija «Ajustes» (`launcher::SETTINGS_ROW` en Rust). */
+export const SETTINGS_ROW = "zapdos:ajustes";
+
 export const initial: State = { query: "", selected: 0, argumentFor: null, argument: "" };
 
 /** El texto del campo: la búsqueda o, tras Tab, el argumento. */
@@ -55,6 +58,7 @@ export function onKey(s: State, rows: Row[], k: Key): { state: State; effect: Ef
   }
   if (k.key === "Tab") return row?.argument && !s.argumentFor ? withArgument(row) : done(s);
   if (k.key === "Enter") {
+    if (row?.id === SETTINGS_ROW && !s.argumentFor) return done(s, { type: "settings" });
     if (s.argumentFor) {
       return done(s, { type: "launch", id: s.argumentFor, argument: s.argument, review: k.meta });
     }

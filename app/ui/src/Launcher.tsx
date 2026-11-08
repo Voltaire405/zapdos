@@ -71,9 +71,11 @@ export function Launcher({ onOpen, onLaunch }: { onOpen: () => void; onLaunch: (
             <span className="title">{r.title}</span>
             {r.state === "disabled" && <span className="meta">requiere selección</span>}
             {r.hotkey && <kbd>{r.hotkey}</kbd>}
-            <span className="meta">
-              {r.provider}/{r.model}
-            </span>
+            {r.model && (
+              <span className="meta">
+                {r.provider}/{r.model}
+              </span>
+            )}
           </li>
         ))}
       </ul>
