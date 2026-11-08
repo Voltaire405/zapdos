@@ -267,8 +267,9 @@ row "⌘, abre Ajustes" "$([[ -n "$line" ]] && echo ✅ || echo ❌)" "${line:-$
 settings close
 osa 'tell application "Finder" to activate' >/dev/null; sleep 0.5
 n=$(lines); click launcher; wait_log "$n" 'launcher visible_ms' 50 >/dev/null; wait_log "$n" 'ventana key=true' 30 >/dev/null
-# Con la búsqueda vacía: «Mayúsculas» y, al final, «Ajustes».
-n=$(lines); lkey ArrowDown; sleep 0.2; lkey Enter
+# Con la búsqueda vacía, «Ajustes» es la última fila (tras «Mayúsculas» y las demás filas
+# fijas): ↓ no pasa de la última.
+n=$(lines); for _ in 1 2 3 4 5; do lkey ArrowDown; sleep 0.2; done; lkey Enter
 line=$(wait_log "$n" 'ajustes abiertos' 50)
 row "Fila «Ajustes» abre Ajustes" "$([[ -n "$line" ]] && echo ✅ || echo ❌)" "${line:-$(tail -1 "$LOG")}"
 settings close

@@ -138,7 +138,7 @@ fn invoke(
             report
         }
     };
-    if let Outcome::Empty(marker) = report.outcome {
+    if let Outcome::Empty(marker) = &report.outcome {
         eprintln!("zapdos-spike: {}", marker.empty_message());
     }
     eprintln!("zapdos-spike: {report}");

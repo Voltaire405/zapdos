@@ -15,6 +15,8 @@
 #   6. recarga en caliente (ticket 15): un comando nuevo en commands.toml registra su atajo
 #      y llega al launcher sin reiniciar, un archivo inválido mantiene la configuración anterior con su línea, y
 #      el log rotativo no contiene los textos ni keys.
+#      Ticket 03: el atajo de un comando con dos argumentos abre el launcher con él
+#      resaltado y, con los valores, pega el resultado; sin uno de ellos no se envía.
 # Ticket 05: crear un comando desde el editor (gancho `--editor`), verlo en el launcher y
 #   ejecutarlo; editarlo y usar su atajo sin reiniciar; con el toml inválido, guardar falla
 #   con la línea y no toca el archivo.
@@ -84,6 +86,13 @@ id = "eco"
 title = "Eco del argumento"
 model = "$MODEL"
 prompt = "Devuelve exactamente el texto que sigue en mayúsculas. Sin comillas, sin puntuación añadida, sin nada más.\n\n{argument}"
+
+[[command]]
+id = "dos"
+title = "Dos argumentos"
+hotkey = "Ctrl+Alt+D"
+model = "$MODEL"
+prompt = 'Escribe en mayúsculas la palabra «{argument name="primera"}» y, tras un espacio, la palabra «{argument name="segunda"}». Sin comillas, sin puntuación añadida, sin nada más.'
 EOF
 rm -f "$OUT/recents.json"
 
@@ -362,7 +371,7 @@ fi
 # Ticket 02: el launcher abre sin leer nada y el comando elegido lee lo que piden sus
 # marcadores. Elegir una fila va por el hook `--launcher=<id>` (escribir en el panel no
 # funciona con System Events, ver arriba); es el mismo canal que Enter.
-pick() { "$APP/Contents/MacOS/zapdos" --launcher="$1"; }
+pick() { "$APP/Contents/MacOS/zapdos" --launcher="$1" "${@:2}"; } # id, --arg=<nombre>=<valor>…
 keys_sent() { count "evento de teclado simulado"; } # hook de depuración en `post_cmd`
 
 say "Launcher: abrir y cerrar con Esc no toca el clipboard ni publica teclas"
@@ -481,6 +490,49 @@ else
 fi
 close_doc
 
+# Ticket 03: el atajo de un comando con argumentos abre el launcher con él resaltado; los
+# valores llegan por el hook (`--arg`), el mismo canal que Enter con los campos rellenos.
+say "Atajo de «dos» → launcher resaltado → dos argumentos → Return"
+new_doc ""
+ready=$(count "resultado listo"); reports=$(count "^zapdos: app="); opened=$(count "resaltado=dos")
+key 2 "control down, option down"    # ⌃⌥D
+if wait_count "resaltado=dos" $((opened + 1)) 5 && wait_key 3; then
+  row "Atajo con argumentos" "✅" "$(grep 'resaltado=dos' "$LOG" | tail -1)"
+  pick dos --arg=primera=hola --arg=segunda=zapdos
+  if wait_count "resultado listo" $((ready + 1)) 60 && wait_key 3; then
+    key 36                             # Return pega
+    wait_count "^zapdos: app=" $((reports + 1)) 10 || true
+    sleep 1
+  fi
+  got=$(doc_text); rep=$(last_report)
+  if [[ "$(printf '%s' "$got" | tr -d '[:space:][:punct:]')" == "HOLAZAPDOS" && "$rep" == *resultado=Pasted*marcadores=Argument,Argument* ]]; then
+    row "Dos argumentos pegan" "✅" "$rep"
+  else
+    row "Dos argumentos pegan" "❌ («${got}»)" "$rep"
+  fi
+else
+  row "Atajo con argumentos" "❌" "sin «resaltado=dos» con foco; $(tail -1 "$LOG")"
+fi
+close_doc
+
+say "Launcher → «dos» sin el primer argumento"
+new_doc ""
+ready=$(count "resultado listo"); reports=$(count "^zapdos: app=")
+launcher
+if wait_key 3; then
+  pick dos --arg=segunda=zapdos
+  wait_count "^zapdos: app=" $((reports + 1)) 10 || true
+  rep=$(last_report)
+  if [[ "$rep" == *'resultado=Empty(Argument('*'"primera"'* && "$rep" != *llm_ms=* && "$(count "resultado listo")" == "$ready" && -z "$(doc_text)" ]]; then
+    row "Argumento vacío no envía" "✅" "$rep"
+  else
+    row "Argumento vacío no envía" "❌" "$rep"
+  fi
+else
+  row "Argumento vacío no envía" "❌" "el launcher no apareció con foco; $(tail -1 "$LOG")"
+fi
+close_doc
+
 # 7. ⌘K → Copy Response.
 say "⌘K → Copy Response"
 new_doc "hola zapdos"
@@ -577,7 +629,7 @@ check_editor() {
   launcher; wait_key 3 || true
   editor "new:$paste"
   if wait_count "comando guardado id=gritar$" $((saved + 1)) 5 && wait_count "launcher filas=" $((rows + 1)) 5 \
-     && grep "launcher filas=" "$LOG" | tail -1 | grep -q 'gritar.*create$' && wait_key 3; then
+     && grep "launcher filas=" "$LOG" | tail -1 | grep -q 'gritar.*zapdos:crear' && wait_key 3; then
     row "Crear y verlo en el launcher" "✅" "$(grep 'launcher filas=' "$LOG" | tail -1)"
     ready=$(count "resultado listo"); reports=$(count "^zapdos: app=")
     pick gritar

@@ -58,23 +58,6 @@ pub fn fixed_row_matches(title: &str, query: &str) -> bool {
     score(&fold(title), &fold(query.trim())).is_some()
 }
 
-/// Qué hace Enter sobre una fila. El launcher abre sin leer nada: si la selección o el
-/// clipboard quedan vacíos se avisa al ejecutar.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RowState {
-    Ready,
-    /// El prompt usa el argumento: Enter o Tab abren el campo.
-    NeedsArgument,
-}
-
-pub fn row_state(command: &Command) -> RowState {
-    match command.markers().contains(&Marker::Argument) {
-        true => RowState::NeedsArgument,
-        false => RowState::Ready,
-    }
-}
-
 /// La franja del launcher: qué leerá el comando al ejecutarlo («Usa: selección»); vacía
 /// si solo usa el argumento o nada.
 pub fn uses(command: &Command) -> String {
@@ -82,7 +65,7 @@ pub fn uses(command: &Command) -> String {
         .filter_map(|m| match m {
             Marker::Selection => Some("selección"),
             Marker::Clipboard => Some("clipboard"),
-            Marker::Argument => None,
+            Marker::Argument(_) => None,
         })
         .collect();
     match read.is_empty() {
@@ -212,16 +195,6 @@ mod tests {
             "[[command]]\nid = \"c\"\ntitle = \"C\"\nprompt = \"{prompt}\"\n"
         ))
         .unwrap()
-    }
-
-    #[test]
-    fn la_fila_pide_el_argumento_si_el_prompt_lo_usa_y_nunca_se_deshabilita() {
-        let state = |prompt| row_state(&with_prompt(prompt).commands[0]);
-        assert_eq!(state("{selection}"), RowState::Ready);
-        assert_eq!(state("{clipboard}"), RowState::Ready);
-        assert_eq!(state("Di hola"), RowState::Ready);
-        assert_eq!(state("{argument}"), RowState::NeedsArgument);
-        assert_eq!(state("{selection} {argument}"), RowState::NeedsArgument);
     }
 
     #[test]
