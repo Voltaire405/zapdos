@@ -23,7 +23,7 @@ Ver ADR-0003 y ADR-0004. Seams: `config` y el motor de invocación de core con p
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] El registro lista los tres modelos con sus opciones. Un `model` o un `effort` que no admite el registro es un error de carga con su línea.
 - [x] Un toml con `input`, `{{input}}` o `[[provider]]` da un error que nombra la sustitución.
