@@ -401,6 +401,7 @@ mod app {
             return false;
         }
         if let Some(d) = MacOs.capture().filter(|d| !is_own(d)) {
+            chat::set_target(app, d.name.clone());
             in_flight.send(Action::Retarget(d));
         }
         BACK_TO_LAUNCHER.store(true, Ordering::Relaxed);
@@ -511,6 +512,7 @@ mod app {
         let llm = llm_for(app, command.registry_model().provider)
             .inspect_err(|e| eprintln!("zapdos: {e}"))?;
         chat::start(app, command);
+        chat::set_target(app, launch.destination().name.clone());
         let mut ui = WindowUi::new(
             app,
             window,
@@ -655,6 +657,7 @@ mod app {
         ticket: Ticket,
     ) -> Result<Report, String> {
         let resume = chat::resume(app);
+        chat::set_target(app, launch.destination().name.clone());
         let model = resume.model;
         let llm = llm_for(app, model.provider).inspect_err(|e| eprintln!("zapdos: {e}"))?;
         let mut ui = WindowUi::new(app, window, "Chat", ticket.streaming, ticket.actions);

@@ -924,6 +924,7 @@ mod tests {
             Some(Destination {
                 bundle_id: Some(self.bundle_id.borrow().to_string()),
                 pid: *self.frontmost.borrow(),
+                name: None,
             })
         }
         fn restore(&self, destination: &Destination) -> bool {
@@ -1712,6 +1713,7 @@ mod tests {
         let other = Destination {
             bundle_id: None,
             pid: 7,
+            name: None,
         };
         let (e, events) =
             invoke_actions(&f, &llm, "", vec![Action::Retarget(other), Action::Primary]);

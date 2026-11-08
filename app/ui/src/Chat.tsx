@@ -5,7 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import Markdown from "react-markdown";
 import { Glyph } from "./Glyph";
 import { Popup } from "./Popup";
-import { EMPTY, configure, effortLabel, options, type ChatState, type Option, type PopupKind } from "./chatState";
+import { EMPTY, configure, effortLabel, options, pasteLabel, type ChatState, type Option, type PopupKind } from "./chatState";
 
 const TITLES: Record<PopupKind, string> = {
   actions: "",
@@ -146,7 +146,7 @@ export function Chat({ active, review, draft }: { active: boolean; review: boole
       : answered && !review && !chat.streaming
         ? chat.copy
           ? "Copiar respuesta"
-          : "Pegar respuesta"
+          : pasteLabel(chat)
         : "";
   const error = sendError || chat.error?.message;
   const effort = effortLabel(chat);

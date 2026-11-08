@@ -26,6 +26,8 @@ struct Chat {
     model: String,
     effort: Option<String>,
     copy: bool,
+    /// La app donde pega Enter («Pegar en Notas»); `None`: sin nombre.
+    target: Option<String>,
     /// Cómo se muestra el primer mensaje del usuario (el título del comando, no su prompt).
     label: Option<String>,
     input: Option<String>,
@@ -66,6 +68,8 @@ pub struct State {
     error: Option<Failure>,
     /// La acción primaria sobre la última respuesta es copiar (no pegar).
     copy: bool,
+    /// La app donde pega la acción primaria.
+    target: Option<String>,
     /// Hay una entrada que copiar.
     input: bool,
 }
@@ -133,6 +137,7 @@ impl Chat {
             streaming: self.streaming,
             error: self.error.clone(),
             copy: self.copy,
+            target: self.target.clone(),
             input: self.input.is_some(),
         }
     }
@@ -166,6 +171,12 @@ pub fn start(app: &AppHandle, command: &Command) {
     emit(app);
 }
 
+/// La app donde pegará la acción primaria: la capturada al abrir la vista o al reabrirla.
+pub fn set_target(app: &AppHandle, name: Option<String>) {
+    with(app, |c| c.target = name);
+    emit(app);
+}
+
 /// Un comando cuyo marcador quedó vacío: nada que contestar, solo el aviso.
 pub fn start_failed(app: &AppHandle, title: &str, message: &str) {
     with(app, |c| {
@@ -191,6 +202,7 @@ pub fn set_messages(app: &AppHandle, messages: &[Message]) {
             *c = Chat {
                 model: c.model.clone(),
                 effort: c.effort.clone(),
+                target: c.target.clone(),
                 ..Chat::default()
             };
         }

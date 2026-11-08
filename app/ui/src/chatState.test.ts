@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { EMPTY, actionOptions, configure, effortLabel, options, type ChatState } from "./chatState.ts";
+import { EMPTY, actionOptions, configure, effortLabel, options, pasteLabel, type ChatState } from "./chatState.ts";
 
 const models = [
   { id: "opus", name: "Claude Opus 5.5", provider: "anthropic", efforts: ["low", "medium", "high"] },
@@ -55,4 +55,9 @@ test("la cabecera muestra el esfuerzo solo si el modelo lo admite", () => {
   assert.equal(effortLabel(chat), "Alto");
   assert.equal(effortLabel({ ...chat, effort: null }), "Predeterminado");
   assert.equal(effortLabel({ ...chat, models: [{ ...models[0], efforts: [] }] }), null);
+});
+
+test("pegar nombra la app que tenía el foco, si se conoce", () => {
+  assert.equal(pasteLabel({ ...EMPTY, target: "Notas" }), "Pegar en Notas");
+  assert.equal(pasteLabel(EMPTY), "Pegar respuesta");
 });

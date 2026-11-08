@@ -8,6 +8,8 @@ pub struct Destination {
     /// Bundle id en macOS; `None` si la app no lo expone.
     pub bundle_id: Option<String>,
     pub pid: i32,
+    /// Nombre visible de la app («Notas»), para «Pegar en Notas»; `None` si no lo expone.
+    pub name: Option<String>,
 }
 
 pub trait FocusTracker {

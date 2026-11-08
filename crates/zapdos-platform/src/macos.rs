@@ -41,6 +41,7 @@ impl FocusTracker for MacOs {
         Some(Destination {
             bundle_id: app.bundleIdentifier().map(|s| s.to_string()),
             pid: app.processIdentifier(),
+            name: app.localizedName().map(|s| s.to_string()),
         })
     }
 

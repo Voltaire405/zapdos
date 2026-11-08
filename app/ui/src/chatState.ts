@@ -20,6 +20,8 @@ export type ChatState = {
   error: Failure | null;
   /** La acción primaria sobre la última respuesta es copiar. */
   copy: boolean;
+  /** La app donde pega la acción primaria; `null`: sin nombre. */
+  target: string | null;
   /** Hay una entrada que copiar. */
   input: boolean;
 };
@@ -35,8 +37,12 @@ export const EMPTY: ChatState = {
   streaming: false,
   error: null,
   copy: false,
+  target: null,
   input: false,
 };
+
+/** «Pegar en Notas»: la app que tenía el foco al abrir la vista. */
+export const pasteLabel = (c: ChatState) => (c.target ? `Pegar en ${c.target}` : "Pegar respuesta");
 
 export const EFFORT_LABEL: Record<string, string> = { low: "Bajo", medium: "Medio", high: "Alto" };
 
@@ -66,7 +72,7 @@ export function actionOptions(c: ChatState, review: boolean): Option[] {
   const item = (id: string, label: string, icon: string, group: number, keys?: string[]): Option => ({ id, label, icon, group, keys, hint: "", current: false });
   const enter = answered && !review ? ["↵"] : undefined;
   return [
-    ...(answered ? [item("paste", "Pegar respuesta", "paste", 0, c.copy ? undefined : enter), item("copy_response", "Copiar respuesta", "copy", 0, c.copy ? enter : undefined)] : []),
+    ...(answered ? [item("paste", pasteLabel(c), "paste", 0, c.copy ? undefined : enter), item("copy_response", "Copiar respuesta", "copy", 0, c.copy ? enter : undefined)] : []),
     ...(c.messages.length ? [item("retry", "Reintentar", "retry", 0)] : []),
     ...(c.input ? [item("copy_input", "Copiar entrada", "input", 0)] : []),
     ...(c.messages.length ? [item("new_chat", "Nuevo chat", "sparkles", 1, ["⌘", "N"])] : []),
