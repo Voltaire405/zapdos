@@ -374,7 +374,7 @@ pub fn invoke(
 }
 
 /// Una Invocación capturada: el atajo de un comando la abre con sus marcadores; el launcher,
-/// antes de saber el comando, con todos. `run` sigue como `invoke`. Soltarla sin `run`
+/// sin ninguno, y `read` lee los del comando elegido. `run` sigue como `invoke`. Soltarla sin `run`
 /// restaura el clipboard.
 pub struct Launch<'a> {
     ports: &'a Ports<'a>,
@@ -1342,8 +1342,17 @@ mod tests {
 
     /// El launcher: abre sin leer nada, el usuario elige el comando con `prompt` y luego
     /// Enter. Los eventos empiezan por los `hide` que pide la lectura (con las copias
-    /// simuladas hechas hasta ese momento) y siguen con los de la vista.
+    /// simuladas hechas hasta ese momento) y siguen con los de la vista. `reads`: lecturas
+    /// (AX, clipboard, ⌘C) al ejecutar, antes de pegar.
     fn pick(f: &Fakes, llm: &FakeLlm, prompt: &str) -> (Report, Vec<String>) {
+        pick_reads(f, llm, prompt).0
+    }
+
+    fn pick_reads(
+        f: &Fakes,
+        llm: &FakeLlm,
+        prompt: &str,
+    ) -> ((Report, Vec<String>), (u32, u32, u32)) {
         let p = ports(f);
         let launch = Launch::begin(&p, &[]).unwrap();
         let reads = || {
@@ -1361,8 +1370,9 @@ mod tests {
         });
         let launch = match read {
             Ok(launch) => launch,
-            Err(report) => return (*report, events),
+            Err(report) => return ((*report, events), reads()),
         };
+        let read = reads();
         let mut ui = FakeUi {
             fakes: f,
             actions: vec![Action::Primary],
@@ -1376,14 +1386,15 @@ mod tests {
             Duration::ZERO,
             &mut ui,
         );
-        (r, ui.events)
+        ((r, ui.events), read)
     }
 
     #[test]
     fn el_launcher_lee_la_seleccion_por_ax_al_ejecutar_sin_ocultarse_ni_copiar() {
         let f = Fakes::with_selection(Some("ola"));
         let llm = FakeLlm::replying(Ok("Hola"));
-        let (e, events) = pick(&f, &llm, PROMPT);
+        let ((e, events), reads) = pick_reads(&f, &llm, PROMPT);
+        assert_eq!(reads, (1, 0, 0), "solo AX: ni clipboard ni ⌘C");
         assert_eq!(*llm.prompts.borrow(), ["Corrige: ola"]);
         assert_eq!(events, ["show", "delta Ho", "delta la", "decide"]);
         assert_eq!(*f.copies.borrow(), 0);
@@ -1437,9 +1448,9 @@ mod tests {
     fn el_launcher_con_un_comando_de_clipboard_no_lee_la_seleccion() {
         let f = Fakes::with_selection(Some("seleccionado"));
         let llm = FakeLlm::replying(Ok("ok"));
-        let (e, events) = pick(&f, &llm, "Resume: {clipboard}");
+        let ((e, events), reads) = pick_reads(&f, &llm, "Resume: {clipboard}");
         assert_eq!(*llm.prompts.borrow(), ["Resume: original"]);
-        assert_eq!((*f.ax_reads.borrow(), *f.copies.borrow()), (0, 0));
+        assert_eq!(reads, (0, 1, 0), "solo el clipboard");
         assert_eq!(events[0], "show");
         assert_eq!(e.outcome, Outcome::Pasted);
     }

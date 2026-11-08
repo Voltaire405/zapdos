@@ -82,7 +82,7 @@ pub fn uses(command: &Command) -> String {
         .collect();
     match read.is_empty() {
         true => String::new(),
-        false => format!("Usa: {}", read.join(" y ")),
+        false => format!("Usa: {}", read.join(", ")),
     }
 }
 
@@ -218,7 +218,7 @@ mod tests {
         assert_eq!(uses("Resume: {clipboard}"), "Usa: clipboard");
         assert_eq!(
             uses("{clipboard} {selection} {argument}"),
-            "Usa: clipboard y selección"
+            "Usa: clipboard, selección"
         );
         assert_eq!(uses("Di {argument}"), "");
         assert_eq!(uses("Di hola"), "");
