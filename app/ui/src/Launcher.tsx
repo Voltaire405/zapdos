@@ -76,6 +76,14 @@ export function Launcher({
     if (active) target()?.focus();
   }, [active, opens, state.field, state.radio, state.source, state.menu !== null]);
 
+  // Cada apertura empieza arriba (la primera fila está resaltada): la lista conservaba el scroll
+  // de la vez anterior y «Sugerencias» y la selección quedaban fuera de la vista.
+  // Salvo si se abre con otra fila resaltada (el atajo de un comando con argumentos): esa a la vista.
+  useEffect(() => {
+    list.current?.scrollTo({ top: 0 });
+    if (state.selected > 0) list.current?.querySelectorAll("li:not(.section)")[state.selected]?.scrollIntoView({ block: "nearest" });
+  }, [opens]);
+
   // ↑/↓ llevan la fila resaltada a la vista; `scroll-padding` la deja fuera del degradado.
   useEffect(() => {
     if (!follow.current) return;
@@ -250,7 +258,9 @@ export function Launcher({
             )}
           <li
             className={i === state.selected ? "selected" : ""}
-            onMouseMove={() => i !== state.selected && setState({ ...state, selected: i })}
+            // Solo un movimiento real: al desplazarse la lista bajo un ratón quieto, el navegador
+            // emite un `mousemove` sin desplazamiento que devolvía la selección a la fila del puntero.
+            onMouseMove={(e) => (e.movementX || e.movementY) && i !== state.selected && setState({ ...state, selected: i })}
             // Clic = resaltar y Enter; sin robar el foco al campo de búsqueda.
             onMouseDown={(e) => {
               e.preventDefault();
