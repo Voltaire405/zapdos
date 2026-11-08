@@ -240,9 +240,10 @@ export function Chat({ active, review, draft }: { active: boolean; review: boole
               <Glyph name="arrow-up" />
             </button>
           ) : hint && (
-            <span className="chat-hint">
-              {hint} <kbd>↵</kbd>
-            </span>
+            <button type="button" className="chat-hint" onMouseDown={(e) => (e.preventDefault(), window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" })))}>
+              {hint}
+              <kbd>↵</kbd>
+            </button>
           )}
         </label>
         <button
