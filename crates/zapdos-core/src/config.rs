@@ -436,11 +436,18 @@ prompt = """Traduce el texto al inglés. Conserva el tono y el formato. Devuelve
 {selection}"""
 "#;
 
-/// Crea `path` (y su carpeta) con `SEED` si no existe; nunca pisa un archivo existente.
+/// El `commands.toml` que creaba la 0.1.0: sin comandos, solo el atajo del launcher.
+const SEED_0_1: &str = "# Comandos de Zapdos. Cada [[command]] puede llevar su propio `hotkey`.\n\n[launcher]\nhotkey = \"Alt+Space\"\n";
+
+/// Crea `path` (y su carpeta) con `SEED` si no existe, o si es la semilla de la 0.1.0 sin
+/// tocar; nunca pisa un archivo que el usuario haya editado.
 pub fn seed(path: &Path) -> std::io::Result<()> {
     use std::io::{ErrorKind, Write};
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
+    }
+    if std::fs::read_to_string(path).is_ok_and(|s| s == SEED_0_1) {
+        return std::fs::write(path, SEED);
     }
     match std::fs::OpenOptions::new()
         .write(true)
@@ -1091,6 +1098,21 @@ mod tests {
             prompt: prompt.into(),
             ..Draft::default()
         }
+    }
+
+    #[test]
+    fn la_semilla_de_la_0_1_sin_tocar_se_sustituye_por_la_nueva_y_si_se_edito_no() {
+        let dir = std::env::temp_dir().join(format!("zapdos-seed01-{}", std::process::id()));
+        let path = dir.join("commands.toml");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&path, SEED_0_1).unwrap();
+        seed(&path).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), SEED);
+        let editada = SEED_0_1.replace("Alt+Space", "Ctrl+Alt+K");
+        std::fs::write(&path, &editada).unwrap();
+        seed(&path).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), editada);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
