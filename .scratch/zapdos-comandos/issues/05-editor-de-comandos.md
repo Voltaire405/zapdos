@@ -17,7 +17,7 @@ Este ticket crea el menú ⌘K sobre comandos del launcher, con Editar.
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] `config` crea y actualiza comandos con `toml_edit`: los comentarios y el orden se conservan; el id se genera a partir del nombre sin colisiones.
 - [x] Guardar un comando con un modelo o un esfuerzo no admitido es imposible desde la UI y se rechaza en core.

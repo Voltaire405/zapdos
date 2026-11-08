@@ -15,3 +15,5 @@ Los comandos de ejemplo borrados no reaparecen.
 - [ ] `config` duplica y borra comandos preservando comentarios. Borrar el último comando deja un toml válido.
 - [ ] e2e mediante gancho: al duplicar, el comando aparece con el nombre correcto y sin atajo; tras eliminar, su atajo no hace nada y el comando no está en el launcher.
 - [ ] Reiniciar Zapdos tras borrar un comando de ejemplo no lo recrea.
+
+- [ ] Un atajo de comando pulsado con el editor abierto y cambios sin guardar no descarta el borrador (hallazgo del ticket 05): se ignora con aviso, como un atajo en vuelo.
