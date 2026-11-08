@@ -218,3 +218,13 @@ open --env ZAPDOS_CONFIG=$PWD/target/e2e2/commands.toml target/debug/bundle/maco
 4. Comprueba que `recents.json` (en el directorio de datos de la app) lista los comandos usados.
 
 Verificado a mano el 2026-11-07 (paso 2).
+
+### Editor de comandos con el teclado real (manual, ticket 05 → 09)
+
+`e2e-fase2.sh` guarda comandos por el gancho de depuración `zapdos --editor=<new|id>:<json>` (el mismo camino que ⌘Enter) y comprueba crear, ejecutar, editar con su atajo sin reiniciar y que, con el toml inválido, guardar falla con la línea sin tocar el archivo. Lo que solo se puede probar con el teclado real:
+
+1. ⌃⌥K → «Crear comando» → Return: se abre el editor vacío con el foco en Nombre.
+2. Escribe un nombre y, en el prompt, `{`: aparece el menú Selected Text / Clipboard Text / Argument. ↓↑ y Return insertan `{selection}` o `{clipboard}`; Argument pide un nombre e inserta `{argument name="…"}`; Esc deja la llave escrita. El botón `{ }` abre el mismo menú.
+3. Modelo, esfuerzo (solo los que admite el modelo), Pegar/Copiar y el atajo con el grabador (un atajo en uso avisa y no se guarda). Abrir las opciones no oculta el panel.
+4. ⌘Enter sin nombre o sin prompt marca el campo y no guarda; con ambos, vuelve al launcher con el comando.
+5. ⌘K sobre un comando → Editar → cambia algo → Esc: pide confirmar; «Seguir editando» vuelve al editor y «Descartar», al launcher.
