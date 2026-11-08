@@ -8,7 +8,7 @@ El JSON tiene la forma de Raycast (`title`, `prompt`, `model`, `outputBehavior`,
 
 **Blocked by:** 05, 07
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] Viaje de ida y vuelta en `config`: exportar y luego importar da comandos iguales (nombre, prompt, modelo, esfuerzo, acción, atajo).
 - [x] El JSON exportado de un comando sin campos de Zapdos es importable por el importador del ticket 07 como si viniera de Raycast.
