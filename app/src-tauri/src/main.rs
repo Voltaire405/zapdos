@@ -133,6 +133,7 @@ mod app {
     /// - `--icono=<id>` pulsa ese ítem del menú del icono de estado.
     /// - `--settings=<orden>` conduce Ajustes (ver `settings::debug`).
     /// - `--hotkey=<launcher|id>:<atajo>` guarda un atajo como el grabador.
+    /// - `--launcher=<id|close>` elige esa fila del launcher abierto, o lo cierra (como Esc).
     /// - `--launcher-key=<tecla>` (`Enter`, `ArrowDown`, `Meta+,`…) llega al launcher como
     ///   del teclado: las teclas de System Events no alcanzan su campo.
     fn debug_argv(app: &AppHandle, argv: &[String]) -> bool {
@@ -152,6 +153,11 @@ mod app {
             std::thread::spawn(move || recorder::apply(&app, &target, &hotkey));
         } else if let Some(key) = flag("--launcher-key=") {
             let _ = app.emit_to("main", "debug://launcher-key", key);
+        } else if let Some(id) = flag("--launcher=") {
+            match id {
+                "close" => launcher::close_launcher(app.clone(), app.state()),
+                id => launcher::launch(app.state(), id.to_string(), None),
+            }
         } else {
             return false;
         }

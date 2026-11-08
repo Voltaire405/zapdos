@@ -1,6 +1,6 @@
 //! Launcher: búsqueda difusa de comandos y uso reciente.
 
-use crate::config::{Command, Inputs, Marker};
+use crate::config::{Command, Marker};
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -58,44 +58,37 @@ pub fn fixed_row_matches(title: &str, query: &str) -> bool {
     score(&fold(title), &fold(query.trim())).is_some()
 }
 
-/// Si una fila del launcher se puede ejecutar con lo capturado.
+/// Qué hace Enter sobre una fila. El launcher abre sin leer nada: si la selección o el
+/// clipboard quedan vacíos se avisa al ejecutar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RowState {
-    /// Todos los marcadores del prompt tienen texto.
     Ready,
-    /// Solo falta el argumento: Enter o Tab abren el campo.
+    /// El prompt usa el argumento: Enter o Tab abren el campo.
     NeedsArgument,
-    /// Falta la selección o el clipboard («requiere selección»).
-    Disabled,
 }
 
-pub fn row_state(command: &Command, inputs: &Inputs) -> RowState {
-    match command.missing(inputs)[..] {
-        [] => RowState::Ready,
-        [Marker::Argument] => RowState::NeedsArgument,
-        _ => RowState::Disabled,
+pub fn row_state(command: &Command) -> RowState {
+    match command.markers().contains(&Marker::Argument) {
+        true => RowState::NeedsArgument,
+        false => RowState::Ready,
     }
 }
 
-/// Caracteres de la vista previa de la franja de contexto (más «…» si se corta).
-pub const PREVIEW_CHARS: usize = 120;
-
-/// La franja de contexto: origen del texto capturado y su vista previa.
-pub fn context(inputs: &Inputs, app: &str) -> (String, String) {
-    fn nonempty(s: &Option<String>) -> Option<&str> {
-        s.as_deref().map(str::trim).filter(|s| !s.is_empty())
+/// La franja del launcher: qué leerá el comando al ejecutarlo («Usa: selección»); vacía
+/// si solo usa el argumento o nada.
+pub fn uses(command: &Command) -> String {
+    let read: Vec<&str> = (command.markers().into_iter())
+        .filter_map(|m| match m {
+            Marker::Selection => Some("selección"),
+            Marker::Clipboard => Some("clipboard"),
+            Marker::Argument => None,
+        })
+        .collect();
+    match read.is_empty() {
+        true => String::new(),
+        false => format!("Usa: {}", read.join(", ")),
     }
-    let (label, text) = match (nonempty(&inputs.selection), nonempty(&inputs.clipboard)) {
-        (Some(s), _) => (format!("Selección · {app}"), s),
-        (None, Some(c)) => ("Clipboard".to_string(), c),
-        (None, None) => return ("Sin texto".to_string(), String::new()),
-    };
-    let mut preview: String = text.chars().take(PREVIEW_CHARS).collect();
-    if text.chars().nth(PREVIEW_CHARS).is_some() {
-        preview.push('…');
-    }
-    (label, preview)
 }
 
 /// Minúsculas y sin tildes, para comparar como escribe el usuario.
@@ -132,7 +125,7 @@ fn score(text: &str, query: &str) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{Config, Inputs};
+    use crate::config::Config;
 
     fn config(commands: &[(&str, &str, &str)]) -> Config {
         let mut src = String::new();
@@ -222,56 +215,25 @@ mod tests {
     }
 
     #[test]
-    fn sin_su_marcador_el_comando_se_deshabilita_y_si_solo_falta_el_argumento_lo_pide() {
-        let none = Inputs::default();
-        let selected = Inputs {
-            selection: Some("hola".into()),
-            ..Inputs::default()
-        };
-        let only_selection = with_prompt("{selection}");
-        let only_argument = with_prompt("{argument}");
-        let both = with_prompt("{selection} {argument}");
-        let fixed = with_prompt("Di hola");
-        let state = |c: &Config, i| row_state(&c.commands[0], i);
-        assert_eq!(state(&only_selection, &none), RowState::Disabled);
-        assert_eq!(state(&only_selection, &selected), RowState::Ready);
-        assert_eq!(state(&only_argument, &selected), RowState::NeedsArgument);
-        assert_eq!(state(&both, &none), RowState::Disabled);
-        assert_eq!(state(&both, &selected), RowState::NeedsArgument);
-        assert_eq!(state(&fixed, &none), RowState::Ready);
+    fn la_fila_pide_el_argumento_si_el_prompt_lo_usa_y_nunca_se_deshabilita() {
+        let state = |prompt| row_state(&with_prompt(prompt).commands[0]);
+        assert_eq!(state("{selection}"), RowState::Ready);
+        assert_eq!(state("{clipboard}"), RowState::Ready);
+        assert_eq!(state("Di hola"), RowState::Ready);
+        assert_eq!(state("{argument}"), RowState::NeedsArgument);
+        assert_eq!(state("{selection} {argument}"), RowState::NeedsArgument);
     }
 
     #[test]
-    fn la_franja_dice_de_donde_sale_el_texto() {
-        let both = Inputs {
-            selection: Some("  la selección\n".into()),
-            clipboard: Some("copiado".into()),
-            argument: None,
-        };
-        let clip = Inputs {
-            selection: Some(String::new()),
-            clipboard: Some("copiado".into()),
-            argument: None,
-        };
+    fn la_franja_dice_que_leera_el_comando() {
+        let uses = |prompt| uses(&with_prompt(prompt).commands[0]);
+        assert_eq!(uses("Corrige: {selection}"), "Usa: selección");
+        assert_eq!(uses("Resume: {clipboard}"), "Usa: clipboard");
         assert_eq!(
-            context(&both, "TextEdit"),
-            (
-                "Selección · TextEdit".to_string(),
-                "la selección".to_string()
-            )
+            uses("{clipboard} {selection} {argument}"),
+            "Usa: clipboard, selección"
         );
-        assert_eq!(
-            context(&clip, "TextEdit"),
-            ("Clipboard".to_string(), "copiado".to_string())
-        );
-        assert_eq!(
-            context(&Inputs::default(), "TextEdit"),
-            ("Sin texto".to_string(), String::new())
-        );
-        let long = Inputs {
-            selection: Some("x".repeat(500)),
-            ..Inputs::default()
-        };
-        assert_eq!(context(&long, "A").1.chars().count(), PREVIEW_CHARS + 1);
+        assert_eq!(uses("Di {argument}"), "");
+        assert_eq!(uses("Di hola"), "");
     }
 }

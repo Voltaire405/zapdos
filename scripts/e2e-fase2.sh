@@ -7,8 +7,11 @@
 #   3. `output = "copy"` → Return deja el resultado en el clipboard sin tocar el documento;
 #   4. Esc durante el stream → no se pega nada y el clipboard queda intacto;
 #   5. launcher (ticket 10): atajo → «upp» → Return → Return reemplaza la selección, el uso
-#      reciente se guarda, Tab escribe el argumento, el atajo hace de toggle y el p95 del
-#      tiempo hasta la ventana visible (lectura por AX en TextEdit).
+#      reciente se guarda y Tab escribe el argumento (a mano: ver LAUNCHER_TYPING).
+#      Ticket 02: abrir y Esc no tocan el clipboard ni publican teclas; p95 de 20 aperturas
+#      < 200 ms con TextEdit, Chrome y VS Code al frente (y el atajo hace de toggle); el
+#      comando elegido lee al ejecutar: TextEdit por AX, Chrome por copia simulada, y sin
+#      selección avisa sin llamar al proveedor.
 #   6. recarga en caliente (ticket 15): un comando nuevo en commands.toml registra su atajo
 #      y llega al launcher sin reiniciar, un archivo inválido mantiene la configuración anterior con su línea, y
 #      el log rotativo no contiene los textos ni keys.
@@ -352,23 +355,127 @@ close_doc
 else
   row "Launcher: escribir y pegar" "⏭️ manual" "TESTING.md → Fase 2: launcher con el teclado real"
 fi
-say "Toggle y p95 hasta la ventana visible (10 aperturas sobre una selección de TextEdit)"
-new_doc "medir la latencia"
-toggled=0
-for _ in $(seq 10); do
-  opened=$(count "launcher visible_ms")
-  launcher; wait_count "launcher visible_ms" $((opened + 1)) 5 || true
-  wait_key 2 || true
-  sleep 0.3; launcher                # la misma tecla lo cierra
-  wait_hidden 2 && [[ "$(frontmost)" == com.apple.TextEdit ]] && toggled=$((toggled + 1))
+# Ticket 02: el launcher abre sin leer nada y el comando elegido lee lo que piden sus
+# marcadores. Elegir una fila va por el hook `--launcher=<id>` (escribir en el panel no
+# funciona con System Events, ver arriba); es el mismo canal que Enter.
+pick() { "$APP/Contents/MacOS/zapdos" --launcher="$1"; }
+keys_sent() { count "evento de teclado simulado"; } # hook de depuración en `post_cmd`
+
+say "Launcher: abrir y cerrar con Esc no toca el clipboard ni publica teclas"
+new_doc "abrir y cerrar"
+clip_set; clip_fingerprint > "$OUT/clip-antes.txt"
+sent=$(keys_sent); esc=0
+for _ in $(seq 5); do
+  launcher; wait_key 3 || true
+  sleep 0.3; key 53                   # Esc, con el campo ya enfocado
+  if wait_hidden 2; then esc=$((esc + 1)); else launcher; wait_hidden 2 || true; fi
   sleep 0.3
 done
+got=$(doc_text)
+if [[ "$(keys_sent)" == "$sent" && "$got" == "abrir y cerrar" && $esc == 5 ]]; then
+  row "Abrir y Esc sin efectos" "✅" "5/5 cerrados con Esc, 0 eventos de teclado, documento intacto"
+else
+  row "Abrir y Esc sin efectos" "❌" "Esc cerró $esc/5; eventos $(( $(keys_sent) - sent )); doc «${got}»"
+fi
 close_doc
-row "El atajo hace de toggle" "$([[ $toggled == 10 ]] && echo ✅ || echo ❌)" "$toggled/10 cierres devolvieron el foco a TextEdit"
-p95=$(grep -o 'launcher visible_ms=[0-9.]*' "$LOG" | tail -10 | cut -d= -f2 | sort -n \
-  | awk '{a[NR] = $1} END {i = int(NR * 0.95 + 0.999); print a[i > NR ? NR : i]}')
-row "p95 hasta la ventana visible (AX)" "$(awk -v p="${p95:-999}" 'BEGIN {print (p < 100) ? "✅" : "❌"}')" \
-  "${p95:-?} ms (objetivo < 100 ms; copia simulada < 450 ms: a mano en Chrome)"
+clip_intact "Clipboard tras abrir y Esc"
+
+# p95 de `visible_ms` con TextEdit, Chrome y VS Code al frente: solo cuentan las aperturas
+# en las que la ventana quedó visible y clave; la misma tecla la cierra (toggle).
+CHROME=com.google.Chrome; VSCODE=com.microsoft.VSCode
+PAGE="$PWD/$OUT/zapdos.html"
+printf '<title>zapdos</title><textarea autofocus cols=40>hola zapdos</textarea>' > "$PAGE"
+chrome_page() { open -a "Google Chrome" "file://$PAGE"; wait_front "$CHROME" 15 || true; sleep 1.5; select_all; sleep 0.2; }
+chrome_close() { osa 'tell application "Google Chrome" to close active tab of front window' >/dev/null || true; }
+p95() { sort -n | awk '{a[NR] = $1} END {i = int(NR * 0.95 + 0.999); print a[i > NR ? NR : i]}'; }
+measure() { # bundle id, nombre
+  local ok=0 toggled=0 opened; : > "$OUT/visible-$2.txt"
+  for _ in $(seq 20); do
+    opened=$(count "launcher visible_ms")
+    launcher
+    if wait_count "launcher visible_ms" $((opened + 1)) 5 && wait_key 2; then
+      ok=$((ok + 1))
+      grep -o 'launcher visible_ms=[0-9.]*' "$LOG" | tail -1 | cut -d= -f2 >> "$OUT/visible-$2.txt"
+    fi
+    sleep 0.3; launcher               # la misma tecla lo cierra
+    wait_hidden 2 && front_is "$1" && toggled=$((toggled + 1))
+    sleep 0.3
+  done
+  local p; p=$(p95 < "$OUT/visible-$2.txt")
+  row "p95 visible ($2)" "$(awk -v p="${p:-999}" -v n=$ok 'BEGIN {print (p < 200 && n == 20) ? "✅" : "❌"}')" \
+    "${p:-?} ms en $ok/20 aperturas visibles y clave (objetivo < 200 ms); toggle $toggled/20"
+}
+say "p95 hasta la ventana visible y clave (20 aperturas por app)"
+new_doc "medir la latencia"; measure com.apple.TextEdit TextEdit; close_doc
+chrome_page; measure "$CHROME" Chrome; chrome_close
+vscode_running=$(osa "application id \"$VSCODE\" is running")
+open -a "Visual Studio Code"; wait_front "$VSCODE" 30 || true; sleep 2
+measure "$VSCODE" "VS Code"
+
+# Elegir un comando con {selection}: TextEdit por AX y Chrome por copia simulada.
+launch_and_paste() { # nombre, estrategia esperada, orden que lee el texto final
+  local ready reports got rep
+  ready=$(count "resultado listo"); reports=$(count "^zapdos: app=")
+  launcher
+  if wait_key 3; then
+    pick mayus
+    if wait_count "resultado listo" $((ready + 1)) 60 && wait_key 3; then
+      key 36                           # Return pega
+      wait_count "^zapdos: app=" $((reports + 1)) 10 || true
+      sleep 1.5                        # retardo de restauración del clipboard
+    fi
+    rep=$(last_report)
+    clip_intact "Clipboard tras el launcher ($1)"
+    got=$("$3")
+    if [[ "$(printf '%s' "$got" | tr -d '[:space:][:punct:]')" == "HOLAZAPDOS" && "$rep" == *"estrategia=$2"*resultado=Pasted* ]]; then
+      row "Launcher pega ($1)" "✅" "$rep"
+    else
+      row "Launcher pega ($1)" "❌ («${got:0:40}»)" "$rep"
+    fi
+  else
+    row "Launcher pega ($1)" "❌" "el launcher no apareció con foco (frente: $(frontmost)); $(tail -1 "$LOG")"
+  fi
+}
+# Tras comprobar el clipboard: el texto del campo enfocado, copiado a mano.
+field_text() { select_all; sleep 0.2; osa 'tell application "System Events" to keystroke "c" using command down'; sleep 0.3; pbpaste; }
+
+say "Launcher → «mayus» en TextEdit (AX)"
+new_doc "hola zapdos"; clip_set; clip_fingerprint > "$OUT/clip-antes.txt"
+launch_and_paste TextEdit ax doc_text
+close_doc
+# Chrome expone aquí la selección por AX (sondeado el 2026-11-07); VS Code no, así que
+# ejerce la copia simulada: ocultar la ventana, ⌘C en el destino y restaurar el clipboard.
+say "Launcher → «mayus» en Chrome"
+chrome_page; clip_set; clip_fingerprint > "$OUT/clip-antes.txt"
+launch_and_paste Chrome "" field_text
+chrome_close
+say "Launcher → «mayus» en VS Code (copia simulada)"
+printf 'hola zapdos' > "$OUT/vscode.txt"
+open -a "Visual Studio Code" "$PWD/$OUT/vscode.txt"; wait_front "$VSCODE" 30 || true; sleep 2; select_all; sleep 0.2
+clip_set; clip_fingerprint > "$OUT/clip-antes.txt"
+launch_and_paste "VS Code" copia_simulada field_text
+# Deshacer el pegado deja el archivo sin cambios: ⌘W lo cierra sin preguntar.
+osa 'tell application "System Events" to keystroke "z" using command down' >/dev/null; sleep 0.3
+osa 'tell application "System Events" to keystroke "w" using command down' >/dev/null
+[[ "$vscode_running" == true ]] || osa 'tell application "Visual Studio Code" to quit' >/dev/null || true
+
+say "Launcher → «mayus» sin texto seleccionado"
+new_doc ""
+ready=$(count "resultado listo"); reports=$(count "^zapdos: app=")
+launcher
+if wait_key 3; then
+  pick mayus
+  wait_count "^zapdos: app=" $((reports + 1)) 10 || true
+  rep=$(last_report)
+  if [[ "$rep" == *"resultado=Empty(Selection)"* && "$rep" != *llm_ms=* && "$(count "resultado listo")" == "$ready" ]]; then
+    row "Sin selección avisa" "✅" "$rep"
+  else
+    row "Sin selección avisa" "❌" "$rep"
+  fi
+else
+  row "Sin selección avisa" "❌" "el launcher no apareció con foco; $(tail -1 "$LOG")"
+fi
+close_doc
 
 # 7. ⌘K → Copy Response.
 say "⌘K → Copy Response"

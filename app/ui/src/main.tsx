@@ -144,6 +144,10 @@ function Root() {
     });
     return () => void unlisten.then((f) => f());
   }, []);
+  // El campo del launcher, ya oculto, no debe quedarse con las teclas de la vista de resultado.
+  useEffect(() => {
+    if (view === "result") (document.activeElement as HTMLElement | null)?.blur();
+  }, [view]);
   const onLaunch = useCallback((r: boolean) => {
     launched.current = true;
     setReview(r);

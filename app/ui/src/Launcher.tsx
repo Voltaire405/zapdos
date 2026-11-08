@@ -3,25 +3,25 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { initial, onKey, typed, type Row, type State } from "./keys";
 
-type Opened = { source: string; preview: string; rows: Row[] };
-
 /** Búsqueda de comandos. `onOpen` avisa a la raíz; `onLaunch` pasa a la vista de resultado. */
 export function Launcher({ onOpen, onLaunch }: { onOpen: () => void; onLaunch: (review: boolean) => void }) {
-  const [opened, setOpened] = useState<Opened>({ source: "", preview: "", rows: [] });
   const [rows, setRows] = useState<Row[]>([]);
   const [state, setState] = useState<State>(initial);
+  const [opens, setOpens] = useState(0);
   const input = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    const unlisten = listen<Opened>("launcher://open", (e) => {
-      setOpened(e.payload);
-      setRows(e.payload.rows);
+    const unlisten = listen<Row[]>("launcher://open", (e) => {
+      setRows(e.payload);
       setState(initial);
       onOpen();
-      input.current?.focus();
+      setOpens((n) => n + 1);
     });
     return () => void unlisten.then((f) => f());
   }, [onOpen]);
+  // Tras el render: viniendo de la vista de resultado, el campo aún estaba oculto y no
+  // podía recibir el foco.
+  useEffect(() => input.current?.focus(), [opens]);
 
   const change = (s: State) => {
     if (s.query !== state.query) invoke<Row[]>("search", { query: s.query }).then(setRows);
@@ -70,19 +70,17 @@ export function Launcher({ onOpen, onLaunch }: { onOpen: () => void; onLaunch: (
         onChange={(e) => change(typed(state, e.target.value))}
         onKeyDown={keyDown}
       />
-      <div className="context">
-        <strong>{opened.source}</strong> {opened.preview}
-      </div>
+      {/* Qué leerá el comando resaltado: abrir no lee nada. */}
+      <div className="context">{rows[state.selected]?.uses}</div>
       <ul className="rows">
         {rows.map((r, i) => (
           <li
             key={r.id}
-            className={(i === state.selected ? "selected " : "") + (r.state === "disabled" ? "disabled" : "")}
+            className={i === state.selected ? "selected" : ""}
             onMouseMove={() => i !== state.selected && setState({ ...state, selected: i })}
           >
             <span className="icon">{r.title.charAt(0).toUpperCase()}</span>
             <span className="title">{r.title}</span>
-            {r.state === "disabled" && <span className="meta">requiere selección</span>}
             {r.hotkey && <kbd>{r.hotkey}</kbd>}
             {r.model && (
               <span className="meta">

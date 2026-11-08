@@ -1,5 +1,6 @@
-//! Launcher (ticket 10): su atajo captura el destino, muestra la búsqueda y el comando
-//! elegido sigue en la misma ventana como vista de resultado.
+//! Launcher (tickets 10 y 02): su atajo solo consulta el destino y muestra la búsqueda; el
+//! comando elegido lee lo que piden sus marcadores y sigue en la misma ventana como vista
+//! de resultado.
 
 use super::{
     WindowUi, config_path, current_config, hide, llm_for, notify, on_press, present, reopen,
@@ -12,11 +13,12 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::Shortcut;
-use zapdos_core::config::{Config, Inputs, Marker};
+use zapdos_core::config::{Config, Marker};
 use zapdos_core::in_flight::Ticket;
+use zapdos_core::invocation::{FOCUS_POLL, FOCUS_TIMEOUT};
 use zapdos_core::invocation::{Launch, Outcome};
-use zapdos_core::launcher::{Recents, RowState, context, fixed_row_matches, rank, row_state};
-use zapdos_platform::macos::{app_name, ports};
+use zapdos_core::launcher::{Recents, RowState, fixed_row_matches, rank, row_state, uses};
+use zapdos_platform::macos::ports;
 
 /// La fila fija «Ajustes»: Enter la abre como ⌘, (`SETTINGS_ROW` en `keys.ts`).
 const SETTINGS_ROW: &str = "zapdos:ajustes";
@@ -29,7 +31,6 @@ pub struct Picking(Mutex<Option<Picker>>);
 
 struct Picker {
     config: Arc<Config>,
-    inputs: Inputs,
     recents: Recents,
     choice: mpsc::Sender<Option<(String, Option<String>)>>,
 }
@@ -45,13 +46,8 @@ pub struct Row {
     state: RowState,
     /// Acepta argumento: Tab abre el campo.
     argument: bool,
-}
-
-#[derive(Clone, Serialize)]
-struct Opened {
-    source: String,
-    preview: String,
-    rows: Vec<Row>,
+    /// Qué leerá al ejecutarse («Usa: selección»); vacío si nada.
+    uses: String,
 }
 
 /// Registra el atajo de `[launcher]` (`hotkey_macos` manda sobre `hotkey`).
@@ -99,8 +95,8 @@ fn start(app: &AppHandle, config: Arc<Config>, pressed: Instant) {
 
 fn pick_and_run(app: &AppHandle, config: Arc<Config>, ticket: Ticket, pressed: Instant) {
     let ports = ports();
-    // ponytail: el launcher aún lee todo al abrir; el ticket 02 lo pasa a «al ejecutar».
-    let launch = match Launch::begin(&ports, &[Marker::Selection, Marker::Clipboard]) {
+    // Solo el destino y las protecciones: ni selección, ni clipboard, ni ⌘C al abrir.
+    let launch = match Launch::begin(&ports, &[]) {
         Ok(launch) => launch,
         Err(r) => {
             eprintln!("zapdos: launcher sin destino: {r}");
@@ -114,34 +110,21 @@ fn pick_and_run(app: &AppHandle, config: Arc<Config>, ticket: Ticket, pressed: I
     let recents = recents_path(app)
         .and_then(|p| std::fs::read_to_string(p).ok())
         .map_or_else(Recents::default, |s| Recents::parse(&s));
-    let destination = launch.destination();
-    let name = app_name(destination)
-        .or_else(|| destination.bundle_id.clone())
-        .unwrap_or_default();
-    let (source, preview) = context(&launch.inputs, &name);
     let (choice_tx, choice) = mpsc::channel();
     let picker = Picker {
         config: config.clone(),
-        inputs: launch.inputs.clone(),
         recents: recents.clone(),
         choice: choice_tx,
     };
     let rows = picker.rows("");
     *app.state::<Picking>().0.lock().unwrap() = Some(picker);
-    let _ = window.emit(
-        "launcher://open",
-        Opened {
-            source,
-            preview,
-            rows,
-        },
-    );
+    let _ = window.emit("launcher://open", rows);
     present(&window);
     eprintln!(
         "zapdos: launcher visible_ms={:.1}",
         pressed.elapsed().as_secs_f64() * 1e3
     );
-    // Cerrar sin elegir suelta `launch`: el guard restaura el clipboard.
+    // Cerrar sin elegir suelta `launch`, que no leyó nada.
     let Ok(Some((id, argument))) = choice.recv() else {
         return;
     };
@@ -156,7 +139,14 @@ fn pick_and_run(app: &AppHandle, config: Arc<Config>, ticket: Ticket, pressed: I
         recents.record(&id, now);
         let _ = std::fs::write(path, recents.to_json());
     }
-    // Con la ventana ya visible: si el llavero pregunta, el destino sigue capturado.
+    // Antes de leer la key: el diálogo del llavero nunca recibe el ⌘C simulado.
+    let launch = match launch.read(command, &mut || yield_keyboard(&window)) {
+        Ok(launch) => launch,
+        Err(r) => {
+            hide(app);
+            return report(app, &window, &r);
+        }
+    };
     let llm = match llm_for(app, command) {
         Ok(llm) => llm,
         Err(e) => {
@@ -181,6 +171,20 @@ fn pick_and_run(app: &AppHandle, config: Arc<Config>, ticket: Ticket, pressed: I
     report(app, &window, &r);
 }
 
+/// Antes de la copia simulada: oculta el panel y espera (hasta `FOCUS_TIMEOUT`) a que deje
+/// de ser la ventana clave, para que el ⌘C llegue al destino. `false` si no lo deja.
+fn yield_keyboard(window: &tauri::WebviewWindow) -> bool {
+    hide(window.app_handle());
+    let t = Instant::now();
+    while window.is_focused().unwrap_or(false) {
+        if t.elapsed() >= FOCUS_TIMEOUT {
+            return false;
+        }
+        std::thread::sleep(FOCUS_POLL);
+    }
+    true
+}
+
 /// `recents.json` junto a `commands.toml` (en macOS, la misma carpeta que los datos).
 fn recents_path(app: &AppHandle) -> Option<PathBuf> {
     Some(config_path(app)?.with_file_name("recents.json"))
@@ -199,8 +203,9 @@ impl Picker {
                     hotkey: c.hotkey.as_deref().map(symbols),
                     provider: c.registry_model().provider.to_string(),
                     model: c.registry_model().id.to_string(),
-                    state: row_state(c, &self.inputs),
+                    state: row_state(c),
                     argument: c.markers().contains(&Marker::Argument),
+                    uses: uses(c),
                 }
             })
             .chain(fixed_row_matches(SETTINGS_TITLE, query).then(|| Row {
@@ -211,6 +216,7 @@ impl Picker {
                 model: String::new(),
                 state: RowState::Ready,
                 argument: false,
+                uses: String::new(),
             }))
             .collect()
     }

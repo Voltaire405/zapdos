@@ -8,7 +8,9 @@ export type Row = {
   hotkey: string | null;
   provider: string;
   model: string;
-  state: "ready" | "needs_argument" | "disabled";
+  state: "ready" | "needs_argument";
+  /** Qué leerá al ejecutarse («Usa: selección»); vacío si nada. */
+  uses: string;
   /** El comando acepta argumento: Tab abre el campo. */
   argument: boolean;
 };
