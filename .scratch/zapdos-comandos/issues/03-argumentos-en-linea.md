@@ -10,7 +10,7 @@ El atajo propio de un comando con argumentos abre el launcher con ese comando re
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] El parser de marcadores devuelve los argumentos con nombre, en orden y sin repetir. Los marcadores no admitidos (`{snippet}`, `{browser-tab}`) quedan como texto literal y se reportan.
 - [x] Test con puertos falsos: los valores de los argumentos sustituyen a sus marcadores. Un argumento vacío sin `default` impide el envío.
