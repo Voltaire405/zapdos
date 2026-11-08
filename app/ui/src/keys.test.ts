@@ -1,7 +1,7 @@
 // Teclado del launcher: `pnpm test` (node --test, sin dependencias).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { SETTINGS_ROW, initial, onKey, opened, typed, type Row } from "./keys.ts";
+import { IMPORT_ROW, SETTINGS_ROW, initial, onKey, opened, typed, type Row } from "./keys.ts";
 
 const row = (id: string, args: Row["arguments"] = []): Row => ({
   id,
@@ -116,6 +116,12 @@ test("Esc sale del campo, luego borra la búsqueda y, vacía, cierra", () => {
 test("⌘, abre Ajustes y escribir reinicia la selección", () => {
   assert.deepEqual(onKey(initial, rows, key(",", { meta: true })).effect, { type: "settings" });
   assert.equal(typed({ ...initial, selected: 2 }, "t").selected, 0);
+});
+
+test("Enter sobre la fila «Importar comandos» importa en vez de ejecutar", () => {
+  const withImport = [...rows, row(IMPORT_ROW)];
+  const s = { ...initial, selected: 3 };
+  assert.deepEqual(onKey(s, withImport, key("Enter")).effect, { type: "import" });
 });
 
 test("Enter sobre la fila «Ajustes» abre Ajustes en vez de ejecutar", () => {

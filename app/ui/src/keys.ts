@@ -34,10 +34,13 @@ export type Effect =
   | { type: "launch"; id: string; arguments: Record<string, string>; review: boolean }
   | { type: "close" }
   | { type: "settings" }
+  | { type: "import" }
   | null;
 
 /** Id de la fila fija «Ajustes» (`launcher::SETTINGS_ROW` en Rust). */
 export const SETTINGS_ROW = "zapdos:ajustes";
+/** Id de la fila fija «Importar comandos» (`import::IMPORT_ROW` en Rust). */
+export const IMPORT_ROW = "zapdos:importar";
 
 export const initial: State = { query: "", selected: 0, field: null, values: [], marked: [] };
 
@@ -82,6 +85,7 @@ export function onKey(s: State, rows: Row[], k: Key): { state: State; effect: Ef
     return done({ ...s, field: next < 0 ? null : next });
   }
   if (k.key === "Enter" && row?.id === SETTINGS_ROW) return done(s, { type: "settings" });
+  if (k.key === "Enter" && row?.id === IMPORT_ROW) return done(s, { type: "import" });
   if (k.key === "Enter" && row) {
     const value = (i: number) => s.values[i] ?? "";
     const marked = args.flatMap((a, i) => (!value(i) && a.default === null ? [i] : []));
