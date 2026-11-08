@@ -29,6 +29,7 @@ export function Chat({ active, review, draft }: { active: boolean; review: boole
   const [popup, setPopup] = useState<{ kind: PopupKind; query: string; at: number } | null>(null);
   const [sendError, setSendError] = useState("");
   const input = useRef<HTMLInputElement>(null);
+  const lastSpark = useRef(0);
   const list = useRef<HTMLDivElement>(null);
   const live = useRef({ chat, value, popup, active, review });
   live.current = { chat, value, popup, active, review };
@@ -226,7 +227,14 @@ export function Chat({ active, review, draft }: { active: boolean; review: boole
             spellCheck={false}
             placeholder={chat.streaming ? "Generando…" : "Pregunta lo que quieras…"}
             value={value}
-            onChange={(e) => setValue(e.target.value)}
+            onChange={(e) => {
+              setValue(e.target.value);
+              const now = performance.now();
+              if ((e.nativeEvent as InputEvent).inputType?.startsWith("insert") && now - lastSpark.current > 40) {
+                lastSpark.current = now;
+                spark(e.target);
+              }
+            }}
           />
           {/* Enviar es un botón dentro del campo; clic = Enter, por el mismo camino del teclado. */}
           {hint === "Enviar" ? (
@@ -258,4 +266,25 @@ export function Chat({ active, review, draft }: { active: boolean; review: boole
       </div>
     </main>
   );
+}
+
+const measure = document.createElement("canvas").getContext("2d");
+
+/** Una chispa dorada del rayo en el cursor del campo, como al escribir en Zapdos Notes
+ * (`.cm-spark`, que respeta «reducir movimiento»). */
+function spark(input: HTMLInputElement) {
+  const box = input.parentElement;
+  if (!box || !measure) return;
+  measure.font = getComputedStyle(input).font;
+  const caret = measure.measureText(input.value.slice(0, input.selectionStart ?? input.value.length)).width;
+  const angle = -Math.PI / 2 + (Math.random() - 0.5);
+  const dist = 10 + Math.random() * 8;
+  const el = document.createElement("span");
+  el.className = "cm-spark";
+  el.style.left = `${input.offsetLeft + Math.min(caret - input.scrollLeft, input.clientWidth)}px`;
+  el.style.top = `${input.offsetTop + input.offsetHeight / 2}px`;
+  el.style.setProperty("--dx", `${Math.cos(angle) * dist}px`);
+  el.style.setProperty("--dy", `${Math.sin(angle) * dist}px`);
+  el.addEventListener("animationend", () => el.remove());
+  box.appendChild(el);
 }
