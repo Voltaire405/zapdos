@@ -302,12 +302,23 @@ impl Config {
             None => default_model(),
         };
         let mut commands = HashSet::new();
+        // Dueño y atajo de los ya vistos, empezando por el launcher.
+        let mut hotkeys = vec![("Launcher".to_string(), config.launcher.effective_hotkey())];
         for c in &mut config.commands {
             if !commands.insert(c.id.get_ref()) {
                 return Err(err(
                     &c.id,
                     format!("comando `{}` duplicado", c.id.get_ref()),
                 ));
+            }
+            if let Some(h) = &c.hotkey {
+                if let Some((owner, _)) = hotkeys.iter().find(|(_, o)| same_hotkey(o, h)) {
+                    return Err(err(
+                        &c.id,
+                        format!("el atajo `{h}` de `{}` ya lo usa «{owner}»", c.id.get_ref()),
+                    ));
+                }
+                hotkeys.push((c.title.clone(), h));
             }
             c.registry_model = match &c.model {
                 Some(m) => models::find(m.get_ref()).ok_or_else(|| unknown(m))?,
@@ -938,7 +949,9 @@ mod tests {
         let c = Config::parse(&out).unwrap();
         let cmd = c.command("mejorar-redaccion").unwrap();
         assert_eq!(cmd.draft(), d);
-        let (out, id) = create_command(&out, &d).unwrap();
+        // Otro con el mismo nombre (sin el atajo, que ya está en uso).
+        let again = Draft { hotkey: None, ..d };
+        let (out, id) = create_command(&out, &again).unwrap();
         assert_eq!(id, "mejorar-redaccion-2");
         // El marcador que inserta el editor («Argument» del menú `{`) es un argumento.
         let (with_arg, _) =
@@ -1346,6 +1359,25 @@ prompt = "{clipboard}"
         let e = error(&VALID.replace("prompt = \"{clipboard}\"\n", ""));
         assert!(e.message.contains("prompt"), "{e}");
         assert_eq!(e.line, Some(20));
+    }
+
+    #[test]
+    fn un_atajo_repetido_es_un_error_con_la_linea_del_segundo_comando() {
+        let src = "[launcher]\nhotkey = \"Alt+Space\"\n\n\
+                   [[command]]\nid = \"a\"\ntitle = \"A\"\nhotkey = \"Ctrl+Alt+U\"\nprompt = \"x\"\n\n\
+                   [[command]]\nid = \"b\"\ntitle = \"B\"\nhotkey = \"Control+Option+KeyU\"\nprompt = \"x\"\n";
+        let e = error(src);
+        assert_eq!(e.line, Some(11));
+        assert_eq!(
+            e.message,
+            "el atajo `Control+Option+KeyU` de `b` ya lo usa «A»"
+        );
+        let launcher =
+            "[[command]]\nid = \"a\"\ntitle = \"A\"\nhotkey = \"Option+Space\"\nprompt = \"x\"\n";
+        assert_eq!(
+            error(launcher).message,
+            "el atajo `Option+Space` de `a` ya lo usa «Launcher»"
+        );
     }
 
     #[test]
