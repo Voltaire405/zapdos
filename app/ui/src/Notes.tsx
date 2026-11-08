@@ -99,6 +99,9 @@ export function Notes() {
 
   /** Muestra una nota: estado nuevo de CodeMirror (su deshacer es de esa nota). */
   const show = (o: Opened, remember = true) => {
+    const v0 = view.current;
+    // Reabrir la misma sin cambios en disco conserva el cursor y el deshacer.
+    if (v0 && o.id === noteRef.current?.id && o.text === v0.state.doc.toString()) return v0.focus();
     setNote(o);
     setText(o.text);
     setBaseline(words(o.text));
@@ -303,7 +306,10 @@ export function Notes() {
         return;
       }
       const meta = e.metaKey && !e.ctrlKey && !e.altKey;
+      // En teclados españoles los corchetes llevan ⌥: ⌘[ y ⌘] se aceptan con o sin ella.
+      const bracket = e.metaKey && !e.ctrlKey && !e.shiftKey && (e.key === "[" || e.key === "]" || e.code === "BracketLeft" || e.code === "BracketRight");
       const action = (() => {
+        if (bracket) return e.key === "[" || (e.key !== "]" && e.code === "BracketLeft") ? "back" : "forward";
         if (meta && !e.shiftKey) {
           const map: Record<string, string> = { n: "new", p: "browse", "[": "back", "]": "forward", "0": "zoom_reset", "=": "zoom_in", "+": "zoom_in", "-": "zoom_out", ",": "settings" };
           if (k === "k") return "toggle-actions";

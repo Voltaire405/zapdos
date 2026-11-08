@@ -664,11 +664,12 @@ mod app {
         ))
     }
 
-    /// Muestra un panel (la ventana main o Ajustes) como ventana clave sin activar Zapdos:
+    /// Muestra un panel (la ventana main, Ajustes o Notes) como ventana clave sin activar Zapdos:
     /// sin `app.show()` ni `set_focus()`, que piden activar la app (ADR-0001). La main va al
-    /// tercio superior; Ajustes, donde la deje macOS.
+    /// tercio superior; Ajustes y Notes, donde las deje macOS.
     pub fn present(window: &WebviewWindow) {
         let main = window.label() == "main";
+        let settings = window.label() == "settings";
         if main {
             // Un panel a la vez: al ocultarse la main, AppKit daría la ventana clave a Ajustes
             // y el ⌘C o ⌘V simulado iría a Ajustes en vez de al destino.
@@ -677,11 +678,13 @@ mod app {
             place_in_upper_third(window);
         }
         let _ = window.show();
-        if !main {
-            let _ = window.set_focus(); // Ajustes siempre al frente y con el teclado
+        // Ajustes siempre al frente y con el teclado. Notes no: activaría Zapdos y el atajo de
+        // un comando (`yield_focus`) ocultaría la app entera, Notes incluida, por debajo de `park`.
+        if settings {
+            let _ = window.set_focus();
         }
         if cfg!(debug_assertions) {
-            let name = if main { "ventana" } else { "ajustes" };
+            let name = if main { "ventana" } else { window.label() };
             let active = MacOs.capture().is_some_and(|d| is_own(&d));
             let key = window.is_focused().unwrap_or(false);
             eprintln!("zapdos: {name} key={key} app_activa={active}");

@@ -153,6 +153,9 @@ fn create(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .decorations(false)
         .resizable(true)
         .always_on_top(true)
+        // Oculta y sin foco hasta ser panel: si no, al crearse activaría Zapdos.
+        .visible(false)
+        .focused(false)
         .build()?;
     // SAFETY: hilo principal (`toggle`) y ventana recién creada.
     unsafe {
