@@ -1,29 +1,41 @@
 # Zapdos
 
-Utilidad residente de escritorio (macOS y Windows) que ejecuta comandos de IA sobre un texto capturado de la app activa y deja el resultado listo para pegarlo donde estaba el usuario.
+Utilidad residente de escritorio (macOS y Windows) que ejecuta comandos de IA sobre texto de la app activa y deja el resultado listo para pegarlo donde estaba el usuario.
 
 ## Language
 
 ### Comandos y configuración
 
 **Comando**:
-Una transformación de IA con nombre, definida en `commands.toml`: plantilla de prompt, fuentes de entrada, proveedor, modelo y acción primaria.
+Una transformación de IA con nombre: prompt con marcadores, modelo, esfuerzo de razonamiento y acción primaria. El usuario lo crea, edita, importa y exporta desde el launcher.
 _Avoid_: AI command, acción, extensión
 
 **Proveedor**:
-Un endpoint de LLM configurado (Anthropic o compatible con OpenAI) al que un comando envía su prompt.
-_Avoid_: backend, servicio, modelo
+El servicio que sirve los modelos del registro (hoy solo Anthropic). Está disponible cuando el usuario guarda su key en Ajustes.
+_Avoid_: backend, servicio
 
-**Fuente de entrada**:
-Origen del texto que alimenta un comando: selección, clipboard o argumento. Un comando lista varias en orden de respaldo.
-_Avoid_: input source, origen
+**Registro de modelos**:
+La lista fija de modelos que Zapdos ofrece, con las opciones que admite cada uno. Viene con cada versión de la app; el usuario no la amplía.
+_Avoid_: catálogo, lista de modelos, model list
+
+**Modelo predeterminado**:
+El modelo que usa un comando que no elige uno propio, fijado en Ajustes.
+_Avoid_: modelo por defecto, default model
+
+**Esfuerzo de razonamiento**:
+Cuánto razona el modelo antes de responder, elegido por comando entre los niveles que el registro admite para su modelo.
+_Avoid_: reasoning effort, creatividad, temperatura
+
+**Marcador**:
+Un hueco del prompt que se rellena al ejecutar el comando: `{selection}`, `{clipboard}` o `{argument}`. Si un marcador queda vacío, el comando no se envía.
+_Avoid_: placeholder, variable, fuente de entrada
 
 **Entrada**:
-El texto de la primera fuente de entrada de un comando que no está vacía.
+Los valores con que se rellenaron los marcadores de una invocación.
 _Avoid_: input, texto capturado
 
 **Argumento**:
-Texto que el usuario escribe en el launcher para un comando que lo acepta.
+Texto con nombre que el usuario escribe en el launcher para un comando cuyo prompt tiene un marcador `{argument}`. Un comando puede pedir varios.
 _Avoid_: parámetro, query
 
 **Acción primaria**:
@@ -45,7 +57,7 @@ El texto marcado en el destino en el momento de la captura.
 _Avoid_: texto seleccionado, highlight
 
 **Captura**:
-Leer la selección y el clipboard del destino antes de mostrar la ventana de Zapdos.
+Leer del destino la selección o el clipboard que piden los marcadores del comando elegido, al ejecutarlo.
 _Avoid_: lectura, grab
 
 **Estrategia de lectura**:
@@ -71,8 +83,12 @@ _Avoid_: reemplazar, inyectar, replace
 ### Superficies
 
 **Launcher**:
-Vista de búsqueda de la ventana de Zapdos para elegir un comando y, opcionalmente, escribir un argumento.
+Vista de búsqueda de la ventana de Zapdos para elegir un comando y escribir sus argumentos. Desde él también se crean, editan, importan y exportan comandos.
 _Avoid_: paleta de comandos, spotlight, buscador
+
+**Editor de comandos**:
+Vista del launcher con el formulario de un comando: nombre, prompt, modelo, esfuerzo de razonamiento, acción primaria y atajo.
+_Avoid_: formulario, create command
 
 **Vista de resultado**:
 Vista de la ventana de Zapdos que muestra el stream y el resultado, con Enter para la acción primaria y ⌘K para el menú de acciones.
