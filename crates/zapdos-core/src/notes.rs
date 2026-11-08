@@ -10,11 +10,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 /// Días que una nota borrada se puede restaurar antes de purgarse.
-pub const TRASH_DAYS: u64 = 30;
+const TRASH_DAYS: u64 = 30;
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 const INDEX: &str = "notes.json";
 const TRASH: &str = ".trash";
-pub const UNTITLED: &str = "Sin título";
+const UNTITLED: &str = "Sin título";
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Index {
@@ -83,7 +83,7 @@ impl Store {
     }
 
     fn trashed(&self, id: &str) -> io::Result<PathBuf> {
-        Ok(self.dir.join(TRASH).join(format!("{}.md", valid(id)?)))
+        Ok(self.dir.join(TRASH).join(self.path(id)?.file_name().expect("nombre de nota")))
     }
 
     /// Un `notes.json` ilegible se copia a `notes.json.corrupto` antes de que la próxima escritura
@@ -113,27 +113,29 @@ impl Store {
         Ok(out)
     }
 
-    /// Los `.md` de `dir` con su texto.
-    fn scan(dir: &Path) -> Vec<(String, String)> {
+    /// Los ids de los `.md` de `dir`.
+    fn ids(dir: &Path) -> Vec<String> {
         let Ok(entries) = std::fs::read_dir(dir) else {
             return vec![];
         };
-        entries
-            .flatten()
-            .filter_map(|e| {
-                let path = e.path();
-                let id = path.file_name()?.to_str()?.strip_suffix(".md")?.to_string();
-                valid(&id).ok()?;
-                Some((id, std::fs::read_to_string(&path).ok()?))
-            })
-            .collect()
+        let id = |e: std::fs::DirEntry| Some(e.file_name().to_str()?.strip_suffix(".md")?.to_string());
+        entries.flatten().filter_map(id).filter(|id| valid(id).is_ok()).collect()
     }
 
-    fn summary(id: String, text: &str, meta: &Meta, at: u64) -> Summary {
+    /// Los `.md` de `dir` con su texto.
+    fn scan(dir: &Path) -> Vec<(String, String)> {
+        let read = |id: String| {
+            let text = std::fs::read_to_string(dir.join(format!("{id}.md"))).ok()?;
+            Some((id, text))
+        };
+        Self::ids(dir).into_iter().filter_map(read).collect()
+    }
+
+    fn summary(id: String, text: &str, pinned: bool, at: u64) -> Summary {
         Summary {
             title: title(text),
             chars: text.chars().count(),
-            pinned: meta.pinned,
+            pinned,
             at,
             id,
         }
@@ -145,8 +147,8 @@ impl Store {
         let mut out: Vec<Summary> = Self::scan(&self.dir)
             .into_iter()
             .map(|(id, text)| {
-                let meta = index.notes.get(&id).cloned().unwrap_or_default();
-                Self::summary(id, &text, &meta, meta.opened)
+                let (pinned, opened) = index.notes.get(&id).map_or((false, 0), |m| (m.pinned, m.opened));
+                Self::summary(id, &text, pinned, opened)
             })
             .collect();
         out.sort_by(|a, b| (b.pinned, b.at, &b.id).cmp(&(a.pinned, a.at, &a.id)));
@@ -156,20 +158,24 @@ impl Store {
     /// Las borradas, la última primero. Purga las de más de `TRASH_DAYS`.
     pub fn trash(&self, now: u64) -> io::Result<Vec<Summary>> {
         let mut index = self.index();
+        let mut changed = false;
         let mut out = vec![];
         for (id, text) in Self::scan(&self.dir.join(TRASH)) {
             // Sin fecha (índice perdido o archivo movido a mano): los días cuentan desde ahora.
             let meta = index.notes.entry(id.clone()).or_default();
-            let deleted = *meta.deleted.get_or_insert(now);
-            let meta = meta.clone();
+            changed |= meta.deleted.is_none();
+            let (deleted, pinned) = (*meta.deleted.get_or_insert(now), meta.pinned);
             if now.saturating_sub(deleted) > TRASH_DAYS * DAY_MS {
                 std::fs::remove_file(self.trashed(&id)?)?;
                 index.notes.remove(&id);
+                changed = true;
                 continue;
             }
-            out.push(Self::summary(id, &text, &meta, deleted));
+            out.push(Self::summary(id, &text, pinned, deleted));
         }
-        self.save_index(&index)?;
+        if changed {
+            self.save_index(&index)?;
+        }
         out.sort_by(|a, b| (b.at, &b.id).cmp(&(a.at, &a.id)));
         Ok(out)
     }
@@ -212,6 +218,10 @@ impl Store {
         write_atomic(&path, text.as_bytes())
     }
 
+    pub fn is_pinned(&self, id: &str) -> bool {
+        self.index().notes.get(id).is_some_and(|m| m.pinned)
+    }
+
     pub fn set_pinned(&self, id: &str, pinned: bool) -> io::Result<()> {
         valid(id)?;
         self.edit_index(|i| i.notes.entry(id.into()).or_default().pinned = pinned)
@@ -219,23 +229,33 @@ impl Store {
 
     /// Mueve la nota a la papelera.
     pub fn delete(&self, id: &str, now: u64) -> io::Result<()> {
-        let trash = self.trashed(id)?;
-        std::fs::create_dir_all(trash.parent().expect("papelera dentro de dir"))?;
-        std::fs::rename(self.path(id)?, trash)?;
-        self.edit_index(|i| {
-            i.notes.entry(id.into()).or_default().deleted = Some(now);
-            if i.current.as_deref() == Some(id) {
-                i.current = None;
-            }
-        })
+        self.delete_many(&[id.to_string()], now)
     }
 
     /// Todas a la papelera.
     pub fn delete_all(&self, now: u64) -> io::Result<()> {
-        for (id, _) in Self::scan(&self.dir) {
-            self.delete(&id, now)?;
-        }
-        Ok(())
+        self.delete_many(&Self::ids(&self.dir), now)
+    }
+
+    /// Mueve las notas a la papelera y anota cuándo con una sola escritura del índice.
+    fn delete_many(&self, ids: &[String], now: u64) -> io::Result<()> {
+        std::fs::create_dir_all(self.dir.join(TRASH))?;
+        let mut moved = vec![];
+        let result = ids.iter().try_for_each(|id| {
+            std::fs::rename(self.path(id)?, self.trashed(id)?)?;
+            moved.push(id);
+            Ok(())
+        });
+        // Lo ya movido queda anotado aunque una falle a mitad.
+        self.edit_index(|i| {
+            for id in moved {
+                i.notes.entry(id.clone()).or_default().deleted = Some(now);
+                if i.current.as_ref() == Some(id) {
+                    i.current = None;
+                }
+            }
+        })?;
+        result
     }
 
     /// Saca la nota de la papelera y la abre.
