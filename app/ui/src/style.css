@@ -590,22 +590,43 @@ pre {
   width: 120px;
   padding: 4px 8px;
 }
+/* Fuente del hueco {a|b}: control segmentado en píldora (chip con borde --line); la elegida se
+   rellena con --acrylic-selected y el foco del teclado dibuja el borde dorado. El radio nativo
+   se oculta pero sigue siendo el que recibe el foco y las flechas. */
 .query .sources {
   display: flex;
-  gap: 10px;
+  flex: none;
+  gap: 2px;
+  padding: 2px;
+  background: var(--chip);
+  border: 1px solid var(--line);
+  border-radius: 999px;
   font-size: 12px;
   color: var(--muted);
 }
+.query .sources:has(input:focus-visible) {
+  border-color: var(--accent);
+}
 .query .sources label {
-  display: flex;
-  align-items: center;
-  gap: 4px;
+  position: relative;
+  padding: 3px 10px;
+  border-radius: 999px;
   cursor: pointer;
   white-space: nowrap;
 }
+.query .sources label:hover {
+  color: var(--fg);
+}
+.query .sources label:has(input:checked) {
+  background: var(--acrylic-selected);
+  color: var(--fg);
+}
 .query .sources input {
-  accent-color: var(--accent);
+  position: absolute;
+  opacity: 0;
+  inset: 0;
   margin: 0;
+  pointer-events: none;
 }
 .query .argument.marked {
   border-color: var(--error);
