@@ -1,11 +1,10 @@
 // Teclado del launcher: `pnpm test` (node --test, sin dependencias).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { COMMAND_ACTIONS, initial, onKey, typed, type Row } from "./keys.ts";
+import { COMMAND_ACTIONS, CREATE_ROW, SETTINGS_ROW, initial, onKey, typed, type Row } from "./keys.ts";
 
-const row = (id: string, state: Row["state"], argument = false, kind: Row["kind"] = "command"): Row => ({
+const row = (id: string, state: Row["state"], argument = false): Row => ({
   id,
-  kind,
   title: id,
   hotkey: null,
   provider: "p",
@@ -83,7 +82,7 @@ test("⌘, abre Ajustes y escribir reinicia la selección", () => {
   assert.equal(typed({ ...initial, selected: 2 }, "t").selected, 0);
 });
 
-const create = row("create", "ready", false, "create");
+const create = { ...row(CREATE_ROW, "ready"), model: "", provider: "" };
 
 test("Enter sobre «Crear comando» abre el editor vacío", () => {
   assert.deepEqual(onKey({ ...initial, selected: 3 }, [...rows, create], key("Enter")).effect, {
@@ -114,4 +113,10 @@ test("⌘K no abre menú sobre una fila fija ni escribiendo el argumento", () =>
   assert.equal(onKey({ ...initial, selected: 3 }, [...rows, create], key("k", { meta: true })).state.menu, null);
   const arg = { ...initial, selected: 1, argumentFor: "ask" };
   assert.equal(onKey(arg, rows, key("k", { meta: true })).state.menu, null);
+});
+
+test("Enter sobre la fila «Ajustes» abre Ajustes en vez de ejecutar", () => {
+  const withSettings = [...rows, row(SETTINGS_ROW, "ready")];
+  const s = { ...initial, selected: 3 };
+  assert.deepEqual(onKey(s, withSettings, key("Enter")).effect, { type: "settings" });
 });

@@ -43,6 +43,14 @@ pub fn save_key(id: &str, key: &str) -> Result<(), String> {
         .map_err(|e| format!("no se pudo guardar en el llavero: {e}"))
 }
 
+/// Borra la key del proveedor `id`; si no había, no es un error.
+pub fn delete_key(id: &str) -> Result<(), String> {
+    match keyring::Entry::new(SERVICE, &account(id)).and_then(|e| e.delete_credential()) {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(e) => Err(format!("no se pudo borrar del llavero: {e}")),
+    }
+}
+
 /// Si hay key en el llavero, sin leer su valor: la búsqueda solo carga atributos, así no
 /// abre el diálogo del llavero para las keys guardadas con `security`.
 pub fn has_key(id: &str) -> bool {

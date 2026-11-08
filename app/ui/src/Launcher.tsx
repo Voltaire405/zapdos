@@ -55,6 +55,19 @@ export function Launcher({
     }
   };
 
+  // Solo en depuración (e2e): `zapdos --launcher-key=<tecla>` entra por el mismo camino que el
+  // teclado, porque las teclas de System Events no llegan al campo del panel.
+  const keyDownRef = useRef(keyDown);
+  keyDownRef.current = keyDown;
+  useEffect(() => {
+    const unlisten = listen<string>("debug://launcher-key", ({ payload }) => {
+      const meta = payload.startsWith("Meta+");
+      const key = meta ? payload.slice(5) : payload;
+      keyDownRef.current({ key, metaKey: meta, ctrlKey: false, preventDefault: () => {} } as KeyboardEvent);
+    });
+    return () => void unlisten.then((f) => f());
+  }, []);
+
   const arg = rows.find((r) => r.id === state.argumentFor);
   return (
     <main>
@@ -80,7 +93,7 @@ export function Launcher({
             <span className="icon">{r.title.charAt(0).toUpperCase()}</span>
             <span className="title">{r.title}</span>
             {r.hotkey && <kbd>{r.hotkey}</kbd>}
-            {r.kind === "command" && (
+            {r.model && (
               <span className="meta">
                 {r.provider}/{r.model}
               </span>

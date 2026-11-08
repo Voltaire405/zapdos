@@ -53,9 +53,8 @@ pub fn rank(commands: &[Command], query: &str, recents: &Recents) -> Vec<usize> 
     scored.into_iter().map(|(_, i)| i).collect()
 }
 
-/// Si una fila fija del launcher («Crear comando») coincide con `query`, con el mismo fuzzy
-/// que los comandos. Con la búsqueda vacía, siempre.
-pub fn matches(title: &str, query: &str) -> bool {
+/// Si una fila fija del launcher («Ajustes»…) aparece para `query`, con el fuzzy de `rank`.
+pub fn fixed_row_matches(title: &str, query: &str) -> bool {
     score(&fold(title), &fold(query.trim())).is_some()
 }
 
@@ -173,6 +172,14 @@ mod tests {
     }
 
     #[test]
+    fn una_fila_fija_se_busca_con_el_mismo_fuzzy_que_los_comandos() {
+        assert!(fixed_row_matches("Ajustes", ""));
+        assert!(fixed_row_matches("Ajustes", "aju"));
+        assert!(fixed_row_matches("Ajustes", "AJS"));
+        assert!(!fixed_row_matches("Ajustes", "traducir"));
+    }
+
+    #[test]
     fn con_la_busqueda_vacia_los_recientes_van_primero_y_desempatan_las_coincidencias() {
         let c = config(&[
             ("fix", "Corregir", ""),
@@ -198,15 +205,6 @@ mod tests {
             ids(&c, rank(&c.commands, "", &reloaded)),
             ["translate", "fix", "tone"]
         );
-    }
-
-    #[test]
-    fn las_filas_fijas_se_buscan_con_el_mismo_fuzzy() {
-        assert!(matches("Crear comando", ""));
-        assert!(matches("Crear comando", "crea"));
-        assert!(matches("Crear comando", "comando"));
-        assert!(matches("Crear comando", "crcm"));
-        assert!(!matches("Crear comando", "traducir"));
     }
 
     fn with_prompt(prompt: &str) -> Config {

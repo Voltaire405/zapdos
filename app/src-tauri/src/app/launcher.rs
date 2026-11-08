@@ -17,8 +17,15 @@ use zapdos_core::config::{Config, Marker};
 use zapdos_core::in_flight::Ticket;
 use zapdos_core::invocation::{FOCUS_POLL, FOCUS_TIMEOUT};
 use zapdos_core::invocation::{Launch, Outcome};
-use zapdos_core::launcher::{Recents, RowState, matches, rank, row_state, uses};
+use zapdos_core::launcher::{Recents, RowState, fixed_row_matches, rank, row_state, uses};
 use zapdos_platform::macos::ports;
+
+/// La fila fija «Ajustes»: Enter la abre como ⌘, (`SETTINGS_ROW` en `keys.ts`).
+const SETTINGS_ROW: &str = "zapdos:ajustes";
+const SETTINGS_TITLE: &str = "Ajustes";
+/// La fila fija «Crear comando»: abre el editor vacío (`CREATE_ROW` en `keys.ts`).
+const CREATE_ROW: &str = "zapdos:crear";
+const CREATE_TITLE: &str = "Crear comando";
 
 /// El launcher abierto: lo que necesita la búsqueda y el canal por el que llega la elección
 /// (`None` = cerrar sin ejecutar).
@@ -34,8 +41,6 @@ struct Picker {
 #[derive(Clone, Serialize)]
 pub struct Row {
     id: String,
-    /// `command`, o una fila fija (`create`: «Crear comando»).
-    kind: &'static str,
     title: String,
     /// Atajo con los símbolos de macOS (`⌃⌥U`).
     hotkey: Option<String>,
@@ -195,10 +200,9 @@ fn recents_path(app: &AppHandle) -> Option<PathBuf> {
 impl Picker {
     fn rows(&self, query: &str) -> Vec<Row> {
         let commands = &self.config.commands;
-        let fixed = (matches(CREATE, query)).then(|| Row {
-            id: "create".into(),
-            kind: "create",
-            title: CREATE.into(),
+        let create = fixed_row_matches(CREATE_TITLE, query).then(|| Row {
+            id: CREATE_ROW.into(),
+            title: CREATE_TITLE.into(),
             hotkey: None,
             provider: String::new(),
             model: String::new(),
@@ -212,7 +216,6 @@ impl Picker {
                 let c = &commands[i];
                 Row {
                     id: c.id.get_ref().clone(),
-                    kind: "command",
                     title: c.title.clone(),
                     hotkey: c.hotkey.as_deref().map(symbols),
                     provider: c.registry_model().provider.to_string(),
@@ -222,13 +225,20 @@ impl Picker {
                     uses: uses(c),
                 }
             })
-            .chain(fixed)
+            .chain(create)
+            .chain(fixed_row_matches(SETTINGS_TITLE, query).then(|| Row {
+                id: SETTINGS_ROW.into(),
+                title: SETTINGS_TITLE.into(),
+                hotkey: Some("⌘,".into()),
+                provider: String::new(),
+                model: String::new(),
+                state: RowState::Ready,
+                argument: false,
+                uses: String::new(),
+            }))
             .collect()
     }
 }
-
-/// La fila fija que abre el editor de comandos vacío.
-const CREATE: &str = "Crear comando";
 
 /// El editor de comandos ocupa la ventana: el launcher deja de elegir, sin ocultarla, para
 /// que la Invocación deje de estar en vuelo y los atajos de comando sigan funcionando.

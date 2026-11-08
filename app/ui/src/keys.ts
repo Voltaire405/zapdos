@@ -3,8 +3,6 @@
 /** Una fila tal como la envía Rust (`launcher::Row`). */
 export type Row = {
   id: string;
-  /** `command`, o una fila fija del launcher (`create`: «Crear comando»). */
-  kind: "command" | "create";
   title: string;
   /** Con los símbolos de macOS («⌃⌥U»). */
   hotkey: string | null;
@@ -40,6 +38,11 @@ export type Effect =
   | { type: "edit"; id: string | null }
   | null;
 
+/** Id de la fila fija «Ajustes» (`launcher::SETTINGS_ROW` en Rust). */
+export const SETTINGS_ROW = "zapdos:ajustes";
+/** Id de la fila fija «Crear comando» (`launcher::CREATE_ROW` en Rust). */
+export const CREATE_ROW = "zapdos:crear";
+
 export const initial: State = { query: "", selected: 0, argumentFor: null, argument: "", menu: null };
 
 /** El texto del campo: la búsqueda o, tras Tab, el argumento. */
@@ -62,7 +65,7 @@ export function onKey(s: State, rows: Row[], k: Key): { state: State; effect: Ef
     if (k.key === "Enter") return done(closed, { type: COMMAND_ACTIONS[s.menu].id, id: row.id });
     return done(s);
   }
-  if (cmdK) return done(row?.kind === "command" && !s.argumentFor ? { ...s, menu: 0 } : s);
+  if (cmdK) return done(row?.model && !s.argumentFor ? { ...s, menu: 0 } : s);
   if (k.key === "ArrowDown" || (k.ctrl && k.key === "n")) {
     return done({ ...s, selected: Math.min(s.selected + 1, rows.length - 1) });
   }
@@ -77,7 +80,8 @@ export function onKey(s: State, rows: Row[], k: Key): { state: State; effect: Ef
   }
   if (k.key === "Tab") return row?.argument && !s.argumentFor ? withArgument(row) : done(s);
   if (k.key === "Enter") {
-    if (row?.kind === "create" && !s.argumentFor) return done(s, { type: "edit", id: null });
+    if (row?.id === CREATE_ROW && !s.argumentFor) return done(s, { type: "edit", id: null });
+    if (row?.id === SETTINGS_ROW && !s.argumentFor) return done(s, { type: "settings" });
     if (s.argumentFor) {
       return done(s, { type: "launch", id: s.argumentFor, argument: s.argument, review: k.meta });
     }
