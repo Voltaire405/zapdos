@@ -20,6 +20,7 @@ mod app {
     }
 
     mod editor;
+    mod export;
     mod import;
     mod launcher;
     mod recorder;
@@ -149,6 +150,8 @@ mod app {
     /// - `--editor=<new|id>:<json>` guarda un comando como ⌘Enter en el editor.
     /// - `--importar=<ruta>` importa ese JSON de Raycast sin panel ni diálogos; cada conflicto
     ///   se resuelve con `--conflicto=<reemplazar|ambos|omitir>` (por defecto, omitir).
+    /// - `--exportar=<ruta>` exporta todos los comandos a esa ruta sin panel ni alertas;
+    ///   con `--comando=<id>`, solo ese.
     /// - `--launcher-key=<tecla>` (`Enter`, `ArrowDown`, `Meta+,`…) llega al launcher como
     ///   del teclado: las teclas de System Events no alcanzan su campo.
     /// - `--editor-key=<tecla>` (`Meta+Enter`, `Escape`) llega igual al editor abierto, y
@@ -179,6 +182,9 @@ mod app {
             };
             let path = path.into();
             import::run(app, Some(import::Scripted { path, decision }));
+        } else if let Some(path) = flag("--exportar=") {
+            let id = flag("--comando=").map(str::to_string);
+            export::run(app, id, Some(path.into()));
         } else if let Some(key) = flag("--launcher-key=") {
             let _ = app.emit_to("main", "debug://launcher-key", key);
         } else if let Some(key) = flag("--editor-key=") {

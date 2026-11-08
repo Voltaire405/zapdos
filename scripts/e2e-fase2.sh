@@ -17,6 +17,7 @@
 #      el log rotativo no contiene los textos ni keys.
 #      Ticket 03: el atajo de un comando con dos argumentos abre el launcher con él
 #      resaltado y, con los valores, pega el resultado; sin uno de ellos no se envía.
+# Ticket 08: exportar todos y uno (gancho `--exportar`); los archivos se leen como JSON.
 # Ticket 05: crear un comando desde el editor (gancho `--editor`), verlo en el launcher y
 #   ejecutarlo; editarlo y usar su atajo sin reiniciar; con el toml inválido, guardar falla
 #   con la línea y no toca el archivo.
@@ -679,6 +680,30 @@ else
   row "Comando descarta el pendiente" "❌" "no hubo resultado; $(tail -1 "$LOG")"
 fi
 close_doc
+
+# Ticket 08: exportar todos y uno. El hook `--exportar=<ruta>` (con `--comando=<id>`)
+# sustituye al panel de guardar.
+export_json() { # ruta, patrón esperado en el log, --comando=<id>…
+  local n; n=$(count "^zapdos: exportación ")
+  "$APP/Contents/MacOS/zapdos" --exportar="$1" "${@:3}"
+  wait_count "^zapdos: exportación " $((n + 1)) 10 || true
+  grep '^zapdos: exportación ' "$LOG" | tail -1 | grep -q "$2"
+}
+json_titles() { python3 -c 'import json,sys; print("|".join(c["title"] for c in json.load(open(sys.argv[1]))))' "$1"; }
+say "Exportar todos y uno"
+rm -f "$OUT/exportados.json" "$OUT/uno.json"
+total=$(grep -c '^\[\[command\]\]' "$TOML")
+if export_json "$PWD/$OUT/exportados.json" "comandos=$total$" && [[ "$(json_titles "$OUT/exportados.json" | tr '|' '\n' | wc -l | tr -d ' ')" == "$total" ]]; then
+  row "Exportar todos" "✅" "$total comandos: $(json_titles "$OUT/exportados.json" | cut -c1-60)"
+else
+  row "Exportar todos" "❌" "$(grep '^zapdos: exportación ' "$LOG" | tail -1)"
+fi
+if export_json "$PWD/$OUT/uno.json" "comandos=1$" --comando=copiar \
+   && [[ "$(json_titles "$OUT/uno.json")" == "Mayúsculas al clipboard" ]] && grep -q '"output": "copy"' "$OUT/uno.json"; then
+  row "Exportar uno" "✅" "$(tr -d '\n' < "$OUT/uno.json" | cut -c1-80)"
+else
+  row "Exportar uno" "❌" "$(grep '^zapdos: exportación ' "$LOG" | tail -1)"
+fi
 
 # Ticket 05: crear, ejecutar y editar un comando, y guardar con el toml inválido. Guardar va
 # por el gancho `--editor=<new|id>:<json>`, el mismo camino que ⌘Enter en el editor (escribir

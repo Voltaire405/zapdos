@@ -36,6 +36,7 @@ export type State = {
 export const COMMAND_ACTIONS = [
   { id: "edit", label: "Editar" },
   { id: "duplicate", label: "Duplicar" },
+  { id: "export", label: "Exportar" },
   { id: "delete", label: "Eliminar" },
 ] as const;
 
@@ -52,6 +53,8 @@ export type Effect =
   /** Ya confirmado. */
   | { type: "delete"; id: string }
   | { type: "import" }
+  /** Guarda en un JSON ese comando; `id: null` = todos. */
+  | { type: "export"; id: string | null }
   | null;
 
 /** Id de la fila fija «Ajustes» (`launcher::SETTINGS_ROW` en Rust). */
@@ -60,6 +63,8 @@ export const SETTINGS_ROW = "zapdos:ajustes";
 export const CREATE_ROW = "zapdos:crear";
 /** Id de la fila fija «Importar comandos» (`import::IMPORT_ROW` en Rust). */
 export const IMPORT_ROW = "zapdos:importar";
+/** Id de la fila fija «Exportar comandos» (`export::EXPORT_ROW` en Rust). */
+export const EXPORT_ROW = "zapdos:exportar";
 
 export const initial: State = { query: "", selected: 0, field: null, values: [], marked: [], menu: null, confirm: null };
 
@@ -128,6 +133,7 @@ export function onKey(s: State, rows: Row[], k: Key): { state: State; effect: Ef
   if (k.key === "Enter" && row?.id === CREATE_ROW) return done(s, { type: "edit", id: null });
   if (k.key === "Enter" && row?.id === SETTINGS_ROW) return done(s, { type: "settings" });
   if (k.key === "Enter" && row?.id === IMPORT_ROW) return done(s, { type: "import" });
+  if (k.key === "Enter" && row?.id === EXPORT_ROW) return done(s, { type: "export", id: null });
   if (k.key === "Enter" && row) {
     const value = (i: number) => s.values[i] ?? "";
     const marked = args.flatMap((a, i) => (!value(i) && a.default === null ? [i] : []));
