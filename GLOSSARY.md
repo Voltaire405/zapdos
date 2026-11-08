@@ -85,7 +85,7 @@ La conversación con el modelo que muestra la vista de chat (Quick AI). Un coman
 _Avoid_: historial, sesión, conversación guardada
 
 **Pegar**:
-Devolver el foco al destino e insertar el resultado en su cursor, de modo que reemplaza la selección si sigue marcada. Después se restaura el clipboard del usuario.
+Devolver el foco (y el teclado) al destino e insertar el resultado o una entrada del **Historial del portapapeles** en su cursor, de modo que reemplaza la selección si sigue marcada. Después se restaura el clipboard del usuario, salvo al pegar desde el historial, donde lo pegado se queda en el clipboard. Si el destino está protegido o el teclado no vuelve, no se pega.
 _Avoid_: reemplazar, inyectar, replace
 
 ### Superficies
