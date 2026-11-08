@@ -2,7 +2,7 @@
 //! El spike de la Fase 0 pega sin preguntar con `Launch::replace_selection`.
 
 use crate::config::{Command, Inputs, Marker, Output};
-use crate::llm::{ChatRequest, LlmProvider};
+use crate::llm::{ChatRequest, LlmProvider, Message, Role};
 use crate::ports::*;
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
@@ -119,6 +119,15 @@ pub enum Action {
     /// La vista se reabrió sobre el resultado: el destino pasa a ser la app activa justo
     /// antes de reabrir. La Invocación sigue esperando otra acción.
     Retarget(Destination),
+    /// Chat: un mensaje del usuario; se contesta con todo el historial.
+    Send(String),
+    /// Chat: empezar otra conversación, sin historial ni entrada.
+    NewChat,
+    /// Chat: el modelo y el esfuerzo de los siguientes turnos (ya validados contra el registro).
+    Configure {
+        model: String,
+        effort: Option<String>,
+    },
 }
 
 /// La vista de resultado, vista desde la Invocación.
@@ -129,6 +138,13 @@ pub trait Ui {
     /// El resultado está completo: espera la acción del usuario.
     /// Si es `Primary` con pegado, la ventana ya debe estar oculta al volver.
     fn decide(&mut self) -> Action;
+    /// El historial cambió: con el mensaje del usuario al empezar un turno (la respuesta
+    /// viene en streaming) y completo al terminarlo.
+    fn messages(&mut self, _messages: &[Message]) {}
+    /// Un turno de chat falló: la conversación sigue abierta.
+    fn error(&mut self, _message: &str) {}
+    /// La entrada de la conversación (lo que copia «Copiar entrada»).
+    fn input(&mut self, _input: &str) {}
 }
 
 /// Registro de una ejecución del spike. Nunca contiene el texto.
@@ -492,7 +508,7 @@ impl<'a> Launch<'a> {
         } = self;
         inputs.arguments = arguments;
         let Captured {
-            mut destination,
+            destination,
             restore,
             ..
         } = captured;
@@ -515,59 +531,239 @@ impl<'a> Launch<'a> {
             true => prompt.clone(),
             false => values.join("\n\n"),
         };
-        let request = ChatRequest {
+        let session = Session {
             model: command.registry_model().id,
-            prompt: &prompt,
             effort: command.effort(),
+            strip_code_fence: command.strip_code_fence,
+            output: command.output,
         };
-        let mut text = stream(command, &request, llm, cancel, ui, &mut report);
+        let mut chat = Conversation::new(p, report, destination, &session, restore_delay);
+        chat.input = Some(input);
+        chat.converse(Some(prompt), llm, cancel, ui)
+    }
+
+    /// El chat de Quick AI: sin comando, con el historial de la conversación (vacío o
+    /// restaurado) y a la espera de lo que escriba el usuario. `input`: lo que copia «Copiar
+    /// entrada» (el de la Invocación que originó el chat).
+    pub fn chat(
+        self,
+        session: &Session,
+        history: Vec<Message>,
+        input: Option<String>,
+        llm: &dyn LlmProvider,
+        cancel: &AtomicBool,
+        restore_delay: Duration,
+        ui: &mut dyn Ui,
+    ) -> Report {
+        let Launch {
+            ports: p,
+            report,
+            captured,
+            ..
+        } = self;
+        let Captured {
+            destination,
+            restore,
+            ..
+        } = captured;
+        drop(restore);
+        let mut chat = Conversation::new(p, report, destination, session, restore_delay);
+        chat.history = history;
+        chat.input = input;
+        chat.open = true;
+        chat.converse(None, llm, cancel, ui)
+    }
+}
+
+/// Lo que fija una conversación: el modelo y cómo se trata su respuesta.
+pub struct Session<'a> {
+    pub model: &'a str,
+    pub effort: Option<&'a str>,
+    pub strip_code_fence: bool,
+    /// La acción primaria de Enter sobre la última respuesta.
+    pub output: Output,
+}
+
+/// Una conversación viva: el historial de turnos completos y la última entrada.
+struct Conversation<'a, 'p> {
+    p: &'a Ports<'p>,
+    session: &'a Session<'a>,
+    /// El modelo y el esfuerzo vigentes: los de `session` hasta que el usuario los cambia.
+    model: String,
+    effort: Option<String>,
+    report: Report,
+    destination: Destination,
+    restore_delay: Duration,
+    history: Vec<Message>,
+    /// Lo que copia `CopyInput`; `None` = nada que copiar.
+    input: Option<String>,
+    /// Un error del proveedor no la termina: el usuario puede reintentar o seguir escribiendo.
+    /// Una Invocación de comando solo se abre tras su primera respuesta.
+    open: bool,
+}
+
+impl<'a, 'p> Conversation<'a, 'p> {
+    fn new(
+        p: &'a Ports<'p>,
+        report: Report,
+        destination: Destination,
+        session: &'a Session<'a>,
+        restore_delay: Duration,
+    ) -> Self {
+        Conversation {
+            p,
+            session,
+            model: session.model.into(),
+            effort: session.effort.map(String::from),
+            report,
+            destination,
+            restore_delay,
+            history: vec![],
+            input: None,
+            open: false,
+        }
+    }
+
+    /// La última respuesta, si el historial termina en una.
+    fn last_response(&self) -> Option<String> {
+        let last = self.history.last()?;
+        (last.role == Role::Assistant).then(|| last.content.clone())
+    }
+
+    /// Un turno: `prompt` del usuario y la respuesta en streaming. `ui.messages` ve primero el
+    /// historial con el prompt y, ya contestado, el historial completo. `Err`: el desenlace; el
+    /// historial no cambia.
+    fn turn(
+        &mut self,
+        prompt: &str,
+        llm: &dyn LlmProvider,
+        cancel: &AtomicBool,
+        ui: &mut dyn Ui,
+    ) -> Result<String, Outcome> {
+        let mut shown = self.history.clone();
+        shown.push(Message::user(prompt));
+        ui.messages(&shown);
+        let request = ChatRequest {
+            model: &self.model,
+            history: &self.history,
+            prompt,
+            effort: self.effort.as_deref(),
+        };
+        let text = stream(self.session, &request, llm, cancel, ui, &mut self.report)?;
+        shown.push(Message::assistant(&text));
+        self.history = shown;
+        ui.messages(&self.history);
+        Ok(text)
+    }
+
+    /// El bucle de la Invocación: `first` es el prompt del comando (sin él, la conversación
+    /// espera al primer mensaje del usuario); después atiende las acciones de `ui.decide`.
+    fn converse(
+        mut self,
+        first: Option<String>,
+        llm: &dyn LlmProvider,
+        cancel: &AtomicBool,
+        ui: &mut dyn Ui,
+    ) -> Report {
+        let p = self.p;
+        if let Some(input) = &self.input {
+            ui.input(input);
+        }
+        let mut text = self.last_response();
+        let mut pending = first;
+        // El prompt del último turno si falló: `Retry` lo repite.
+        let mut failed: Option<String> = None;
         loop {
-            let text_ok = match &text {
-                Ok(t) => t,
-                Err(outcome) => {
-                    report.outcome = outcome.clone();
-                    return report;
+            if let Some(prompt) = pending.take() {
+                match self.turn(&prompt, llm, cancel, ui) {
+                    Ok(t) => {
+                        text = Some(t);
+                        failed = None;
+                        self.open = true;
+                    }
+                    Err(outcome) => {
+                        if !self.open || outcome == Outcome::Cancelled {
+                            self.report.outcome = outcome;
+                            return self.report;
+                        }
+                        if let Outcome::LlmFailed(e) = &outcome {
+                            ui.error(e);
+                        }
+                        failed = Some(prompt);
+                    }
                 }
-            };
+            }
             let action = ui.decide();
             if cancel.load(Ordering::Relaxed) {
-                report.outcome = Outcome::Cancelled;
-                return report;
+                self.report.outcome = Outcome::Cancelled;
+                return self.report;
             }
-            report.outcome = match action {
+            self.report.outcome = match action {
                 Action::Cancel => Outcome::Cancelled,
                 Action::Retarget(d) => {
-                    destination = d;
+                    self.destination = d;
+                    continue;
+                }
+                Action::Send(message) => {
+                    let message = message.trim();
+                    if !message.is_empty() {
+                        pending = Some(message.to_string());
+                    }
+                    continue;
+                }
+                Action::Configure { model, effort } => {
+                    (self.model, self.effort) = (model, effort);
+                    continue;
+                }
+                Action::NewChat => {
+                    self.history.clear();
+                    (text, failed, self.input) = (None, None, None);
+                    ui.messages(&[]);
                     continue;
                 }
                 Action::Retry => {
-                    text = stream(command, &request, llm, cancel, ui, &mut report);
+                    // Repite el último turno: el que falló o, si no, el contestado.
+                    pending = failed.take().or_else(|| {
+                        let answer = self.history.pop().filter(|m| m.role == Role::Assistant)?;
+                        let question = self.history.pop();
+                        text = None;
+                        question.map(|q| q.content).or_else(|| {
+                            self.history.push(answer);
+                            None
+                        })
+                    });
                     continue;
                 }
-                Action::CopyInput => copy(p, &input, Outcome::InputCopied),
-                Action::CopyResponse => copy(p, text_ok, Outcome::Copied),
-                Action::Primary if command.output == Output::Copy => {
-                    copy(p, text_ok, Outcome::Copied)
-                }
+                Action::CopyInput => match &self.input {
+                    Some(input) => copy(p, input, Outcome::InputCopied),
+                    None => continue,
+                },
+                Action::CopyResponse => match &text {
+                    Some(t) => copy(p, t, Outcome::Copied),
+                    None => continue,
+                },
                 Action::Primary | Action::Paste => {
+                    let Some(text_ok) = &text else { continue };
+                    if action == Action::Primary && self.session.output == Output::Copy {
+                        copy(p, text_ok, Outcome::Copied)
                     // El reabierto pudo apuntar a un diálogo, o el foco cayó en una contraseña.
-                    if protected(p, &destination) {
+                    } else if protected(p, &self.destination) {
                         Outcome::Protected
-                    } else if return_focus(p, &destination) {
+                    } else if return_focus(p, &self.destination) {
                         let mut restore = RestoreGuard {
                             clipboard: p.clipboard,
                             snapshot: Some(p.clipboard.snapshot()),
                             delay: Duration::ZERO,
                         };
-                        paste(p, &mut report, &mut restore, text_ok, restore_delay);
-                        return report;
+                        paste(p, &mut self.report, &mut restore, text_ok, self.restore_delay);
+                        return self.report;
                     } else {
                         // Nunca se pega en otra ventana.
                         copy(p, text_ok, Outcome::CopiedFocusLost)
                     }
                 }
             };
-            return report;
+            return self.report;
         }
     }
 }
@@ -575,7 +771,7 @@ impl<'a> Launch<'a> {
 /// Un stream: `ui.show`, los deltas a `ui` y el post-proceso. `Err` con el desenlace si
 /// falla, llega vacío o se canceló (la cancelación manda aunque el adapter haya terminado).
 fn stream(
-    command: &Command,
+    session: &Session,
     request: &ChatRequest,
     llm: &dyn LlmProvider,
     cancel: &AtomicBool,
@@ -589,7 +785,7 @@ fn stream(
     if cancel.load(Ordering::Relaxed) {
         return Err(Outcome::Cancelled);
     }
-    match result.map(|text| post_process(&text, command.strip_code_fence)) {
+    match result.map(|text| post_process(&text, session.strip_code_fence)) {
         Ok(text) if !text.is_empty() => Ok(text),
         Ok(_) => Err(Outcome::LlmFailed("respuesta vacía".into())),
         Err(e) => Err(Outcome::LlmFailed(e)),
@@ -891,6 +1087,8 @@ mod tests {
     struct FakeLlm {
         reply: Result<&'static str, &'static str>,
         prompts: RefCell<Vec<String>>,
+        /// El modelo y el esfuerzo de cada petición.
+        models: RefCell<Vec<(String, Option<String>)>>,
         /// El usuario cancela tras el primer delta; el fake no lo respeta y termina igual.
         cancel_mid_stream: bool,
     }
@@ -900,6 +1098,7 @@ mod tests {
             FakeLlm {
                 reply,
                 prompts: RefCell::new(vec![]),
+                models: RefCell::new(vec![]),
                 cancel_mid_stream: false,
             }
         }
@@ -913,6 +1112,8 @@ mod tests {
             on_delta: &mut dyn FnMut(&str),
         ) -> Result<String, String> {
             self.prompts.borrow_mut().push(request.prompt.to_string());
+            (self.models.borrow_mut())
+                .push((request.model.to_string(), request.effort.map(String::from)));
             let text = self.reply.map_err(String::from)?;
             let (a, b) = text.split_at(text.len() / 2);
             on_delta(a);
@@ -1776,5 +1977,193 @@ mod tests {
         let ((e, _), _) = pick_source(&f, &llm, "{clipboard|selection}", Some(&Marker::Selection));
         assert_eq!(e.outcome, Outcome::Empty(Marker::Selection));
         assert_eq!(llm.prompts.borrow().len(), 1, "no se llamó al proveedor");
+    }
+
+    /// El Ui de un chat: responde con `actions` y anota los historiales y errores.
+    struct ChatUi {
+        actions: Vec<Action>,
+        histories: Vec<Vec<(Role, String)>>,
+        errors: Vec<String>,
+    }
+
+    impl Ui for ChatUi {
+        fn show(&mut self) {}
+        fn delta(&mut self, _: &str) {}
+        fn decide(&mut self) -> Action {
+            match self.actions.is_empty() {
+                true => Action::Cancel,
+                false => self.actions.remove(0),
+            }
+        }
+        fn messages(&mut self, messages: &[Message]) {
+            self.histories
+                .push(messages.iter().map(|m| (m.role, m.content.clone())).collect());
+        }
+        fn error(&mut self, message: &str) {
+            self.errors.push(message.into());
+        }
+    }
+
+    /// Un chat de Quick AI: sin comando, con `history`, y `actions` del usuario.
+    fn chat_with(
+        f: &Fakes,
+        llm: &FakeLlm,
+        history: Vec<Message>,
+        actions: Vec<Action>,
+    ) -> (Report, ChatUi) {
+        let p = ports(f);
+        let launch = Launch::begin(&p, &[]).unwrap();
+        let session = Session {
+            model: "claude-haiku-5-5",
+            effort: None,
+            strip_code_fence: false,
+            output: Output::Paste,
+        };
+        let mut ui = ChatUi { actions, histories: vec![], errors: vec![] };
+        let r = launch.chat(
+            &session,
+            history,
+            None,
+            llm,
+            &AtomicBool::new(false),
+            Duration::ZERO,
+            &mut ui,
+        );
+        (r, ui)
+    }
+
+    #[test]
+    fn el_chat_sin_comando_espera_el_mensaje_y_lo_contesta_con_el_historial() {
+        let f = Fakes::with_selection(None);
+        let llm = FakeLlm::replying(Ok("Hola"));
+        let before = vec![Message::user("uno"), Message::assistant("dos")];
+        let (e, ui) = chat_with(&f, &llm, before, vec![Action::Send(" tres ".into())]);
+        assert_eq!(*llm.prompts.borrow(), ["tres"]);
+        // Primero el historial con la pregunta; luego, completo.
+        assert_eq!(ui.histories.len(), 2);
+        assert_eq!(ui.histories[1].last(), Some(&(Role::Assistant, "Hola".to_string())));
+        assert_eq!(ui.histories[1].len(), 4);
+        assert_eq!(e.outcome, Outcome::Cancelled);
+    }
+
+    #[test]
+    fn enter_sobre_un_chat_sin_respuesta_no_pega_nada() {
+        let f = Fakes::with_selection(None);
+        let llm = FakeLlm::replying(Ok("Hola"));
+        let (_, _) = chat_with(&f, &llm, vec![], vec![Action::Primary, Action::Paste]);
+        assert!(f.pasted.borrow().is_empty());
+        assert!(llm.prompts.borrow().is_empty());
+    }
+
+    #[test]
+    fn el_chat_pega_la_ultima_respuesta_tras_un_seguimiento() {
+        let f = Fakes::with_selection(None);
+        let llm = FakeLlm::replying(Ok("Hola"));
+        let (e, _) = chat_with(
+            &f,
+            &llm,
+            vec![],
+            vec![Action::Send("di hola".into()), Action::Primary],
+        );
+        assert_eq!(*f.pasted.borrow(), [Some("Hola".to_string())]);
+        assert_eq!(e.outcome, Outcome::Pasted);
+    }
+
+    #[test]
+    fn un_error_en_el_chat_no_lo_cierra_y_reintentar_repite_el_mensaje() {
+        let f = Fakes::with_selection(None);
+        let llm = FakeLlm::replying(Err("HTTP 500"));
+        let (e, ui) = chat_with(
+            &f,
+            &llm,
+            vec![],
+            vec![Action::Send("hola".into()), Action::Retry],
+        );
+        assert_eq!(*llm.prompts.borrow(), ["hola", "hola"]);
+        assert_eq!(ui.errors, ["HTTP 500", "HTTP 500"]);
+        assert_eq!(e.outcome, Outcome::Cancelled);
+    }
+
+    #[test]
+    fn reintentar_tras_una_respuesta_repite_la_pregunta_sin_duplicarla() {
+        let f = Fakes::with_selection(None);
+        let llm = FakeLlm::replying(Ok("Hola"));
+        let (_, ui) = chat_with(
+            &f,
+            &llm,
+            vec![],
+            vec![Action::Send("hola".into()), Action::Retry],
+        );
+        assert_eq!(*llm.prompts.borrow(), ["hola", "hola"]);
+        assert_eq!(ui.histories.last().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn cambiar_el_modelo_y_el_esfuerzo_vale_para_los_siguientes_turnos() {
+        let f = Fakes::with_selection(None);
+        let llm = FakeLlm::replying(Ok("Hola"));
+        let configure = |m: &str, e: Option<&str>| Action::Configure {
+            model: m.into(),
+            effort: e.map(String::from),
+        };
+        chat_with(
+            &f,
+            &llm,
+            vec![],
+            vec![
+                Action::Send("uno".into()),
+                configure("claude-opus-5-5", Some("high")),
+                Action::Send("dos".into()),
+                configure("claude-opus-5-5", None),
+                Action::Send("tres".into()),
+            ],
+        );
+        let models = llm.models.borrow();
+        let sent: Vec<_> = models.iter().map(|(m, e)| (m.as_str(), e.as_deref())).collect();
+        assert_eq!(
+            sent,
+            [
+                ("claude-haiku-5-5", None),
+                ("claude-opus-5-5", Some("high")),
+                ("claude-opus-5-5", None)
+            ]
+        );
+    }
+
+    #[test]
+    fn nuevo_chat_vacia_el_historial() {
+        let f = Fakes::with_selection(None);
+        let llm = FakeLlm::replying(Ok("Hola"));
+        let (_, ui) = chat_with(
+            &f,
+            &llm,
+            vec![Message::user("a"), Message::assistant("b")],
+            vec![Action::NewChat, Action::Send("c".into())],
+        );
+        assert_eq!(ui.histories[0], []);
+        assert_eq!(ui.histories.last().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn un_comando_acepta_un_seguimiento_con_su_historial() {
+        let f = Fakes::with_selection(Some("ola"));
+        let llm = FakeLlm::replying(Ok("Hola"));
+        let mut ui = ChatUi {
+            actions: vec![Action::Send("otra vez".into()), Action::Primary],
+            histories: vec![],
+            errors: vec![],
+        };
+        let config = command_with(PROMPT, "");
+        let r = Launch::begin(&ports(&f), &[Marker::Selection]).unwrap().run(
+            config.command("fix").unwrap(),
+            HashMap::new(),
+            &llm,
+            &AtomicBool::new(false),
+            Duration::ZERO,
+            &mut ui,
+        );
+        assert_eq!(*llm.prompts.borrow(), ["Corrige: ola", "otra vez"]);
+        assert_eq!(ui.histories.last().unwrap().len(), 4);
+        assert_eq!(r.outcome, Outcome::Pasted);
     }
 }

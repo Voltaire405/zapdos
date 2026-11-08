@@ -14,6 +14,7 @@ fn anthropic_real_responde_en_streaming_con_esfuerzo() {
     let request = ChatRequest {
         model: "claude-haiku-5-5",
         prompt: "Di «hola» en minúsculas. Responde solo con esa palabra.",
+        history: &[],
         effort: Some("low"),
     };
     let mut deltas = 0;

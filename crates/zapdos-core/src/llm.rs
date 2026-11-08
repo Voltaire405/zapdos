@@ -57,9 +57,53 @@ pub fn check_key(base_url: &str, key: &str, timeouts: Timeouts) -> KeyCheck {
     }
 }
 
+/// Quién habló en un turno de la conversación.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    User,
+    Assistant,
+}
+
+impl Role {
+    /// El nombre del rol en las APIs de chat.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Role::User => "user",
+            Role::Assistant => "assistant",
+        }
+    }
+}
+
+/// Un turno de una conversación con el modelo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Message {
+    pub role: Role,
+    pub content: String,
+}
+
+impl Message {
+    pub fn user(content: impl Into<String>) -> Self {
+        Message { role: Role::User, content: content.into() }
+    }
+
+    pub fn assistant(content: impl Into<String>) -> Self {
+        Message { role: Role::Assistant, content: content.into() }
+    }
+}
+
+/// Los mensajes de una petición: los turnos previos y `prompt` como último turno del usuario.
+pub fn wire_messages(request: &ChatRequest) -> Vec<Value> {
+    (request.history.iter())
+        .map(|m| json!({"role": m.role.as_str(), "content": m.content}))
+        .chain([json!({"role": "user", "content": request.prompt})])
+        .collect()
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct ChatRequest<'a> {
     pub model: &'a str,
+    /// Los turnos previos de la conversación (vacío en un comando de un solo turno).
+    pub history: &'a [Message],
     pub prompt: &'a str,
     /// Esfuerzo de razonamiento; `None` no envía nada y el modelo usa el suyo.
     pub effort: Option<&'a str>,
@@ -259,7 +303,7 @@ impl LlmProvider for OpenAiCompat {
         cancel: &AtomicBool,
         on_delta: &mut dyn FnMut(&str),
     ) -> Result<String, String> {
-        let messages = [json!({"role": "user", "content": request.prompt})];
+        let messages = wire_messages(request);
         let body = json!({"model": request.model, "messages": messages, "stream": true});
         let mut http = self
             .client
@@ -434,6 +478,7 @@ mod tests {
                 &ChatRequest {
                     model: "llama3.2",
                     prompt: "hola",
+                    history: &[],
                     effort: None,
                 },
                 &AtomicBool::new(false),
@@ -476,6 +521,7 @@ mod tests {
         ChatRequest {
             model: "x",
             prompt: "hola",
+            history: &[],
             effort: None,
         }
     }

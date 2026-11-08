@@ -49,7 +49,7 @@ impl LlmProvider for Anthropic {
             "model": request.model,
             "max_tokens": 4096,
             "stream": true,
-            "messages": [{"role": "user", "content": request.prompt}],
+            "messages": super::wire_messages(request),
         });
         // Nunca `temperature`: los modelos del registro la rechazan (ADR-0004).
         if let Some(effort) = request.effort {
@@ -136,6 +136,7 @@ mod tests {
         let (got, body) = body_for(&ChatRequest {
             model: "claude-haiku-5-5",
             prompt: "hola",
+            history: &[],
             effort: Some("low"),
         });
         assert_eq!(got.request_line, "POST /v1/messages HTTP/1.1");
@@ -189,6 +190,7 @@ mod tests {
         ChatRequest {
             model: "m",
             prompt: "hola",
+            history: &[],
             effort: None,
         }
     }

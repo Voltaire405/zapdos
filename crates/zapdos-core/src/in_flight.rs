@@ -31,12 +31,12 @@ pub struct InFlight {
 }
 
 impl InFlight {
-    /// Atajo de comando: `None` si hay un stream en vuelo. Si hay un resultado pendiente,
-    /// lo descarta y lo reemplaza.
+    /// Atajo de comando: `None` si hay un stream en vuelo. Si hay un resultado pendiente, o
+    /// un stream ya cancelado que aún se está cerrando, lo descarta y lo reemplaza.
     pub fn begin(&self) -> Option<Ticket> {
         let mut slot = self.slot();
         if let Some(old) = &*slot {
-            if old.streaming.load(Ordering::Relaxed) {
+            if old.streaming.load(Ordering::Relaxed) && !old.cancel.load(Ordering::Relaxed) {
                 return None;
             }
             old.cancel.store(true, Ordering::Relaxed);
@@ -117,6 +117,15 @@ mod tests {
         assert!(in_flight.begin().is_none());
         assert!(!a.cancel.load(Ordering::Relaxed));
         assert!(a.actions.try_recv().is_err());
+    }
+
+    #[test]
+    fn un_stream_cancelado_se_reemplaza_aunque_siga_cerrandose() {
+        let in_flight = InFlight::default();
+        let a = in_flight.begin().unwrap();
+        in_flight.send(Action::Cancel); // Esc: vuelve al launcher mientras el stream se corta
+        assert!(a.streaming.load(Ordering::Relaxed));
+        assert!(in_flight.begin().is_some());
     }
 
     #[test]
