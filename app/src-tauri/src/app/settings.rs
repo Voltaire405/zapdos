@@ -7,9 +7,8 @@ use super::{config_path, current_config, edit_config, hide};
 use serde::Serialize;
 use std::sync::Mutex;
 use std::time::Duration;
-use tauri::window::{Effect, EffectState, EffectsBuilder};
 use tauri::{
-    AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+    AppHandle, Emitter, Manager, WebviewWindow, WindowEvent,
 };
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_opener::OpenerExt;
@@ -253,32 +252,11 @@ pub fn open(app: &AppHandle, section: Option<&str>) {
                 w
             }
             None => {
-                let url = WebviewUrl::App(format!("index.html#settings:{section}").into());
-                match WebviewWindowBuilder::new(&handle, WINDOW, url)
-                    .title("Ajustes de Zapdos")
-                    .inner_size(600.0, 640.0)
-                    // Material translúcido como el launcher; `active`: Zapdos nunca es la app
-                    // activa y el material inactivo es plano. Sin barra ni semáforo, como
-                    // Raycast: se cierra con Esc o ⌘W y se arrastra por su franja superior.
-                    .transparent(true)
-                    .effects(
-                        EffectsBuilder::new()
-                            .effect(Effect::HudWindow)
-                            .state(EffectState::Active)
-                            .radius(12.0) // el mismo que el launcher; sin él, el material tiene esquinas vivas
-                            .build(),
-                    )
-                    .decorations(false)
-                    // Como el launcher: sin esto, al abrirla desde otra app queda detrás de ella.
-                    .always_on_top(true)
-                    .build()
-                {
+                let url = format!("index.html#settings:{section}");
+                match super::floating_panel(&handle, WINDOW, &url, |b| {
+                    b.title("Ajustes de Zapdos").inner_size(600.0, 640.0)
+                }) {
                     Ok(w) => {
-                        // Como el launcher: recibe el teclado sin activar Zapdos (ticket 17).
-                        // SAFETY: hilo principal y ventana recién creada.
-                        if let Ok(ns) = w.ns_window() {
-                            unsafe { zapdos_platform::macos::into_panel(ns) };
-                        }
                         keep_alive(&handle, &w);
                         eprintln!("zapdos: ajustes creados");
                         w
@@ -288,27 +266,24 @@ pub fn open(app: &AppHandle, section: Option<&str>) {
             }
         };
         super::present(&window);
+        // Ajustes, siempre al frente y con el teclado (activa Zapdos; Notes no debe).
+        let _ = window.set_focus();
         eprintln!("zapdos: ajustes abiertos sección={section}");
     });
 }
 
 /// Oculta Ajustes si está visible (la ventana main va a mostrarse).
 pub fn hide_settings(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window(WINDOW)
-        && w.is_visible().unwrap_or(false)
-    {
-        let _ = w.hide();
+    if super::hide_if_visible(app, WINDOW) {
         eprintln!("zapdos: ajustes ocultos");
     }
 }
 
-/// Cerrar (Esc, ⌘W) solo oculta la ventana; cerrarla o dejarla suelta el grabador.
+/// Cerrar (Esc, ⌘W) ya la oculta (`floating_panel`); cerrarla o dejarla suelta el grabador.
 fn keep_alive(app: &AppHandle, window: &WebviewWindow) {
-    let (app, hidden) = (app.clone(), window.clone());
+    let app = app.clone();
     window.on_window_event(move |e| {
-        if let WindowEvent::CloseRequested { api, .. } = e {
-            api.prevent_close();
-            let _ = hidden.hide();
+        if let WindowEvent::CloseRequested { .. } = e {
             eprintln!("zapdos: ajustes ocultos");
         }
         if matches!(

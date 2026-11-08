@@ -348,10 +348,10 @@ impl Config {
         // Dueño y atajo de los ya vistos, empezando por el launcher.
         let mut hotkeys = vec![("Launcher".to_string(), config.launcher.effective_hotkey())];
         if let Some(h) = &config.notes.hotkey {
-            if same_hotkey(h, config.launcher.effective_hotkey()) {
+            if let Some((owner, _)) = hotkeys.iter().find(|(_, o)| same_hotkey(o, h)) {
                 return Err(ConfigError {
                     line: None,
-                    message: format!("el atajo `{h}` de `[notes]` ya lo usa «Launcher»"),
+                    message: format!("el atajo `{h}` de `[notes]` ya lo usa «{owner}»"),
                 });
             }
             hotkeys.push(("Zapdos Notes".to_string(), h));
@@ -402,11 +402,9 @@ impl Config {
             }
         }
         // El atajo predeterminado nunca invalida una configuración: si ya es de otro, no hay.
-        if config.notes.hotkey.is_none() {
-            let taken = std::iter::once(config.launcher.effective_hotkey())
-                .chain(config.commands.iter().filter_map(|c| c.hotkey.as_deref()))
-                .any(|h| same_hotkey(h, DEFAULT_NOTES_HOTKEY));
-            config.notes.hotkey = (!taken).then(|| DEFAULT_NOTES_HOTKEY.to_string());
+        let taken = hotkeys.iter().any(|(_, h)| same_hotkey(h, DEFAULT_NOTES_HOTKEY));
+        if config.notes.hotkey.is_none() && !taken {
+            config.notes.hotkey = Some(DEFAULT_NOTES_HOTKEY.to_string());
         }
         Ok(config)
     }
@@ -420,6 +418,15 @@ impl Config {
 
     pub fn command(&self, id: &str) -> Option<&Command> {
         self.commands.iter().find(|c| c.id.get_ref() == id)
+    }
+
+    /// El atajo vigente de `owner` (`None` si no tiene o el comando no existe).
+    pub fn hotkey_of(&self, owner: HotkeyOwner) -> Option<&str> {
+        match owner {
+            HotkeyOwner::Launcher => Some(self.launcher.effective_hotkey()),
+            HotkeyOwner::Notes => self.notes.hotkey.as_deref(),
+            HotkeyOwner::Command(id) => self.command(id)?.hotkey.as_deref(),
+        }
     }
 }
 
@@ -605,40 +612,43 @@ impl ConfigHandle {
     }
 }
 
-/// Escribe el atajo del launcher (`command = None`) o de un comando en el texto de
-/// `commands.toml`, sin tocar comentarios ni formato: solo cambia el valor (conserva su
-/// comentario de línea) o añade la clave al final de su tabla. El launcher escribe en
-/// `hotkey_macos` si existe, porque manda sobre `hotkey`.
-pub fn set_hotkey(src: &str, command: Option<&str>, hotkey: &str) -> Result<String, String> {
-    use toml_edit::{DocumentMut, Item, Table, Value};
+/// Quién tiene un atajo en `commands.toml`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HotkeyOwner<'a> {
+    Launcher,
+    Notes,
+    Command(&'a str),
+}
+
+/// Escribe el atajo de `owner` en el texto de `commands.toml`, sin tocar comentarios ni
+/// formato: solo cambia el valor (conserva su comentario de línea) o añade la clave al final de
+/// su tabla. El launcher escribe en `hotkey_macos` si existe, porque manda sobre `hotkey`.
+pub fn set_hotkey(src: &str, owner: HotkeyOwner, hotkey: &str) -> Result<String, String> {
+    use toml_edit::{DocumentMut, Value};
     let mut doc: DocumentMut = src.parse().map_err(|e| format!("{e}"))?;
-    let table = match command {
-        None => doc
-            .entry("launcher")
-            .or_insert(Item::Table(Table::new()))
-            .as_table_like_mut()
-            .ok_or("`launcher` no es una tabla")?,
-        Some(id) => command_table(&mut doc, id)? as &mut dyn toml_edit::TableLike,
+    let table = match owner {
+        HotkeyOwner::Launcher => section(&mut doc, "launcher")?,
+        HotkeyOwner::Notes => section(&mut doc, "notes")?,
+        HotkeyOwner::Command(id) => command_table(&mut doc, id)? as &mut dyn toml_edit::TableLike,
     };
-    let key = match (command, table.contains_key("hotkey_macos")) {
-        (None, true) => "hotkey_macos",
+    let key = match (owner, table.contains_key("hotkey_macos")) {
+        (HotkeyOwner::Launcher, true) => "hotkey_macos",
         _ => "hotkey",
     };
     set_value(table, key, Value::from(hotkey));
     Ok(doc.to_string())
 }
 
-/// Escribe `[notes] hotkey` sin tocar comentarios ni formato (Ajustes → Atajos).
-pub fn set_notes_hotkey(src: &str, hotkey: &str) -> Result<String, String> {
-    use toml_edit::{DocumentMut, Item, Table, Value};
-    let mut doc: DocumentMut = src.parse().map_err(|e| format!("{e}"))?;
-    let table = doc
-        .entry("notes")
+/// La tabla `[name]`, creada si no existe.
+fn section<'a>(
+    doc: &'a mut toml_edit::DocumentMut,
+    name: &str,
+) -> Result<&'a mut dyn toml_edit::TableLike, String> {
+    use toml_edit::{Item, Table};
+    doc.entry(name)
         .or_insert(Item::Table(Table::new()))
         .as_table_like_mut()
-        .ok_or("`notes` no es una tabla")?;
-    set_value(table, "hotkey", Value::from(hotkey));
-    Ok(doc.to_string())
+        .ok_or_else(|| format!("`{name}` no es una tabla"))
 }
 
 /// La tabla `[[command]]` con ese `id`.
@@ -799,14 +809,9 @@ fn write_draft(table: &mut dyn toml_edit::TableLike, draft: &Draft) -> Result<()
 
 /// Escribe `[tray] visible` sin tocar comentarios ni formato (Ajustes → General).
 pub fn set_status_icon_visible(src: &str, visible: bool) -> Result<String, String> {
-    use toml_edit::{DocumentMut, Item, Table, Value};
+    use toml_edit::{DocumentMut, Value};
     let mut doc: DocumentMut = src.parse().map_err(|e| format!("{e}"))?;
-    let table = doc
-        .entry("tray")
-        .or_insert(Item::Table(Table::new()))
-        .as_table_like_mut()
-        .ok_or("`tray` no es una tabla")?;
-    set_value(table, "visible", Value::from(visible));
+    set_value(section(&mut doc, "tray")?, "visible", Value::from(visible));
     Ok(doc.to_string())
 }
 
@@ -1054,7 +1059,7 @@ mod tests {
         let live = ConfigHandle::new(path.clone());
         live.reload().unwrap();
         let config = live
-            .edit(|src| set_hotkey(src, None, "Ctrl+Alt+J"))
+            .edit(|src| set_hotkey(src, HotkeyOwner::Launcher, "Ctrl+Alt+J"))
             .unwrap()
             .expect("cambió");
         assert_eq!(config.launcher.effective_hotkey(), "Ctrl+Alt+J");
@@ -1291,7 +1296,7 @@ mod tests {
             assert_eq!(c.registry_model().id, "claude-haiku-5-5");
         }
         let config = live
-            .edit(|src| set_hotkey(src, None, "Ctrl+Alt+K"))
+            .edit(|src| set_hotkey(src, HotkeyOwner::Launcher, "Ctrl+Alt+K"))
             .unwrap()
             .expect("cambió");
         assert_eq!(config.launcher.effective_hotkey(), "Ctrl+Alt+K");
@@ -1351,12 +1356,12 @@ title = "Eco"
 
     #[test]
     fn guardar_un_atajo_solo_cambia_su_valor_y_conserva_comentarios_y_formato() {
-        let out = set_hotkey(COMMENTED, None, "Ctrl+Alt+K").unwrap();
+        let out = set_hotkey(COMMENTED, HotkeyOwner::Launcher, "Ctrl+Alt+K").unwrap();
         assert_eq!(
             out,
             COMMENTED.replace(r#""Alt+Space"   #"#, r#""Ctrl+Alt+K"   #"#)
         );
-        let out = set_hotkey(COMMENTED, Some("fix"), "Cmd+Shift+F13").unwrap();
+        let out = set_hotkey(COMMENTED, HotkeyOwner::Command("fix"), "Cmd+Shift+F13").unwrap();
         assert_eq!(
             out,
             COMMENTED.replace(r#""Ctrl+Alt+U"  # mío"#, r#""Cmd+Shift+F13"  # mío"#)
@@ -1375,17 +1380,17 @@ title = "Eco"
 
     #[test]
     fn un_comando_sin_atajo_lo_recibe_y_el_launcher_prefiere_hotkey_macos() {
-        let out = set_hotkey(COMMENTED, Some("eco"), "Ctrl+Alt+E").unwrap();
+        let out = set_hotkey(COMMENTED, HotkeyOwner::Command("eco"), "Ctrl+Alt+E").unwrap();
         assert!(
             out.ends_with("title = \"Eco\"\nhotkey = \"Ctrl+Alt+E\"\n"),
             "{out}"
         );
         let both = "[launcher]\nhotkey = \"Alt+Space\"\nhotkey_macos = \"Alt+K\"\n";
         assert_eq!(
-            set_hotkey(both, None, "Ctrl+Alt+K").unwrap(),
+            set_hotkey(both, HotkeyOwner::Launcher, "Ctrl+Alt+K").unwrap(),
             "[launcher]\nhotkey = \"Alt+Space\"\nhotkey_macos = \"Ctrl+Alt+K\"\n"
         );
-        let none = set_hotkey("[tray]\nvisible = true\n", None, "Ctrl+Alt+K").unwrap();
+        let none = set_hotkey("[tray]\nvisible = true\n", HotkeyOwner::Launcher, "Ctrl+Alt+K").unwrap();
         assert!(
             none.contains("[launcher]\nhotkey = \"Ctrl+Alt+K\""),
             "{none}"
@@ -1394,7 +1399,7 @@ title = "Eco"
 
     #[test]
     fn guardar_el_atajo_de_un_comando_inexistente_falla() {
-        assert!(set_hotkey(COMMENTED, Some("nada"), "Ctrl+Alt+K").is_err());
+        assert!(set_hotkey(COMMENTED, HotkeyOwner::Command("nada"), "Ctrl+Alt+K").is_err());
     }
 
     const VALID: &str = r#"default_model = "claude-sonnet-5-5"
@@ -1696,11 +1701,11 @@ prompt = "{clipboard}"
     }
 
     #[test]
-    fn set_notes_hotkey_crea_o_cambia_la_seccion() {
-        let out = set_notes_hotkey("# mío\n[launcher]\nhotkey = \"Alt+Space\"\n", "Ctrl+Alt+N").unwrap();
+    fn el_atajo_de_notes_crea_o_cambia_su_seccion() {
+        let out = set_hotkey("# mío\n[launcher]\nhotkey = \"Alt+Space\"\n", HotkeyOwner::Notes, "Ctrl+Alt+N").unwrap();
         assert!(out.starts_with("# mío\n[launcher]"));
         assert_eq!(Config::parse(&out).unwrap().notes.hotkey.as_deref(), Some("Ctrl+Alt+N"));
-        let again = set_notes_hotkey(&out, "Ctrl+Alt+M").unwrap();
+        let again = set_hotkey(&out, HotkeyOwner::Notes, "Ctrl+Alt+M").unwrap();
         assert_eq!(Config::parse(&again).unwrap().notes.hotkey.as_deref(), Some("Ctrl+Alt+M"));
     }
 }

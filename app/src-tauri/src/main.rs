@@ -352,36 +352,35 @@ mod app {
             })
     }
 
-    /// Registra el atajo del launcher y el de cada comando de `config` (desde `rearm_shortcuts`).
+    /// Registra `hotkey` de `owner` (el log dice `atajo <hotkey> → <owner>`, que leen los e2e).
+    pub fn bind(
+        app: &AppHandle,
+        hotkey: &str,
+        owner: &str,
+        on_press_fn: impl Fn(&AppHandle) + Send + Sync + 'static,
+    ) {
+        let registered = match hotkey.parse::<Shortcut>() {
+            Ok(s) => on_press(app, s, on_press_fn).map_err(|e| e.to_string()),
+            Err(e) => Err(format!("no válido: {e}")),
+        };
+        match registered {
+            Ok(()) => eprintln!("zapdos: atajo {hotkey} → {owner}"),
+            Err(e) => eprintln!("zapdos: no se pudo registrar `{hotkey}` de `{owner}`: {e}"),
+        }
+    }
+
+    /// Registra el atajo del launcher, el de Notes y el de cada comando de `config` (desde
+    /// `rearm_shortcuts`).
     fn register_commands(app: &AppHandle, config: Arc<Config>) {
         GATE.reset();
         launcher::register(app, config.clone());
         if let Some(hotkey) = &config.notes.hotkey {
-            match hotkey.parse::<Shortcut>() {
-                Ok(s) => match on_press(app, s, notes::toggle) {
-                    Ok(()) => eprintln!("zapdos: atajo {hotkey} → notes"),
-                    Err(e) => eprintln!("zapdos: no se pudo registrar `{hotkey}` de Notes: {e}"),
-                },
-                Err(e) => eprintln!("zapdos: atajo `{hotkey}` de Notes no válido: {e}"),
-            }
+            bind(app, hotkey, "notes", notes::toggle);
         }
         for (i, command) in config.commands.iter().enumerate() {
-            let Some(hotkey) = &command.hotkey else {
-                continue;
-            };
-            let id = command.id.get_ref();
-            let shortcut = match hotkey.parse::<Shortcut>() {
-                Ok(s) => s,
-                Err(e) => {
-                    eprintln!("zapdos: atajo `{hotkey}` de `{id}` no válido: {e}");
-                    continue;
-                }
-            };
-            let config = config.clone();
-            let registered = on_press(app, shortcut, move |app| start(app, config.clone(), i));
-            match registered {
-                Ok(()) => eprintln!("zapdos: atajo {hotkey} → {id}"),
-                Err(e) => eprintln!("zapdos: no se pudo registrar `{hotkey}` de `{id}`: {e}"),
+            if let Some(hotkey) = &command.hotkey {
+                let config = config.clone();
+                bind(app, hotkey, command.id.get_ref(), move |app| start(app, config.clone(), i));
             }
         }
         recorder::audit(app, &config);
@@ -664,12 +663,58 @@ mod app {
         ))
     }
 
+    /// Una ventana flotante como la main (Ajustes, Notes), creada oculta: material translúcido
+    /// activo (Zapdos nunca es la app activa y el inactivo es plano), sin barra (se arrastra por
+    /// su cabecera; Esc o ⌘W solo la ocultan), siempre al frente y convertida en panel antes de
+    /// mostrarse, para recibir el teclado sin activar Zapdos (ticket 17). En el hilo principal.
+    pub fn floating_panel(
+        app: &AppHandle,
+        label: &str,
+        url: &str,
+        configure: impl FnOnce(
+            tauri::WebviewWindowBuilder<'_, tauri::Wry, AppHandle>,
+        ) -> tauri::WebviewWindowBuilder<'_, tauri::Wry, AppHandle>,
+    ) -> tauri::Result<WebviewWindow> {
+        use tauri::window::{Effect, EffectState, EffectsBuilder};
+        let effects = EffectsBuilder::new()
+            .effect(Effect::HudWindow)
+            .state(EffectState::Active)
+            .radius(12.0) // el de la main; sin él, el material tiene esquinas vivas
+            .build();
+        let builder = tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::App(url.into()))
+            .transparent(true)
+            .effects(effects)
+            .decorations(false)
+            .always_on_top(true)
+            .visible(false)
+            .focused(false);
+        let window = configure(builder).build()?;
+        // SAFETY: hilo principal (lo exige la firma) y ventana recién creada.
+        unsafe { into_panel(window.ns_window()?) };
+        let hidden = window.clone();
+        window.on_window_event(move |e| {
+            if let WindowEvent::CloseRequested { api, .. } = e {
+                api.prevent_close();
+                let _ = hidden.hide();
+            }
+        });
+        Ok(window)
+    }
+
+    /// Oculta la ventana `label` si está visible; `true` si lo estaba.
+    pub fn hide_if_visible(app: &AppHandle, label: &str) -> bool {
+        let Some(w) = app.get_webview_window(label).filter(|w| w.is_visible().unwrap_or(false)) else {
+            return false;
+        };
+        let _ = w.hide();
+        true
+    }
+
     /// Muestra un panel (la ventana main, Ajustes o Notes) como ventana clave sin activar Zapdos:
     /// sin `app.show()` ni `set_focus()`, que piden activar la app (ADR-0001). La main va al
     /// tercio superior; Ajustes y Notes, donde las deje macOS.
     pub fn present(window: &WebviewWindow) {
         let main = window.label() == "main";
-        let settings = window.label() == "settings";
         if main {
             // Un panel a la vez: al ocultarse la main, AppKit daría la ventana clave a Ajustes
             // y el ⌘C o ⌘V simulado iría a Ajustes en vez de al destino.
@@ -678,13 +723,12 @@ mod app {
             place_in_upper_third(window);
         }
         let _ = window.show();
-        // Ajustes siempre al frente y con el teclado. Notes no: activaría Zapdos y el atajo de
-        // un comando (`yield_focus`) ocultaría la app entera, Notes incluida, por debajo de `park`.
-        if settings {
-            let _ = window.set_focus();
-        }
         if cfg!(debug_assertions) {
-            let name = if main { "ventana" } else { window.label() };
+            let name = match window.label() {
+                "main" => "ventana",
+                "settings" => "ajustes", // lo lee e2e-fase2
+                other => other,
+            };
             let active = MacOs.capture().is_some_and(|d| is_own(&d));
             let key = window.is_focused().unwrap_or(false);
             eprintln!("zapdos: {name} key={key} app_activa={active}");

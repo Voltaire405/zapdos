@@ -3,7 +3,7 @@
 //! de resultado.
 
 use super::{
-    config_path, current_config, hide, notify, on_press, present, reopen, report, run_launch,
+    config_path, current_config, hide, notify, present, reopen, report, run_launch,
     spawn_invocation,
 };
 use crate::hotkey::symbols;
@@ -14,7 +14,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
-use tauri_plugin_global_shortcut::Shortcut;
 use zapdos_core::config::{Argument, Config, Marker};
 use zapdos_core::in_flight::Ticket;
 use zapdos_core::invocation::{FOCUS_POLL, FOCUS_TIMEOUT};
@@ -81,17 +80,9 @@ pub struct Row {
 /// Registra el atajo de `[launcher]` (`hotkey_macos` manda sobre `hotkey`).
 pub fn register(app: &AppHandle, config: Arc<Config>) {
     let hotkey = config.launcher.effective_hotkey().to_string();
-    let shortcut = match hotkey.parse::<Shortcut>() {
-        Ok(s) => s,
-        Err(e) => return eprintln!("zapdos: atajo del launcher `{hotkey}` no válido: {e}"),
-    };
-    let registered = on_press(app, shortcut, move |app| {
+    super::bind(app, &hotkey, "launcher", move |app| {
         toggle(app, config.clone(), Instant::now())
     });
-    match registered {
-        Ok(()) => eprintln!("zapdos: atajo {hotkey} → launcher"),
-        Err(e) => eprintln!("zapdos: no se pudo registrar el launcher `{hotkey}`: {e}"),
-    }
 }
 
 /// Con la ventana visible la oculta: el launcher se cierra y un resultado queda pendiente.

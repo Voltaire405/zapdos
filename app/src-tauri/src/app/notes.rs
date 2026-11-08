@@ -7,11 +7,10 @@ use serde::Serialize;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::window::{Effect, EffectState, EffectsBuilder};
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 use zapdos_core::notes::{Store, Summary};
 use zapdos_core::ports::ClipboardStore;
-use zapdos_platform::macos::{MacOs, float_over_fullscreen, into_panel, order_front};
+use zapdos_platform::macos::{MacOs, float_over_fullscreen, order_front};
 
 const WINDOW: &str = "notes";
 /// Una operación de archivos a la vez: el índice se lee y se reescribe entero.
@@ -35,6 +34,13 @@ fn with_store<T>(app: &AppHandle, f: impl FnOnce(&Store) -> std::io::Result<T>) 
 pub struct Opened {
     id: String,
     text: String,
+    pinned: bool,
+}
+
+impl Opened {
+    fn new(s: &Store, id: String, text: String) -> Opened {
+        Opened { pinned: s.is_pinned(&id), id, text }
+    }
 }
 
 /// La nota `id`; sin `id`, la vigente, la primera de la lista o una nueva.
@@ -45,7 +51,7 @@ pub async fn notes_open(app: AppHandle, id: Option<String>) -> Result<Opened, St
             Some(id) => id,
             None => s.create(now())?,
         };
-        Ok(Opened { text: s.open(&id, now())?, id })
+        Ok(Opened::new(s, id.clone(), s.open(&id, now())?))
     })
 }
 
@@ -53,13 +59,11 @@ pub async fn notes_open(app: AppHandle, id: Option<String>) -> Result<Opened, St
 #[tauri::command]
 pub async fn notes_create(app: AppHandle) -> Result<Opened, String> {
     with_store(&app, |s| {
-        if let Some(id) = s.current()
-            && s.open(&id, now())?.is_empty()
-        {
-            return Ok(Opened { id, text: String::new() });
-        }
-        let id = s.create(now())?;
-        Ok(Opened { id, text: String::new() })
+        let empty = match s.current() {
+            Some(id) if s.open(&id, now())?.is_empty() => id,
+            _ => s.create(now())?,
+        };
+        Ok(Opened::new(s, empty, String::new()))
     })
 }
 
@@ -95,7 +99,7 @@ pub async fn notes_delete_all(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn notes_restore(app: AppHandle, id: String) -> Result<Opened, String> {
-    with_store(&app, |s| Ok(Opened { text: s.restore(&id, now())?, id }))
+    with_store(&app, |s| Ok(Opened::new(s, id.clone(), s.restore(&id, now())?)))
 }
 
 /// Copiar como… y el botón de copiar de un bloque de código: copia normal, sin marca transitoria.
@@ -136,40 +140,15 @@ pub fn toggle(app: &AppHandle) {
 /// Como Ajustes: panel no activante y translúcido, sin barra (se arrastra por su cabecera); además
 /// redimensionable y en todos los Spaces, sobre las apps en pantalla completa.
 fn create(app: &AppHandle) -> tauri::Result<WebviewWindow> {
-    let url = WebviewUrl::App("index.html#notes".into());
-    let window = WebviewWindowBuilder::new(app, WINDOW, url)
-        .title("Zapdos Notes")
-        .inner_size(560.0, 400.0)
-        .min_inner_size(320.0, 180.0)
-        .center()
-        .transparent(true)
-        .effects(
-            EffectsBuilder::new()
-                .effect(Effect::HudWindow)
-                .state(EffectState::Active)
-                .radius(12.0)
-                .build(),
-        )
-        .decorations(false)
-        .resizable(true)
-        .always_on_top(true)
-        // Oculta y sin foco hasta ser panel: si no, al crearse activaría Zapdos.
-        .visible(false)
-        .focused(false)
-        .build()?;
+    let window = super::floating_panel(app, WINDOW, "index.html#notes", |b| {
+        b.title("Zapdos Notes")
+            .inner_size(560.0, 400.0)
+            .min_inner_size(320.0, 180.0)
+            .center()
+            .resizable(true)
+    })?;
     // SAFETY: hilo principal (`toggle`) y ventana recién creada.
-    unsafe {
-        into_panel(window.ns_window()?);
-        float_over_fullscreen(window.ns_window()?);
-    }
-    let hidden = window.clone();
-    window.on_window_event(move |e| {
-        // Cerrar (Esc, ⌘W) solo la oculta: el WebView conserva el estado.
-        if let WindowEvent::CloseRequested { api, .. } = e {
-            api.prevent_close();
-            let _ = hidden.hide();
-        }
-    });
+    unsafe { float_over_fullscreen(window.ns_window()?) };
     eprintln!("zapdos: notas creadas");
     Ok(window)
 }
@@ -180,10 +159,7 @@ static PARKED: AtomicBool = AtomicBool::new(false);
 /// La ventana main va a mostrarse: Notes se oculta. Si quedara visible, al ocultarse la main
 /// AppKit le daría la ventana clave y el ⌘V simulado se pegaría en la nota (ADR-0001).
 pub fn park(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window(WINDOW)
-        && w.is_visible().unwrap_or(false)
-    {
-        let _ = w.hide();
+    if super::hide_if_visible(app, WINDOW) {
         PARKED.store(true, Ordering::Relaxed);
         eprintln!("zapdos: notas apartadas");
     }

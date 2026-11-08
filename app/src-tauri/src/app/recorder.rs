@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 use tauri_plugin_opener::OpenerExt;
-use zapdos_core::config::{Config, ConfigHandle, set_hotkey, set_notes_hotkey};
+use zapdos_core::config::{Config, ConfigHandle, HotkeyOwner, set_hotkey};
 
 /// El grabador tiene el foco: los atajos globales están desregistrados para que la
 /// combinación llegue al WebView (y la recarga no los vuelve a registrar).
@@ -22,6 +22,15 @@ static STARTED: AtomicBool = AtomicBool::new(false);
 const SYMBOLIC_ENV: &str = "ZAPDOS_SYMBOLIC_HOTKEYS";
 const LAUNCHER: &str = "launcher";
 const NOTES: &str = "notes";
+
+/// El dueño del atajo que nombra `target` (como lo manda el grabador de Ajustes).
+fn owner(target: &str) -> HotkeyOwner<'_> {
+    match target {
+        LAUNCHER => HotkeyOwner::Launcher,
+        NOTES => HotkeyOwner::Notes,
+        id => HotkeyOwner::Command(id),
+    }
+}
 
 pub fn recording() -> bool {
     RECORDING.load(Ordering::Relaxed)
@@ -121,16 +130,13 @@ pub fn apply(app: &AppHandle, target: &str, hotkey: &str) -> Applied {
     let Some(config) = current_config(app) else {
         return result("rejected", "No hay una configuración válida".into());
     };
-    let command = (target != LAUNCHER && target != NOTES).then_some(target);
-    let current = match command {
-        None if target == NOTES => config.notes.hotkey.clone(),
-        None => Some(config.launcher.effective_hotkey().to_string()),
-        Some(id) => match config.command(id) {
-            Some(c) => c.hotkey.clone(),
-            None => return result("rejected", format!("El comando `{id}` no existe")),
-        },
-    };
-    if current.as_deref().is_some_and(|c| same(c, hotkey)) {
+    let owner = owner(target);
+    if let HotkeyOwner::Command(id) = owner
+        && config.command(id).is_none()
+    {
+        return result("rejected", format!("El comando `{id}` no existe"));
+    }
+    if config.hotkey_of(owner).is_some_and(|c| same(c, hotkey)) {
         return result("unchanged", format!("{} sin cambios", symbols(hotkey)));
     }
     if let Err((status, message)) = validate(app, &config, target, hotkey) {
@@ -140,10 +146,7 @@ pub fn apply(app: &AppHandle, target: &str, hotkey: &str) -> Applied {
     // ni vuelve a registrar. Los atajos se rearman ya sin el lock.
     let written = app
         .state::<ConfigHandle>()
-        .edit(|src| match target {
-            NOTES => set_notes_hotkey(src, hotkey),
-            _ => set_hotkey(src, command, hotkey),
-        });
+        .edit(|src| set_hotkey(src, owner, hotkey));
     let config = match written {
         Ok(config) => config,
         Err(e) => return result("rejected", format!("No se pudo guardar commands.toml: {e}")),
