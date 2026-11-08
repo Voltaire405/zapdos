@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { COMMAND_ACTIONS, EXPORT_ROW, IMPORT_ROW, SOURCE_LABEL, hints, initial, onKey, opened, typed, type Row, type State } from "./keys";
+import comandos from "./assets/badges/comandos.png";
+import ajustes from "./assets/badges/ajustes.png";
+import { COMMAND_ACTIONS, EXPORT_ROW, IMPORT_ROW, SETTINGS_ROW, SOURCE_LABEL, hints, initial, onKey, opened, typed, type Row, type State } from "./keys";
 
 /** Búsqueda de comandos. `onOpen` avisa a la raíz; `onLaunch` pasa a la vista de resultado y
  * `onEdit`, al editor de comandos (`null`: uno nuevo; `from`: una copia de ese comando). */
@@ -165,7 +167,7 @@ export function Launcher({
               setTimeout(() => key("Enter"));
             }}
           >
-            <span className="icon">{r.title.charAt(0).toUpperCase()}</span>
+            <img className="icon" src={r.id === SETTINGS_ROW ? ajustes : comandos} alt="" />
             <span className="title">{r.title}</span>
             {r.hotkey && <kbd>{r.hotkey}</kbd>}
             {r.model && (

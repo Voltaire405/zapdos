@@ -198,13 +198,7 @@ pre {
 .rows .icon {
   width: 22px;
   height: 22px;
-  border-radius: 5px;
-  display: grid;
-  place-items: center;
-  font-size: 12px;
-  font-weight: 600;
-  background: var(--chip);
-  color: var(--accent);
+  object-fit: contain;
 }
 .rows .title {
   flex: 1;
