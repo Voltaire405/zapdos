@@ -10,6 +10,8 @@ export type Row = {
   model: string;
   /** Qué leerá al ejecutarse («Usa: selección»); vacío si nada. */
   uses: string;
+  /** Las fuentes entre las que elige el usuario (`{selection|clipboard}`), la primera por defecto. */
+  sources: string[];
   /** Los campos que aparecen junto a la búsqueda al resaltarlo. */
   arguments: Argument[];
 };
@@ -20,8 +22,12 @@ export type Argument = { name: string; default: string | null };
 export type State = {
   query: string;
   selected: number;
-  /** Índice del campo de argumento con el foco; `null` = la búsqueda. */
+  /** Índice del campo de argumento con el foco; `null` = la búsqueda (o los radios, con `radio`). */
   field: number | null;
+  /** El grupo de radios de fuente tiene el foco (`field` es `null`). */
+  radio: boolean;
+  /** Índice en `Row.sources` de la fuente elegida. */
+  source: number;
   /** Lo escrito en cada campo del comando resaltado. */
   values: string[];
   /** Los campos vacíos sin default que bloquearon Enter. */
@@ -43,7 +49,7 @@ export const COMMAND_ACTIONS = [
 export type Key = { key: string; meta: boolean; ctrl: boolean; shift: boolean };
 
 export type Effect =
-  | { type: "launch"; id: string; arguments: Record<string, string>; review: boolean }
+  | { type: "launch"; id: string; arguments: Record<string, string>; source: string | null; review: boolean }
   | { type: "close" }
   | { type: "settings" }
   /** Abre el editor de comandos; `id: null` = comando nuevo. */
@@ -66,7 +72,20 @@ export const IMPORT_ROW = "zapdos:importar";
 /** Id de la fila fija «Exportar comandos» (`launcher::EXPORT_ROW` en Rust). */
 export const EXPORT_ROW = "zapdos:exportar";
 
-export const initial: State = { query: "", selected: 0, field: null, values: [], marked: [], menu: null, confirm: null };
+/** Cómo nombra el launcher cada fuente de `Row.sources`. */
+export const SOURCE_LABEL: Record<string, string> = { selection: "Selección", clipboard: "Portapapeles" };
+
+export const initial: State = {
+  query: "",
+  selected: 0,
+  field: null,
+  radio: false,
+  source: 0,
+  values: [],
+  marked: [],
+  menu: null,
+  confirm: null,
+};
 
 /** Al abrir: el atajo de un comando con argumentos lo resalta con el foco en su primer campo. */
 export function opened(rows: Row[], highlight: string | null): State {
@@ -108,9 +127,10 @@ export function hints(s: State, rows: Row[]): Hint[] {
   if (row) out.push({ label: ENTER_LABEL[row.id] ?? "Ejecutar", keys: ["↵"], key: "Enter" });
   if (command) out.push({ label: "Sin acción", keys: ["⌘", "↵"], key: "Enter", meta: true });
   if (row?.arguments.length) out.push({ label: "Argumentos", keys: ["⇥"], key: "Tab" });
-  if (command && s.field === null) out.push({ label: "Acciones", keys: ["⌘", "K"], key: "k", meta: true });
+  else if (row?.sources.length) out.push({ label: "Fuente", keys: ["⇥"], key: "Tab" });
+  if (command && s.field === null && !s.radio) out.push({ label: "Acciones", keys: ["⌘", "K"], key: "k", meta: true });
   if (row?.id !== SETTINGS_ROW) out.push({ label: "Ajustes", keys: ["⌘", ","], key: ",", meta: true });
-  const esc = s.field !== null ? "Volver" : s.query ? "Limpiar" : "Cerrar";
+  const esc = s.field !== null || s.radio ? "Volver" : s.query ? "Limpiar" : "Cerrar";
   out.push({ label: esc, keys: ["esc"], key: "Escape" });
   return out;
 }
@@ -120,6 +140,7 @@ export function onKey(s: State, rows: Row[], k: Key): { state: State; effect: Ef
   const done = (state: State, effect: Effect = null) => ({ state, effect, handled: true });
   const row = rows[s.selected];
   const args = row?.arguments ?? [];
+  const sources = row?.sources ?? [];
   // Otra fila resaltada: sus campos empiezan vacíos.
   const select = (i: number) => done({ ...initial, query: s.query, selected: i });
   const cmdK = k.meta && k.key === "k";
@@ -143,24 +164,34 @@ export function onKey(s: State, rows: Row[], k: Key): { state: State; effect: Ef
     return done(s);
   }
   // Solo sobre un comando (las filas fijas no tienen modelo) y desde la búsqueda.
-  if (cmdK) return done(row?.model && s.field === null ? { ...s, menu: 0 } : s);
+  if (cmdK) return done(row?.model && s.field === null && !s.radio ? { ...s, menu: 0 } : s);
+  // Con el foco en los radios, ←/→ y espacio cambian la fuente.
+  if (s.radio && sources.length && [" ", "ArrowLeft", "ArrowRight"].includes(k.key)) {
+    const n = sources.length;
+    return done({ ...s, source: (s.source + (k.key === "ArrowLeft" ? n - 1 : 1)) % n });
+  }
   if (k.key === "ArrowDown" || (k.ctrl && k.key === "n")) {
     return select(Math.min(s.selected + 1, rows.length - 1));
   }
   if (k.key === "ArrowUp" || (k.ctrl && k.key === "p")) return select(Math.max(s.selected - 1, 0));
   if (k.meta && k.key === ",") return done(s, { type: "settings" });
   if (k.key === "Escape") {
-    if (s.field !== null) return done({ ...s, field: null });
+    if (s.field !== null || s.radio) return done({ ...s, field: null, radio: false });
     if (s.query) return done({ ...s, query: "", selected: 0 });
     return done(s, { type: "close" });
   }
   if (k.key === "Tab") {
-    if (!args.length) return done(s);
-    // La búsqueda va antes del primer campo y después del último.
-    const n = args.length + 1;
-    const at = (s.field ?? -1) + 1 + (k.shift ? n - 1 : 1);
-    const next = (at % n) - 1;
-    return done({ ...s, field: next < 0 ? null : next });
+    // La búsqueda va primero, luego los radios de fuente y después los argumentos; al final
+    // vuelve a la búsqueda.
+    const stops: (number | "source" | null)[] = [
+      null,
+      ...(sources.length ? (["source"] as const) : []),
+      ...args.map((_, i) => i),
+    ];
+    if (stops.length < 2) return done(s);
+    const at = stops.indexOf(s.radio ? "source" : s.field);
+    const next = stops[(at + (k.shift ? stops.length - 1 : 1)) % stops.length];
+    return done({ ...s, field: typeof next === "number" ? next : null, radio: next === "source" });
   }
   if (k.key === "Enter" && row?.id === CREATE_ROW) return done(s, { type: "edit", id: null });
   if (k.key === "Enter" && row?.id === SETTINGS_ROW) return done(s, { type: "settings" });
@@ -171,7 +202,8 @@ export function onKey(s: State, rows: Row[], k: Key): { state: State; effect: Ef
     const marked = args.flatMap((a, i) => (!value(i) && a.default === null ? [i] : []));
     if (marked.length) return done({ ...s, marked, field: marked[0] });
     const values = Object.fromEntries(args.map((a, i) => [a.name, value(i)]));
-    return done(s, { type: "launch", id: row.id, arguments: values, review: k.meta });
+    const source = sources[s.source] ?? null;
+    return done(s, { type: "launch", id: row.id, arguments: values, source, review: k.meta });
   }
   if (k.key === "Enter") return done(s);
   return { state: s, effect: null, handled: false };

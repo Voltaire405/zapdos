@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { COMMAND_ACTIONS, CREATE_ROW, EXPORT_ROW, IMPORT_ROW, SETTINGS_ROW, hints, initial, onKey, opened, typed, type Row } from "./keys.ts";
 
-const row = (id: string, args: Row["arguments"] = []): Row => ({
+const row = (id: string, args: Row["arguments"] = [], sources: string[] = []): Row => ({
   id,
   title: id,
   hotkey: null,
@@ -11,6 +11,7 @@ const row = (id: string, args: Row["arguments"] = []): Row => ({
   model: "m",
   arguments: args,
   uses: "",
+  sources,
 });
 const rows = [
   row("fix"),
@@ -44,12 +45,14 @@ test("Enter ejecuta; ⌘Enter ejecuta sin acción primaria", () => {
     type: "launch",
     id: "fix",
     arguments: {},
+    source: null,
     review: false,
   });
   assert.deepEqual(onKey(initial, rows, key("Enter", { meta: true })).effect, {
     type: "launch",
     id: "fix",
     arguments: {},
+    source: null,
     review: true,
   });
   // Abrir no lee nada: ninguna fila se deshabilita; un marcador vacío se avisa al ejecutar.
@@ -72,6 +75,7 @@ test("Tab salta entre los campos del comando resaltado y Enter lo ejecuta con su
     type: "launch",
     id: "ask",
     arguments: { idioma: "inglés", tono: "formal" },
+    source: null,
     review: false,
   });
   // Un comando sin argumentos ignora Tab.
@@ -90,6 +94,7 @@ test("un argumento vacío sin default bloquea Enter y marca el campo; con defaul
     type: "launch",
     id: "ask",
     arguments: { idioma: "inglés", tono: "" },
+    source: null,
     review: false,
   });
 });
@@ -214,4 +219,54 @@ test("el pie solo muestra las acciones que la fila resaltada admite", () => {
   assert.deepEqual(labels({ ...initial, confirm: "fix" }, rows), []);
   // Cada botón dispara una tecla que `onKey` atiende.
   for (const h of hints(initial, [settings])) assert.ok(onKey(initial, [settings], key(h.key, { meta: h.meta })).handled);
+});
+
+test("Tab recorre búsqueda → radios de fuente → argumentos; ←/→ y espacio cambian la fuente", () => {
+  const withSource = [row("pick", [{ name: "tono", default: "neutro" }], ["selection", "clipboard"])];
+  let s = initial;
+  s = onKey(s, withSource, key("Tab")).state;
+  assert.deepEqual([s.radio, s.field], [true, null]);
+  // ←/→ y espacio rotan entre las fuentes; la primera es la predeterminada.
+  assert.equal(s.source, 0);
+  s = onKey(s, withSource, key("ArrowRight")).state;
+  assert.equal(s.source, 1);
+  s = onKey(s, withSource, key(" ")).state;
+  assert.equal(s.source, 0);
+  s = onKey(s, withSource, key("ArrowLeft")).state;
+  assert.equal(s.source, 1);
+  s = onKey(s, withSource, key("Tab")).state;
+  assert.deepEqual([s.radio, s.field, s.source], [false, 0, 1]);
+  s = onKey(s, withSource, key("Tab")).state;
+  assert.deepEqual([s.radio, s.field], [false, null]);
+  // ⇧Tab desde la búsqueda va al último argumento; Esc sale de los radios.
+  assert.equal(onKey(s, withSource, key("Tab", { shift: true })).state.field, 0);
+  const radio = onKey(initial, withSource, key("Tab")).state;
+  assert.equal(onKey(radio, withSource, key("Escape")).state.radio, false);
+  // Enter ejecuta con la fuente elegida.
+  assert.deepEqual(onKey({ ...radio, source: 1 }, withSource, key("Enter")).effect, {
+    type: "launch",
+    id: "pick",
+    arguments: { tono: "" },
+    source: "clipboard",
+    review: false,
+  });
+});
+
+test("sin elegir se lanza con la primera fuente; ←/→ fuera de los radios no hacen nada", () => {
+  const only = [row("pick", [], ["clipboard", "selection"])];
+  assert.equal(onKey(initial, only, key("Enter")).effect?.type, "launch");
+  assert.deepEqual(onKey(initial, only, key("Enter")).effect, {
+    type: "launch",
+    id: "pick",
+    arguments: {},
+    source: "clipboard",
+    review: false,
+  });
+  assert.equal(onKey(initial, only, key("ArrowRight")).handled, false);
+  // Un comando sin fuentes ni argumentos sigue ignorando Tab.
+  assert.equal(onKey(initial, rows, key("Tab")).state.radio, false);
+  // Cambiar de fila reinicia la fuente.
+  const two = [...only, row("other", [], ["selection", "clipboard"])];
+  const moved = onKey({ ...initial, source: 1 }, two, key("ArrowDown")).state;
+  assert.equal(moved.source, 0);
 });

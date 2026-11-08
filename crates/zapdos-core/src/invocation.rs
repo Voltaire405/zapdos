@@ -370,7 +370,7 @@ pub fn invoke(
     restore_delay: Duration,
     ui: &mut dyn Ui,
 ) -> Report {
-    match Launch::begin(p, &command.markers()) {
+    match Launch::begin(p, &command.reads(None)) {
         Ok(launch) => launch.run(command, HashMap::new(), llm, cancel, restore_delay, ui),
         Err(report) => *report,
     }
@@ -414,14 +414,16 @@ impl<'a> Launch<'a> {
     /// Lee lo que pide `command` y no se leyó al abrir (el launcher abre sin leer nada):
     /// primero por AX y, si falla, por copia simulada tras `hide`, que oculta la ventana y
     /// devuelve el teclado al destino (`false` = no copiar). `Err` si el destino está
-    /// protegido ahora.
+    /// protegido ahora. `pick`: la fuente elegida para los `{selection|clipboard}`.
     pub fn read(
         mut self,
         command: &Command,
+        pick: Option<&Marker>,
         hide: &mut dyn FnMut() -> bool,
     ) -> Result<Launch<'a>, Box<Report>> {
-        let wants: Vec<Marker> = (command.markers().into_iter())
-            .filter(|m| !matches!(m, Marker::Argument(_)) && !self.read.contains(m))
+        self.inputs.pick = pick.cloned();
+        let wants: Vec<Marker> = (command.reads(pick).into_iter())
+            .filter(|m| !self.read.contains(m))
             .collect();
         if wants.is_empty() {
             return Ok(self);
@@ -497,7 +499,7 @@ impl<'a> Launch<'a> {
         // La entrada ya está en memoria: el clipboard vuelve a ser del usuario mientras el
         // resultado espera (puede quedar pendiente minutos).
         drop(restore);
-        report.markers = command.markers();
+        report.markers = command.resolved(inputs.pick.as_ref());
         let prompt = match command.render_prompt(&inputs) {
             Ok(prompt) => prompt,
             Err(marker) => {
@@ -1356,6 +1358,16 @@ mod tests {
         llm: &FakeLlm,
         prompt: &str,
     ) -> ((Report, Vec<String>), (u32, u32, u32)) {
+        pick_source(f, llm, prompt, None)
+    }
+
+    /// Como `pick_reads`, con la fuente elegida en el launcher para los `{selection|clipboard}`.
+    fn pick_source(
+        f: &Fakes,
+        llm: &FakeLlm,
+        prompt: &str,
+        pick: Option<&Marker>,
+    ) -> ((Report, Vec<String>), (u32, u32, u32)) {
         let p = ports(f);
         let launch = Launch::begin(&p, &[]).unwrap();
         let reads = || {
@@ -1367,7 +1379,7 @@ mod tests {
         let config = command_with(prompt, "");
         let cmd = config.command("fix").unwrap();
         let mut events = vec![];
-        let read = launch.read(cmd, &mut || {
+        let read = launch.read(cmd, pick, &mut || {
             events.push(format!("hide copias={}", f.copies.borrow()));
             true
         });
@@ -1466,7 +1478,7 @@ mod tests {
         let launch = Launch::begin(&p, &[]).unwrap();
         *f.secure_input.borrow_mut() = true; // el foco cayó en un campo de contraseña
         let config = command_with(PROMPT, "");
-        let read = launch.read(config.command("fix").unwrap(), &mut || true);
+        let read = launch.read(config.command("fix").unwrap(), None, &mut || true);
         assert_eq!(read.err().map(|r| r.outcome), Some(Outcome::Protected));
         assert_eq!((*f.ax_reads.borrow(), *f.copies.borrow()), (0, 0));
         assert_eq!(*f.clipboard.borrow(), original());
@@ -1553,7 +1565,7 @@ mod tests {
             .collect();
         let e = Launch::begin(&p, &[])
             .unwrap()
-            .read(cmd, &mut || true)
+            .read(cmd, None, &mut || true)
             .unwrap()
             .run(
                 cmd,
@@ -1726,5 +1738,43 @@ mod tests {
             [vec![(TEXT.to_string(), b"Hola".to_vec())]]
         );
         assert_eq!(e.outcome, Outcome::CopiedModifiersHeld);
+    }
+
+    #[test]
+    fn con_seleccion_o_clipboard_sin_elegir_vale_la_primera_y_no_se_lee_la_otra() {
+        let f = Fakes::with_selection(Some("ola"));
+        let llm = FakeLlm::replying(Ok("Hola"));
+        let ((e, _), reads) = pick_source(&f, &llm, "Corrige: {selection|clipboard}", None);
+        assert_eq!(*llm.prompts.borrow(), ["Corrige: ola"]);
+        // AX sí, clipboard no, ⌘C no.
+        assert_eq!(reads, (1, 0, 0));
+        assert_eq!(e.markers, [Marker::Selection]);
+        assert_eq!(e.outcome, Outcome::Pasted);
+    }
+
+    #[test]
+    fn con_seleccion_o_clipboard_elegir_el_clipboard_no_lee_la_seleccion() {
+        let f = Fakes::with_selection(Some("ola"));
+        let llm = FakeLlm::replying(Ok("Hola"));
+        let pick = Marker::Clipboard;
+        let ((e, _), reads) = pick_source(&f, &llm, "Corrige: {selection|clipboard}", Some(&pick));
+        assert_eq!(*llm.prompts.borrow(), ["Corrige: original"]);
+        assert_eq!((reads.0, reads.2), (0, 0), "ni AX ni ⌘C");
+        assert_eq!(e.markers, [Marker::Clipboard]);
+        assert!(e.to_string().contains(" marcadores=Clipboard"), "{e}");
+    }
+
+    #[test]
+    fn la_fuente_elegida_vacia_avisa_con_su_mensaje_sin_probar_la_otra() {
+        let f = Fakes::with_selection(None);
+        let llm = FakeLlm::replying(Ok("nunca"));
+        let ((e, _), _) = pick_source(&f, &llm, "{clipboard|selection}", None);
+        // La primera es el clipboard (original): hay texto, se usa.
+        assert_eq!(*llm.prompts.borrow(), ["original"]);
+        assert_eq!(e.markers, [Marker::Clipboard]);
+        let f = Fakes::with_selection(None);
+        let ((e, _), _) = pick_source(&f, &llm, "{clipboard|selection}", Some(&Marker::Selection));
+        assert_eq!(e.outcome, Outcome::Empty(Marker::Selection));
+        assert_eq!(llm.prompts.borrow().len(), 1, "no se llamó al proveedor");
     }
 }

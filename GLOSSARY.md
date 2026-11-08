@@ -27,8 +27,12 @@ Cuánto razona el modelo antes de responder, elegido por comando entre los nivel
 _Avoid_: reasoning effort, creatividad, temperatura
 
 **Marcador**:
-Un hueco del prompt que se rellena al ejecutar el comando: `{selection}`, `{clipboard}` o `{argument}`. Si un marcador queda vacío, el comando no se envía.
+Un hueco del prompt que se rellena al ejecutar el comando: `{selection}`, `{clipboard}`, `{selection|clipboard}` (una **Fuente** a elegir) o `{argument}`. Si un marcador queda vacío, el comando no se envía.
 _Avoid_: placeholder, variable, fuente de entrada
+
+**Fuente**:
+De dónde sale el texto de un marcador `{a|b}`: la selección o el clipboard. El launcher la muestra como radios; la primera del marcador es la predeterminada (y la única que usa el atajo de un comando). Solo se lee la elegida.
+_Avoid_: origen, input source
 
 **Entrada**:
 Los valores con que se rellenaron los marcadores de una invocación.

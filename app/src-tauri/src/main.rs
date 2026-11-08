@@ -200,7 +200,7 @@ mod app {
                         .filter_map(|a| a.strip_prefix("--arg=")?.split_once('='))
                         .map(|(k, v)| (k.to_string(), v.to_string()))
                         .collect();
-                    launcher::launch(app.state(), id.to_string(), arguments)
+                    launcher::launch(app.state(), id.to_string(), arguments, flag("--source=").map(String::from))
                 }
             }
         } else {
@@ -451,7 +451,7 @@ mod app {
         // Se captura antes de leer la key: el diálogo del llavero nunca es el destino. Solo
         // se lee lo que piden los marcadores del comando.
         let ports = ports();
-        let launch = match Launch::begin(&ports, &command.markers()) {
+        let launch = match Launch::begin(&ports, &command.reads(None)) {
             Ok(launch) => launch,
             Err(r) => return report(app, &window, &command.title, &r),
         };

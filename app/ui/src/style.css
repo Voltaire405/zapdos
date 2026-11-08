@@ -292,6 +292,23 @@ pre {
   width: 120px;
   padding: 4px 8px;
 }
+.query .sources {
+  display: flex;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.query .sources label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.query .sources input {
+  accent-color: var(--accent);
+  margin: 0;
+}
 .query .argument.marked {
   border-color: var(--error);
 }

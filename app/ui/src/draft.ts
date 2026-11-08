@@ -19,6 +19,7 @@ export type ModelInfo = { id: string; name: string; efforts: string[] };
 export const MARKERS = [
   { label: "Selección", marker: "{selection}" },
   { label: "Portapapeles", marker: "{clipboard}" },
+  { label: "Selección o portapapeles", marker: "{selection|clipboard}" },
   { label: "Argumento", marker: null },
 ] as const;
 

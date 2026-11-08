@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { COMMAND_ACTIONS, EXPORT_ROW, IMPORT_ROW, hints, initial, onKey, opened, typed, type Row, type State } from "./keys";
+import { COMMAND_ACTIONS, EXPORT_ROW, IMPORT_ROW, SOURCE_LABEL, hints, initial, onKey, opened, typed, type Row, type State } from "./keys";
 
 /** Búsqueda de comandos. `onOpen` avisa a la raíz; `onLaunch` pasa a la vista de resultado y
  * `onEdit`, al editor de comandos (`null`: uno nuevo; `from`: una copia de ese comando). */
@@ -19,6 +19,7 @@ export function Launcher({
   const [opens, setOpens] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const fields = useRef<(HTMLInputElement | null)[]>([]);
+  const radios = useRef<(HTMLInputElement | null)[]>([]);
 
   useEffect(() => {
     const unlisten = listen<{ rows: Row[]; highlight: string | null }>("launcher://open", (e) => {
@@ -32,8 +33,9 @@ export function Launcher({
   // Tras el render: viniendo de la vista de resultado, el campo aún estaba oculto y no
   // podía recibir el foco. Tab y Enter mueven el foco entre la búsqueda y los argumentos.
   useEffect(() => {
-    (state.field === null ? input.current : fields.current[state.field])?.focus();
-  }, [opens, state.field]);
+    const target = state.radio ? radios.current[state.source] : state.field === null ? input.current : fields.current[state.field];
+    target?.focus();
+  }, [opens, state.field, state.radio, state.source]);
 
   const change = (s: State) => {
     if (s.query !== state.query) invoke<Row[]>("search", { query: s.query }).then(setRows);
@@ -53,7 +55,7 @@ export function Launcher({
     const fx = r.effect;
     if (fx?.type === "launch") {
       onLaunch(fx.review);
-      invoke("launch", { id: fx.id, arguments: fx.arguments });
+      invoke("launch", { id: fx.id, arguments: fx.arguments, source: fx.source });
     } else if (fx?.type === "close") {
       invoke("close_launcher");
     } else if (fx?.type === "settings") {
@@ -92,6 +94,7 @@ export function Launcher({
   }, []);
 
   const args = rows[state.selected]?.arguments ?? [];
+  const sources = rows[state.selected]?.sources ?? [];
   return (
     <main>
       <div className="query">
@@ -103,9 +106,34 @@ export function Launcher({
           placeholder="Buscar comandos…"
           value={state.query}
           onChange={(e) => change(typed({ ...state, field: null }, e.target.value))}
-          onFocus={() => state.field !== null && setState({ ...state, field: null })}
+          onFocus={() => (state.field !== null || state.radio) && setState({ ...state, field: null, radio: false })}
           onKeyDown={keyDown}
         />
+        {/* La fuente del hueco {selection|clipboard}: clic o Tab + ←/→ para cambiarla. */}
+        {sources.length > 0 && (
+          <div className="sources" role="radiogroup" aria-label="Fuente">
+            {sources.map((id, i) => (
+              <label
+                key={id}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  setState({ ...state, source: i });
+                }}
+              >
+                <input
+                  type="radio"
+                  name="source"
+                  ref={(el) => void (radios.current[i] = el)}
+                  checked={i === state.source}
+                  onChange={() => {}}
+                  onFocus={() => !state.radio && setState({ ...state, field: null, radio: true })}
+                  onKeyDown={keyDown}
+                />
+                {SOURCE_LABEL[id] ?? id}
+              </label>
+            ))}
+          </div>
+        )}
         {/* Los argumentos del comando resaltado: Tab salta entre ellos y Enter ejecuta. */}
         {args.map((a, i) => (
           <input

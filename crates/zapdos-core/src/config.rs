@@ -88,6 +88,9 @@ fn default_model() -> &'static Model {
 pub enum Marker {
     Selection,
     Clipboard,
+    /// `{selection|clipboard}`: un solo hueco con dos fuentes; el usuario elige una en el
+    /// launcher y, sin elegir, vale la primera.
+    Either(Vec<Marker>),
     /// Un argumento que el usuario escribe en el launcher.
     Argument(Argument),
 }
@@ -109,12 +112,22 @@ impl Marker {
         match self {
             Marker::Selection => "No hay texto seleccionado".into(),
             Marker::Clipboard => "El clipboard no tiene texto".into(),
+            Marker::Either(alts) => alts[0].empty_message(),
             Marker::Argument(a) => format!("Falta el argumento «{}»", a.name),
         }
     }
 
     /// El marcador cuyo contenido entre llaves es `inner`; `None` si no es uno admitido.
     fn parse(inner: &str) -> Option<Marker> {
+        if !inner.starts_with("argument")
+            && let Some((a, b)) = inner.split_once('|')
+        {
+            let source = |s: &str| {
+                Marker::parse(s.trim()).filter(|m| matches!(m, Marker::Selection | Marker::Clipboard))
+            };
+            let (a, b) = (source(a)?, source(b)?);
+            return (a != b).then(|| Marker::Either(vec![a, b]));
+        }
         match inner {
             "selection" => return Some(Marker::Selection),
             "clipboard" => return Some(Marker::Clipboard),
@@ -148,6 +161,22 @@ impl Marker {
             name: name.filter(|n| !n.is_empty())?,
             default,
         }))
+    }
+
+    /// El id de la fuente (`selection`, `clipboard`) tal como viaja entre el launcher y Rust.
+    pub fn source_id(&self) -> Option<&'static str> {
+        match self {
+            Marker::Selection => Some("selection"),
+            Marker::Clipboard => Some("clipboard"),
+            _ => None,
+        }
+    }
+
+    /// La fuente con ese id; `None` si no es una.
+    pub fn from_source(id: &str) -> Option<Marker> {
+        [Marker::Selection, Marker::Clipboard]
+            .into_iter()
+            .find(|m| m.source_id() == Some(id))
     }
 
     /// Mismo hueco: un argumento repetido comparte valor aunque no repita su `default`.
@@ -770,16 +799,30 @@ fn set_value(table: &mut dyn toml_edit::TableLike, key: &str, new: toml_edit::Va
 pub struct Inputs {
     pub selection: Option<String>,
     pub clipboard: Option<String>,
+    /// La fuente que el usuario eligió para los `{selection|clipboard}`; sin ella, la primera.
+    pub pick: Option<Marker>,
     /// Lo escrito en los campos del launcher, por nombre de argumento.
     pub arguments: HashMap<String, String>,
 }
 
 impl Inputs {
+    /// El marcador concreto de `marker`: una alternativa resuelve a la elegida o a la primera.
+    pub fn resolve<'a>(&'a self, marker: &'a Marker) -> &'a Marker {
+        match marker {
+            Marker::Either(alts) => alts
+                .iter()
+                .find(|a| Some(*a) == self.pick.as_ref())
+                .unwrap_or(&alts[0]),
+            m => m,
+        }
+    }
+
     /// El valor de `marker` (un argumento vacío toma su `default`); `None` si está vacío.
     pub fn get<'a>(&'a self, marker: &'a Marker) -> Option<&'a str> {
-        let value = match marker {
+        let value = match self.resolve(marker) {
             Marker::Selection => self.selection.as_deref(),
             Marker::Clipboard => self.clipboard.as_deref(),
+            Marker::Either(_) => None,
             Marker::Argument(a) => (self.arguments.get(&a.name).map(String::as_str))
                 .filter(|s| !s.is_empty())
                 .or(a.default.as_deref()),
@@ -802,6 +845,43 @@ impl Command {
         found
     }
 
+    /// Los marcadores con cada `{a|b}` resuelto a la fuente `pick` (o a la primera), sin repetir.
+    pub fn resolved(&self, pick: Option<&Marker>) -> Vec<Marker> {
+        let inputs = Inputs {
+            pick: pick.cloned(),
+            ..Inputs::default()
+        };
+        let mut out: Vec<Marker> = Vec::new();
+        for m in self.markers() {
+            let m = inputs.resolve(&m).clone();
+            if !out.iter().any(|o| o.same(&m)) {
+                out.push(m);
+            }
+        }
+        out
+    }
+
+    /// Lo que se lee del destino al ejecutar con la fuente `pick`: sin argumentos.
+    pub fn reads(&self, pick: Option<&Marker>) -> Vec<Marker> {
+        (self.resolved(pick).into_iter())
+            .filter(|m| !matches!(m, Marker::Argument(_)))
+            .collect()
+    }
+
+    /// Los ids de las fuentes entre las que elige el usuario (las del primer `{a|b}`); vacío
+    /// si el prompt no tiene alternativa.
+    // ponytail: una sola elección por comando; con dos `{a|b}` distintos manda el primero.
+    pub fn sources(&self) -> Vec<&'static str> {
+        (self.markers().into_iter())
+            .find_map(|m| match m {
+                Marker::Either(alts) => Some(alts),
+                _ => None,
+            })
+            .map_or(vec![], |alts| {
+                alts.iter().filter_map(Marker::source_id).collect()
+            })
+    }
+
     /// Los argumentos del prompt, en orden y sin repetir.
     pub fn arguments(&self) -> Vec<Argument> {
         (self.markers().into_iter())
@@ -817,7 +897,7 @@ impl Command {
     pub fn render_prompt(&self, inputs: &Inputs) -> Result<String, Marker> {
         let markers = self.markers();
         if let Some(m) = markers.iter().find(|m| inputs.get(m).is_none()) {
-            return Err(m.clone());
+            return Err(inputs.resolve(m).clone());
         }
         let mut out = String::new();
         for piece in pieces(self.prompt.get_ref()) {
@@ -862,6 +942,33 @@ impl Command {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selection_o_clipboard_es_un_hueco_con_dos_fuentes_en_orden() {
+        let prompt = |p: &str| {
+            let src = format!("[[command]]\nid = \"c\"\ntitle = \"C\"\nprompt = {p:?}\n");
+            Config::parse(&src).unwrap()
+        };
+        let c = prompt("Di {selection|clipboard} y {argument name=\"a|b\"}");
+        let c = &c.commands[0];
+        assert_eq!(
+            c.markers()[0],
+            Marker::Either(vec![Marker::Selection, Marker::Clipboard])
+        );
+        assert_eq!(c.sources(), ["selection", "clipboard"]);
+        assert_eq!(c.arguments()[0].name, "a|b");
+        // Sin elegir, la primera; con `pick`, esa.
+        assert_eq!(c.reads(None), [Marker::Selection]);
+        assert_eq!(c.reads(Some(&Marker::Clipboard)), [Marker::Clipboard]);
+        let c = prompt("{clipboard | selection}");
+        assert_eq!(c.commands[0].sources(), ["clipboard", "selection"]);
+        // Repetida, vacía o con una fuente ajena: queda literal y sin radios.
+        for bad in ["{selection|selection}", "{selection|}", "{selection|argument}"] {
+            let c = prompt(bad);
+            assert!(c.commands[0].sources().is_empty(), "{bad}");
+            assert!(c.commands[0].markers().iter().all(|m| !matches!(m, Marker::Either(_))));
+        }
+    }
 
     #[test]
     fn recargar_aplica_los_cambios_y_un_archivo_invalido_mantiene_la_ultima_config_valida() {

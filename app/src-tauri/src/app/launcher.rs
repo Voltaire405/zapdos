@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::Shortcut;
-use zapdos_core::config::{Argument, Config};
+use zapdos_core::config::{Argument, Config, Marker};
 use zapdos_core::in_flight::Ticket;
 use zapdos_core::invocation::{FOCUS_POLL, FOCUS_TIMEOUT};
 use zapdos_core::invocation::{Launch, Outcome};
@@ -40,10 +40,13 @@ const EXPORT_TITLE: &str = "Exportar comandos";
 #[derive(Default)]
 pub struct Picking(Mutex<Option<Picker>>);
 
+/// Lo elegido: el id de la fila, sus argumentos por nombre y la fuente de `{selection|clipboard}`.
+type Choice = (String, HashMap<String, String>, Option<String>);
+
 struct Picker {
     config: Arc<Config>,
     recents: Recents,
-    choice: mpsc::Sender<Option<(String, HashMap<String, String>)>>,
+    choice: mpsc::Sender<Option<Choice>>,
 }
 
 /// Lo que recibe la vista al abrirse: las filas y, si lo abrió el atajo de un comando con
@@ -66,6 +69,8 @@ pub struct Row {
     arguments: Vec<Argument>,
     /// Qué leerá al ejecutarse («Usa: selección»); vacío si nada.
     uses: String,
+    /// Las fuentes entre las que elige el usuario (radios); vacío si el prompt no tiene `{a|b}`.
+    sources: Vec<&'static str>,
 }
 
 /// Registra el atajo de `[launcher]` (`hotkey_macos` manda sobre `hotkey`).
@@ -178,7 +183,7 @@ fn pick_and_run(
         pressed.elapsed().as_secs_f64() * 1e3
     );
     // Cerrar sin elegir suelta `launch`, que no leyó nada.
-    let Ok(Some((id, arguments))) = choice.recv() else {
+    let Ok(Some((id, arguments, source))) = choice.recv() else {
         return;
     };
     if id == IMPORT_ROW {
@@ -201,7 +206,8 @@ fn pick_and_run(
         let _ = std::fs::write(path, recents.to_json());
     }
     // Antes de leer la key: el diálogo del llavero nunca recibe el ⌘C simulado.
-    let launch = match launch.read(command, &mut || yield_keyboard(&window)) {
+    let pick = source.as_deref().and_then(Marker::from_source);
+    let launch = match launch.read(command, pick.as_ref(), &mut || yield_keyboard(&window)) {
         Ok(launch) => launch,
         Err(r) => {
             hide(app);
@@ -261,6 +267,7 @@ impl Picker {
                     model: c.registry_model().id.to_string(),
                     arguments: c.arguments(),
                     uses: uses(c),
+                    sources: c.sources(),
                 }
             })
             .chain(
@@ -274,6 +281,7 @@ impl Picker {
                         model: String::new(),
                         arguments: vec![],
                         uses: String::new(),
+                        sources: vec![],
                     }),
             )
             .collect()
@@ -310,9 +318,14 @@ pub fn search(state: tauri::State<Picking>, query: String) -> Vec<Row> {
 /// Enter (o ⌘Enter: la vista no ofrece la acción primaria) sobre una fila, con lo escrito
 /// en sus campos de argumento (por nombre).
 #[tauri::command]
-pub fn launch(state: tauri::State<Picking>, id: String, arguments: HashMap<String, String>) {
+pub fn launch(
+    state: tauri::State<Picking>,
+    id: String,
+    arguments: HashMap<String, String>,
+    source: Option<String>,
+) {
     if let Some(p) = state.0.lock().unwrap().take() {
-        let _ = p.choice.send(Some((id, arguments)));
+        let _ = p.choice.send(Some((id, arguments, source)));
     }
 }
 
