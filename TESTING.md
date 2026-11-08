@@ -1,5 +1,25 @@
 # Pruebas manuales y guiadas
 
+## Desarrollo con recarga en caliente
+
+Para iterar sobre la UI sin recompilar: cierra el Zapdos instalado (instancia única) y arranca
+
+```sh
+cd app && ui/node_modules/.bin/tauri dev
+```
+
+Levanta Vite en `localhost:5173` y la app de depuración (`target/debug/zapdos`) cargando la UI desde él.
+
+- **`app/ui` (React, CSS):** se aplica en caliente en ~2 s, sin recargar la ventana: el launcher sigue abierto con su estado. Si un componente no admite recarga en caliente, Vite recarga la página.
+- **Rust (`app/src-tauri`, `crates/`):** `tauri dev` recompila y reinicia la app.
+- **`tauri.conf.json`:** `tauri dev` lo detecta, recompila y reinicia solo.
+
+**El CSP no se aplica en desarrollo:** la UI la sirve Vite, y un recurso que el `csp` de `tauri.conf.json` bloquea (como las imágenes `data:` sin `img-src … data:`) se ve en `tauri dev` y falla en el `.app`. Un cambio que añade un tipo de recurso se comprueba en el bundle (`capturas.sh`).
+
+Para ver un cambio sin teclado, con la instancia de desarrollo en marcha: `target/debug/zapdos --icono=launcher` abre el launcher (y `--icono=settings`, Ajustes) y `screencapture -x <png>` lo fotografía. `pgrep -xl zapdos` muestra si ya hay una instancia de desarrollo; si la hay, edita y mira, sin compilar ni relanzar.
+
+El permiso de Accesibilidad y la key del llavero valen para la instancia de desarrollo; el llavero vuelve a preguntar tras cada recompilación de Rust, no al recargar la UI.
+
 ## Fase 0 — gate del spike en macOS (ticket 05)
 
 Requisitos: la firma «Zapdos Dev» (`./scripts/setup-firma-macos.sh`), el permiso de Accesibilidad concedido al spike y, para la terminal que ejecuta el script, el permiso de Accesibilidad y de Automatización (System Events, TextEdit, Script Editor, Chrome, VS Code).

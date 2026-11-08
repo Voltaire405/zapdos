@@ -34,6 +34,6 @@ La navegación de Raycast: **Tab avanza** (launcher → chat) y **Esc retrocede*
 
 ## Al cambiar la UI
 
-Para verla como queda, `SKIP_BUILD=1 ./scripts/capturas.sh` (sin `SKIP_BUILD` compila antes) deja el launcher, el resultado y Ajustes en `target/capturas/`; cierra el Zapdos abierto. Lo que carga el CSS con `url()` (`data:`, fuentes, imágenes) pasa por el `csp` de `app/src-tauri/tauri.conf.json`: un tipo nuevo de recurso puede necesitar su directiva.
+Para verla como queda sin recompilar, usa la instancia de `tauri dev` con recarga en caliente (`TESTING.md` → «Desarrollo con recarga en caliente»): edita y fotografía. Para el juego completo de capturas (fondo claro y oscuro), `SKIP_BUILD=1 ./scripts/capturas.sh` las deja en `target/capturas/`; cierra cualquier Zapdos abierto, también el de desarrollo. Lo que carga el CSS con `url()` (`data:`, fuentes, imágenes) pasa por el `csp` de `app/src-tauri/tauri.conf.json`: un tipo nuevo de recurso puede necesitar su directiva, y como `tauri dev` no aplica el CSP, compruébalo en el bundle (`capturas.sh`).
 
 Pantalla nueva o rediseñada: compárala con su equivalente en Raycast (pide la captura si no la tienes), cumple cada regla de arriba y deja verdes `pnpm --dir app/ui test` (incluye el contraste) y `pnpm --dir app/ui build`. La ventana del launcher mide 760×480 (esquinas de 24px, como Raycast): comprueba que todo cabe sin desplazar el contenido fijo.
