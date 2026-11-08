@@ -79,6 +79,8 @@ export function Editor({ id, from, onBack }: { id: string | null; from?: string;
 
   const openMenu = (typed: boolean) => {
     const t = prompt.current!;
+    // Las flechas y Enter las lleva el textarea: con el botón, el foco debe seguir (o volver) a él.
+    t.focus();
     setMenu({ index: 0, start: t.selectionStart, end: t.selectionEnd, typed, naming: null });
   };
   const closeMenu = (m: MarkerMenu, snippet: string | null) => {
@@ -170,13 +172,19 @@ export function Editor({ id, from, onBack }: { id: string | null; from?: string;
               onChange={(e) => set({ prompt: e.target.value })}
               onKeyDown={promptKey}
             />
-            <button type="button" className="marker-button" title="Insertar marcador" onClick={() => openMenu(false)}>
+            <button type="button" className="marker-button" title="Insertar marcador" onMouseDown={(e) => e.preventDefault()} onClick={() => openMenu(false)}>
               {"{ }"}
             </button>
             {menu && (
               <ul className="menu markers" role="listbox">
                 {MARKERS.map((m, i) => (
-                  <li key={m.label} role="option" aria-selected={i === menu.index} onMouseDown={(e) => (e.preventDefault(), choose(menu, i))}>
+                  <li
+                    key={m.label}
+                    role="option"
+                    aria-selected={i === menu.index}
+                    onMouseMove={() => menu.naming === null && i !== menu.index && setMenu({ ...menu, index: i })}
+                    onMouseDown={(e) => (e.preventDefault(), choose(menu, i))}
+                  >
                     {m.label}
                   </li>
                 ))}
