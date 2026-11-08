@@ -490,9 +490,10 @@ mod app {
                 notify(app, "Resultado copiado al portapapeles")
             }
             Outcome::InputCopied => notify(app, "Entrada copiada al portapapeles"),
-            // La vista sigue abierta con el error hasta Esc.
+            // La vista sigue abierta con el error hasta Esc; sin key, Enter abre Ajustes.
             Outcome::LlmFailed(e) => {
-                let _ = window.emit("invocation://error", e);
+                let payload = serde_json::json!({ "message": e, "no_key": e == NO_KEY });
+                let _ = window.emit("invocation://error", payload);
             }
             Outcome::ClipboardWriteFailed | Outcome::PasteFailed => {
                 notify(app, "No se pudo pegar el resultado")

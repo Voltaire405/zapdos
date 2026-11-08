@@ -11,9 +11,6 @@ import "./style.css";
 
 type Phase = "streaming" | "done" | "error";
 
-/** El error sin key (`llm::NO_KEY` en Rust): Enter abre Ajustes en «IA». */
-const NO_KEY = "Configura tu key de Anthropic";
-
 /// Menú de acciones (⌘K): `id` es el argumento del comando `menu` de Rust.
 const ACTIONS = [
   { id: "paste", label: "Paste" },
@@ -29,13 +26,15 @@ function ResultView({ active, review }: { active: boolean; review: boolean }) {
   const [title, setTitle] = useState("");
   const [text, setText] = useState("");
   const [error, setError] = useState("");
+  // El error es el de sin key (`llm::NO_KEY` en Rust): Enter abre Ajustes en «IA».
+  const [noKey, setNoKey] = useState(false);
   const [phase, setPhase] = useState<Phase>("streaming");
   // Índice seleccionado del menú de acciones; `null` = cerrado.
   const [menu, setMenu] = useState<number | null>(null);
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
-  const errorRef = useRef(error);
-  errorRef.current = error;
+  const noKeyRef = useRef(noKey);
+  noKeyRef.current = noKey;
   const menuRef = useRef(menu);
   menuRef.current = menu;
   const props = useRef({ active, review });
@@ -47,13 +46,15 @@ function ResultView({ active, review }: { active: boolean; review: boolean }) {
         setTitle(e.payload);
         setText("");
         setError("");
+        setNoKey(false);
         setPhase("streaming");
         setMenu(null);
       }),
       listen<string>("invocation://delta", (e) => setText((t) => t + e.payload)),
       listen("invocation://done", () => setPhase("done")),
-      listen<string>("invocation://error", (e) => {
-        setError(e.payload);
+      listen<{ message: string; no_key: boolean }>("invocation://error", (e) => {
+        setError(e.payload.message);
+        setNoKey(e.payload.no_key);
         setPhase("error");
       }),
     ];
@@ -78,7 +79,7 @@ function ResultView({ active, review }: { active: boolean; review: boolean }) {
         return;
       }
       // Enter solo actúa con el resultado completo: nunca se pega a medias.
-      if (e.key === "Enter" && phaseRef.current === "error" && errorRef.current === NO_KEY) {
+      if (e.key === "Enter" && phaseRef.current === "error" && noKeyRef.current) {
         e.preventDefault();
         invoke("open_settings", { section: "ia" });
       } else if (e.key === "Enter" && phaseRef.current === "done" && !props.current.review) {
@@ -124,7 +125,7 @@ function ResultView({ active, review }: { active: boolean; review: boolean }) {
         {phase === "streaming" && "Generando…  Esc cancela"}
         {phase === "done" &&
           `${review ? "" : "↵ Acción primaria   "}⌘K Acciones   Esc descarta`}
-        {phase === "error" && (error === NO_KEY ? "↵ Abrir Ajustes   Esc cierra" : "Esc cierra")}
+        {phase === "error" && (noKey ? "↵ Abrir Ajustes   Esc cierra" : "Esc cierra")}
       </footer>
     </main>
   );
