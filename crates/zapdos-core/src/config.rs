@@ -1,7 +1,7 @@
 //! `commands.toml`: carga, validación con línea y render de marcadores.
 
 use crate::models::{self, MODELS, Model};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -109,7 +109,7 @@ const MARKERS: [(&str, Marker); 3] = [
 ];
 
 /// Acción primaria de Enter.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Output {
     #[default]
@@ -352,6 +352,8 @@ impl ConfigHandle {
     ) -> Result<Option<Arc<Config>>, String> {
         let mut seen = self.file.lock().unwrap_or_else(|e| e.into_inner());
         let src = std::fs::read_to_string(&self.path).map_err(|e| e.to_string())?;
+        // Un archivo ya inválido (editado a mano) no se sobrescribe: el error trae su línea.
+        Config::parse(&src).map_err(|e| e.to_string())?;
         let out = edit(&src)?;
         // Una edición que dejaría el archivo inválido no lo toca.
         Config::parse(&out).map_err(|e| e.to_string())?;
@@ -414,6 +416,111 @@ pub fn set_hotkey(src: &str, command: Option<&str>, hotkey: &str) -> Result<Stri
     Ok(doc.to_string())
 }
 
+/// Un comando tal como lo edita el editor de comandos (y lo recibe para editarlo).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Draft {
+    pub title: String,
+    pub prompt: String,
+    /// `None`: el modelo predeterminado.
+    pub model: Option<String>,
+    /// `None`: no se envía y el modelo usa el suyo.
+    pub effort: Option<String>,
+    pub output: Output,
+    pub hotkey: Option<String>,
+}
+
+/// Añade un `[[command]]` al final con un id nuevo sacado del título. Devuelve el texto y el id.
+pub fn create_command(src: &str, draft: &Draft) -> Result<(String, String), String> {
+    use toml_edit::{ArrayOfTables, DocumentMut, Item, Table};
+    let mut doc: DocumentMut = src.parse().map_err(|e| format!("{e}"))?;
+    let commands = doc
+        .entry("command")
+        .or_insert(Item::ArrayOfTables(ArrayOfTables::new()))
+        .as_array_of_tables_mut()
+        .ok_or("`command` no es una lista de tablas")?;
+    let taken: HashSet<&str> = commands
+        .iter()
+        .filter_map(|t| t.get("id")?.as_str())
+        .collect();
+    let base = slug(&draft.title);
+    let id = std::iter::once(base.clone())
+        .chain((2..).map(|n| format!("{base}-{n}")))
+        .find(|id| !taken.contains(id.as_str()))
+        .expect("los sufijos no se acaban");
+    let mut table = Table::new();
+    table.insert("id", toml_edit::value(id.as_str()));
+    write_draft(&mut table, draft)?;
+    commands.push(table);
+    Ok((doc.to_string(), id))
+}
+
+/// Reescribe el comando `id` con los campos del editor; el id no cambia (recientes y atajos).
+pub fn update_command(src: &str, id: &str, draft: &Draft) -> Result<String, String> {
+    use toml_edit::{DocumentMut, Item};
+    let mut doc: DocumentMut = src.parse().map_err(|e| format!("{e}"))?;
+    let table = doc
+        .get_mut("command")
+        .and_then(Item::as_array_of_tables_mut)
+        .and_then(|a| {
+            a.iter_mut()
+                .find(|t| t.get("id").and_then(Item::as_str) == Some(id))
+        })
+        .ok_or_else(|| format!("el comando `{id}` no existe"))?;
+    write_draft(table, draft)?;
+    Ok(doc.to_string())
+}
+
+/// El id de un título: minúsculas sin tildes y guiones («Mejorar redacción» →
+/// `mejorar-redaccion`); `comando` si no queda nada.
+fn slug(title: &str) -> String {
+    let folded: String = crate::launcher::fold(title)
+        .chars()
+        .map(|c| match c {
+            'ñ' => 'n',
+            c if c.is_ascii_alphanumeric() => c,
+            _ => ' ',
+        })
+        .collect();
+    let slug = folded.split_whitespace().collect::<Vec<_>>().join("-");
+    if slug.is_empty() {
+        "comando".into()
+    } else {
+        slug
+    }
+}
+
+/// Escribe los campos del editor en la tabla de un comando: cambia los valores conservando
+/// su comentario de línea y quita los opcionales vacíos. `keywords` y demás no se tocan.
+fn write_draft(table: &mut dyn toml_edit::TableLike, draft: &Draft) -> Result<(), String> {
+    use toml_edit::Value;
+    let title = draft.title.trim();
+    if title.is_empty() {
+        return Err("el comando necesita un nombre".into());
+    }
+    if draft.prompt.trim().is_empty() {
+        return Err("el comando necesita un prompt".into());
+    }
+    set_value(table, "title", Value::from(title));
+    let output = match draft.output {
+        Output::Paste => "paste",
+        Output::Copy => "copy",
+    };
+    let optional = [
+        ("model", draft.model.as_deref()),
+        ("effort", draft.effort.as_deref()),
+        ("hotkey", draft.hotkey.as_deref()),
+        ("output", Some(output)),
+    ];
+    for (key, value) in optional {
+        match value.filter(|v| !v.is_empty()) {
+            Some(v) => set_value(table, key, Value::from(v)),
+            None => drop(table.remove(key)),
+        }
+    }
+    set_value(table, "prompt", Value::from(draft.prompt.as_str()));
+    Ok(())
+}
+
 /// Escribe `[tray] visible` sin tocar comentarios ni formato (Ajustes → General).
 pub fn set_status_icon_visible(src: &str, visible: bool) -> Result<String, String> {
     use toml_edit::{DocumentMut, Item, Table, Value};
@@ -430,6 +537,8 @@ pub fn set_status_icon_visible(src: &str, visible: bool) -> Result<String, Strin
 /// Cambia el valor de `key` conservando su comentario de línea, o lo añade al final.
 fn set_value(table: &mut dyn toml_edit::TableLike, key: &str, new: toml_edit::Value) {
     match table.get_mut(key).and_then(toml_edit::Item::as_value_mut) {
+        // El mismo texto conserva su forma (`'''`, `"""`…).
+        Some(value) if value.as_str().is_some() && value.as_str() == new.as_str() => {}
         Some(value) => {
             let decor = value.decor().clone();
             *value = new;
@@ -494,6 +603,18 @@ impl Command {
     /// El modelo del registro que usa: el suyo o el predeterminado.
     pub fn registry_model(&self) -> &'static Model {
         self.registry_model
+    }
+
+    /// Lo que edita el editor de comandos, tal como está en el archivo.
+    pub fn draft(&self) -> Draft {
+        Draft {
+            title: self.title.clone(),
+            prompt: self.prompt.get_ref().clone(),
+            model: self.model.as_ref().map(|m| m.get_ref().clone()),
+            effort: self.effort().map(str::to_string),
+            output: self.output,
+            hotkey: self.hotkey.clone(),
+        }
     }
 
     /// El esfuerzo de razonamiento, si el comando fija uno.
@@ -579,6 +700,124 @@ mod tests {
             "la recarga siguiente no ve cambios"
         );
         std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn con_el_toml_invalido_en_disco_editar_falla_con_su_linea_y_no_toca_el_archivo() {
+        let path = std::env::temp_dir().join(format!("zapdos-bad-{}.toml", std::process::id()));
+        let live = ConfigHandle::new(path.clone());
+        let draft = draft("Nuevo", "{selection}");
+        let cases = [
+            (format!("{VALID}\n[[command]]\nid = 3\n"), 26),
+            (VALID.replace("\"claude-opus-5-5\"", "\"gpt-4o-mini\""), 13),
+            (VALID.replace("visible = false", "visible = sí"), 8),
+        ];
+        for (bad, line) in cases {
+            std::fs::write(&path, &bad).unwrap();
+            let e = live
+                .edit(|src| create_command(src, &draft).map(|(out, _)| out))
+                .unwrap_err();
+            assert!(e.contains(&format!("línea {line}:")), "{e}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), bad);
+        }
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn crear_un_comando_lo_anade_al_final_con_un_id_del_nombre_sin_colisiones() {
+        let src = VALID.replace("[tray]\nvisible = false\n", "")
+            + "\n[tray]  # al final\nvisible = true\n";
+        let mut d = draft("Mejorar redacción", "Mejora:\n\n{selection}");
+        d.model = Some("claude-opus-5-5".into());
+        d.effort = Some("high".into());
+        d.output = Output::Copy;
+        d.hotkey = Some("Ctrl+Alt+M".into());
+        let (out, id) = create_command(&src, &d).unwrap();
+        assert_eq!(id, "mejorar-redaccion");
+        // Tras el último comando: el resto, con sus comentarios, no cambia.
+        let (commands, tray) = src.split_at(src.find("\n[tray]").unwrap());
+        assert!(out.starts_with(commands) && out.ends_with(tray), "{out}");
+        let c = Config::parse(&out).unwrap();
+        let cmd = c.command("mejorar-redaccion").unwrap();
+        assert_eq!(cmd.draft(), d);
+        let (out, id) = create_command(&out, &d).unwrap();
+        assert_eq!(id, "mejorar-redaccion-2");
+        let (_, id) = create_command(&out, &draft("¿¡ !?", "x")).unwrap();
+        assert_eq!(id, "comando");
+        let (_, id) = create_command(COMMENTED, &draft("  Fix  ", "x")).unwrap();
+        assert_eq!(id, "fix-2", "«fix» ya existe");
+    }
+
+    #[test]
+    fn editar_un_comando_cambia_sus_campos_en_su_sitio_sin_cambiar_el_id() {
+        let src = VALID.replace("output = \"copy\"", "output = \"copy\"  # mío");
+        let mut d = Config::parse(&src).unwrap().command("fix").unwrap().draft();
+        d.title = "Corregir texto".into();
+        d.output = Output::Paste;
+        d.model = None;
+        d.effort = None;
+        d.hotkey = Some("Ctrl+Alt+F".into());
+        let out = update_command(&src, "fix", &d).unwrap();
+        let expected = src
+            .replace("title = \"Corregir\"", "title = \"Corregir texto\"")
+            .replace("model = \"claude-opus-5-5\"\neffort = \"high\"\n", "")
+            .replace("\"copy\"  # mío", "\"paste\"  # mío")
+            .replace(
+                "keywords = [\"ortografía\"]\nstrip_code_fence = true\n",
+                "keywords = [\"ortografía\"]\nstrip_code_fence = true\nhotkey = \"Ctrl+Alt+F\"\n",
+            );
+        assert_eq!(out, expected);
+        assert_eq!(
+            Config::parse(&out).unwrap().command("fix").unwrap().draft(),
+            d
+        );
+        assert!(update_command(&src, "nada", &d).is_err());
+        // Un prompt sin cambios conserva su forma (`"""` con `\` en la semilla).
+        let mut d = Config::parse(SEED)
+            .unwrap()
+            .command("explicar")
+            .unwrap()
+            .draft();
+        d.title = "Explicar".into();
+        let out = update_command(SEED, "explicar", &d).unwrap();
+        assert_eq!(
+            out,
+            SEED.replace("\"Explicar de forma simple\"", "\"Explicar\"")
+        );
+    }
+
+    #[test]
+    fn guardar_sin_nombre_sin_prompt_o_con_un_modelo_o_esfuerzo_no_admitido_se_rechaza() {
+        let path = std::env::temp_dir().join(format!("zapdos-reject-{}.toml", std::process::id()));
+        std::fs::write(&path, VALID).unwrap();
+        let live = ConfigHandle::new(path.clone());
+        let mut bad = vec![draft(" ", "x"), draft("T", "\n")];
+        let mut model = draft("T", "x");
+        model.model = Some("gpt-4o-mini".into());
+        let mut effort = draft("T", "x");
+        effort.effort = Some("max".into());
+        bad.extend([model, effort]);
+        for d in bad {
+            let created = live.edit(|src| create_command(src, &d).map(|(out, _)| out));
+            assert!(created.is_err(), "{d:?}");
+            assert!(
+                live.edit(|src| update_command(src, "eco", &d)).is_err(),
+                "{d:?}"
+            );
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), VALID);
+        }
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    fn draft(title: &str, prompt: &str) -> Draft {
+        Draft {
+            title: title.into(),
+            prompt: prompt.into(),
+            model: None,
+            effort: None,
+            output: Output::Paste,
+            hotkey: None,
+        }
     }
 
     #[test]

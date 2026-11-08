@@ -53,6 +53,12 @@ pub fn rank(commands: &[Command], query: &str, recents: &Recents) -> Vec<usize> 
     scored.into_iter().map(|(_, i)| i).collect()
 }
 
+/// Si una fila fija del launcher («Crear comando») coincide con `query`, con el mismo fuzzy
+/// que los comandos. Con la búsqueda vacía, siempre.
+pub fn matches(title: &str, query: &str) -> bool {
+    score(&fold(title), &fold(query.trim())).is_some()
+}
+
 /// Qué hace Enter sobre una fila. El launcher abre sin leer nada: si la selección o el
 /// clipboard quedan vacíos se avisa al ejecutar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -87,7 +93,7 @@ pub fn uses(command: &Command) -> String {
 }
 
 /// Minúsculas y sin tildes, para comparar como escribe el usuario.
-fn fold(s: &str) -> String {
+pub(crate) fn fold(s: &str) -> String {
     s.to_lowercase()
         .chars()
         .map(|c| match c {
@@ -192,6 +198,15 @@ mod tests {
             ids(&c, rank(&c.commands, "", &reloaded)),
             ["translate", "fix", "tone"]
         );
+    }
+
+    #[test]
+    fn las_filas_fijas_se_buscan_con_el_mismo_fuzzy() {
+        assert!(matches("Crear comando", ""));
+        assert!(matches("Crear comando", "crea"));
+        assert!(matches("Crear comando", "comando"));
+        assert!(matches("Crear comando", "crcm"));
+        assert!(!matches("Crear comando", "traducir"));
     }
 
     fn with_prompt(prompt: &str) -> Config {
