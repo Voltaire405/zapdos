@@ -655,6 +655,26 @@ mod app {
             .body(body)
             .show();
     }
+
+    /// Una alerta nativa con un solo botón, desde cualquier hilo.
+    fn show(app: &AppHandle, message: &'static str, info: String) {
+        on_main(app, move || {
+            zapdos_platform::dialogs::alert(message, &info, &["Aceptar"], None)
+        });
+    }
+
+    /// Ejecuta `f` en el hilo principal y espera su resultado.
+    fn on_main<T: Send + 'static>(
+        app: &AppHandle,
+        f: impl FnOnce() -> T + Send + 'static,
+    ) -> Option<T> {
+        let (tx, rx) = mpsc::channel();
+        app.run_on_main_thread(move || {
+            let _ = tx.send(f());
+        })
+        .ok()?;
+        rx.recv().ok()
+    }
 }
 
 #[cfg(target_os = "macos")]

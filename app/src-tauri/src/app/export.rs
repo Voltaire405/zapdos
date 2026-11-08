@@ -1,8 +1,7 @@
 //! Exportar comandos (ticket 08): la fila «Exportar comandos» guarda todos y ⌘K → Exportar
 //! solo uno, en un JSON con la forma de Raycast. La lógica vive en `config::raycast`.
 
-use super::current_config;
-use super::import::{on_main, show};
+use super::{current_config, on_main, show};
 use std::path::PathBuf;
 use tauri::AppHandle;
 use zapdos_core::config::raycast;

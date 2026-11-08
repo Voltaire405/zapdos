@@ -2,9 +2,8 @@
 //! abrir archivo, pregunta por cada nombre repetido y escribe `commands.toml` de una vez.
 //! Los diálogos son los nativos de AppKit; la lógica vive en `config::raycast`.
 
-use super::{current_config, edit_config};
+use super::{current_config, edit_config, on_main, show};
 use std::path::PathBuf;
-use std::sync::mpsc;
 use tauri::AppHandle;
 use zapdos_core::config::raycast::{self, Decision};
 use zapdos_platform::dialogs;
@@ -78,23 +77,4 @@ fn ask(message: &str) -> (Decision, bool) {
     let (i, all) = dialogs::alert(message, info, &buttons, Some("Aplicar a todos"));
     let d = [Decision::Replace, Decision::KeepBoth, Decision::Skip];
     (d.get(i).copied().unwrap_or(Decision::Skip), all)
-}
-
-pub(super) fn show(app: &AppHandle, message: &'static str, info: String) {
-    on_main(app, move || {
-        dialogs::alert(message, &info, &["Aceptar"], None)
-    });
-}
-
-/// Ejecuta `f` en el hilo principal y espera su resultado.
-pub(super) fn on_main<T: Send + 'static>(
-    app: &AppHandle,
-    f: impl FnOnce() -> T + Send + 'static,
-) -> Option<T> {
-    let (tx, rx) = mpsc::channel();
-    app.run_on_main_thread(move || {
-        let _ = tx.send(f());
-    })
-    .ok()?;
-    rx.recv().ok()
 }
