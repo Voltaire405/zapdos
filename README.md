@@ -25,6 +25,26 @@ pnpm --dir app/ui install
 codesign --force --deep --sign "Zapdos Dev" target/debug/bundle/macos/Zapdos.app
 ```
 
+### Build de producción
+
+Es el mismo comando sin `--debug`; el `.app` sale en `target/release/` y se firma igual:
+
+```sh
+pnpm --dir app/ui install
+(cd app && ui/node_modules/.bin/tauri build --bundles app)
+codesign --force --deep --sign "Zapdos Dev" target/release/bundle/macos/Zapdos.app
+```
+
+Diferencias con la build `--debug` (las de la tabla son solo de depuración y se quitan en release):
+
+| | `--debug` (e2e, desarrollo) | Producción |
+| --- | --- | --- |
+| Ruta del `.app` | `target/debug/bundle/macos/` | `target/release/bundle/macos/` |
+| Ganchos de línea de comandos (`--icono=`, `--settings=`, `--hotkey=`, `--editor=`, `--launcher-key=`…) | activos | ignorados |
+| Variables de entorno de prueba (`ZAPDOS_CONFIG`, `ZAPDOS_TEST_KEYS_DIR`, `ZAPDOS_KEY_ACCOUNT`…) | se leen | se ignoran: `commands.toml` siempre en `~/Library/Application Support/com.voltaire405.zapdos/` y la key en el Llavero real |
+| Eventos `debug://` de la UI y trazas `zapdos: …` en stderr | activos | ausentes |
+| Compilación | sin optimizar | optimizada (`cargo build --release` por debajo) y más lenta de compilar |
+
 ## Probar
 
 Lo mismo que corre el CI, más la UI:
