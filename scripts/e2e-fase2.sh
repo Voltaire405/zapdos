@@ -17,6 +17,9 @@
 #      el log rotativo no contiene los textos ni keys.
 #      Ticket 03: el atajo de un comando con dos argumentos abre el launcher con él
 #      resaltado y, con los valores, pega el resultado; sin uno de ellos no se envía.
+# Ticket 05: crear un comando desde el editor (gancho `--editor`), verlo en el launcher y
+#   ejecutarlo; editarlo y usar su atajo sin reiniciar; con el toml inválido, guardar falla
+#   con la línea y no toca el archivo.
 # Ticket 11:
 #   7. ⌘K → Copy Response deja el resultado en el clipboard sin tocar el documento;
 #   8. clic fuera (a Script Editor) durante el stream oculta la ventana; un atajo de
@@ -134,10 +137,11 @@ EOT
   else
     row "Comando nuevo sin reiniciar" "❌" "$(alive); $(tail -1 "$LOG")"
   fi
+  local kept; kept=$(count "se mantiene la configuración anterior")
   printf '\n[[command]]\nid = 3\n' >> "$TOML"
   local bad; bad=$(grep -n '^id = 3$' "$TOML" | cut -d: -f1)
   loads=$(count "configuración cargada")
-  if wait_count "se mantiene la configuración anterior" 1 5 \
+  if wait_count "se mantiene la configuración anterior" $((kept + 1)) 5 \
      && grep -q "línea $bad:.*se mantiene la configuración anterior" "$LOG" \
      && [[ "$(count "configuración cargada")" == "$loads" ]]; then
     row "Archivo inválido" "✅" "$(grep 'se mantiene' "$LOG" | tail -1)"
@@ -675,6 +679,118 @@ else
 fi
 close_doc
 
+# Ticket 05: crear, ejecutar y editar un comando, y guardar con el toml inválido. Guardar va
+# por el gancho `--editor=<new|id>:<json>`, el mismo camino que ⌘Enter en el editor (escribir
+# en el panel no llega con System Events); el launcher se reabre con la config nueva.
+check_editor() {
+  say "Editor de comandos: crear, ejecutar, editar y su atajo sin reiniciar"
+  cp "$TOML" "$OUT/commands.orig.toml"
+  editor() { "$APP/Contents/MacOS/zapdos" "--editor=$1"; }
+  local prompt='Devuelve exactamente el texto que sigue en mayúsculas. Sin comillas, sin puntuación añadida, sin nada más.\n\n{selection}'
+  local paste='{"title":"Gritar","prompt":"'$prompt'","model":null,"effort":"low","output":"paste","hotkey":null}'
+  local copy='{"title":"Gritar al clipboard","prompt":"'$prompt'","model":"'$MODEL'","effort":null,"output":"copy","hotkey":"Ctrl+Alt+G"}'
+  local saved rows ready reports got clip rep
+  new_doc "hola zapdos"
+  saved=$(count "comando guardado"); rows=$(count "launcher filas=")
+  launcher; wait_key 3 || true
+  editor "new:$paste"
+  if wait_count "comando guardado id=gritar$" $((saved + 1)) 5 && wait_count "launcher filas=" $((rows + 1)) 5 \
+     && grep "launcher filas=" "$LOG" | tail -1 | grep -q 'gritar.*zapdos:crear' && wait_key 3; then
+    row "Crear y verlo en el launcher" "✅" "$(grep 'launcher filas=' "$LOG" | tail -1)"
+    ready=$(count "resultado listo"); reports=$(count "^zapdos: app=")
+    pick gritar
+    if wait_count "resultado listo" $((ready + 1)) 60 && wait_key 3; then
+      key 36
+      wait_count "^zapdos: app=" $((reports + 1)) 10 || true
+      sleep 1.5
+    fi
+    got=$(doc_text); rep=$(last_report)
+    if [[ "$(printf '%s' "$got" | tr -d '[:space:][:punct:]')" == "HOLAZAPDOS" && "$rep" == *resultado=Pasted* ]]; then
+      row "Ejecutar el comando creado" "✅" "$rep"
+    else
+      row "Ejecutar el comando creado" "❌ («${got:0:40}»)" "$rep"
+    fi
+  else
+    row "Crear y verlo en el launcher" "❌" "$(grep -E 'comando (guardado|sin guardar)|launcher filas=' "$LOG" | tail -2 | tr '\n' ' ')"
+  fi
+  close_doc
+
+  # ⌘K → Editar sobre el comando (el más reciente, primero) abre su editor; Esc (tecla real)
+  # sin cambios vuelve al launcher. Las teclas del launcher van por `--launcher-key`.
+  local opened editors; opened=$(count "launcher visible_ms"); editors=$(count "editor id=gritar")
+  launcher
+  if wait_count "launcher visible_ms" $((opened + 1)) 5 && wait_key 3; then
+    "$APP/Contents/MacOS/zapdos" --launcher-key=Meta+k; sleep 0.3
+    "$APP/Contents/MacOS/zapdos" --launcher-key=Enter
+    if wait_count "editor id=gritar" $((editors + 1)) 5; then
+      # Clic fuera oculta el panel; el atajo del launcher vuelve al mismo editor, sin
+      # abrir otro launcher ni otro editor.
+      local blurred keys; blurred=$(count "oculta al perder el foco")
+      osa 'tell application "Finder" to activate' >/dev/null
+      wait_count "oculta al perder el foco" $((blurred + 1)) 3 || true
+      keys=$(count "ventana key=true"); launcher
+      if wait_count "ventana key=true" $((keys + 1)) 5 && sleep 0.5 \
+         && [[ "$(count "launcher visible_ms")" == $((opened + 1)) && "$(count "editor id=")" == $((editors + 1)) ]]; then
+        row "El atajo vuelve al editor" "✅" "$(grep 'ventana key=' "$LOG" | tail -1)"
+      else
+        row "El atajo vuelve al editor" "❌" "$(grep -E 'launcher visible_ms|editor id=|ventana key=' "$LOG" | tail -2 | tr '\n' ' ')"
+      fi
+      sleep 0.5; key 53                  # Esc
+      if wait_count "launcher visible_ms" $((opened + 2)) 5; then
+        row "⌘K → Editar y Esc" "✅" "$(grep 'editor id=' "$LOG" | tail -1)"
+      else
+        row "⌘K → Editar y Esc" "❌" "Esc no volvió al launcher; $(tail -1 "$LOG")"
+      fi
+    else
+      row "⌘K → Editar y Esc" "❌" "no se abrió el editor; $(tail -1 "$LOG")"
+    fi
+    wait_key 3 || true; pick close; wait_hidden 2 || true
+  else
+    row "⌘K → Editar y Esc" "❌" "el launcher no apareció con foco; $(tail -1 "$LOG")"
+  fi
+
+  # Editarlo: copiar en vez de pegar y un atajo propio, sin reiniciar.
+  new_doc "hola zapdos"
+  saved=$(count "comando guardado id=gritar$")
+  editor "gritar:$copy"
+  wait_count "comando guardado id=gritar$" $((saved + 1)) 5 || true
+  wait_key 3 || true; pick close; wait_hidden 2 || true   # guardar reabre el launcher
+  osa 'tell application "TextEdit" to activate' >/dev/null; sleep 0.3; select_all
+  ready=$(count "resultado listo"); reports=$(count "^zapdos: app=")
+  if grep -q "atajo Ctrl+Alt+G → gritar" "$LOG"; then
+    key 5 "control down, option down"   # ⌃⌥G
+    if wait_count "resultado listo" $((ready + 1)) 60 && wait_key 3; then
+      key 36
+      wait_count "^zapdos: app=" $((reports + 1)) 10 || true
+    fi
+    got=$(doc_text); clip=$(pbpaste); rep=$(last_report)
+    if [[ "$got" == "hola zapdos" && "$(printf '%s' "$clip" | tr -d '[:space:][:punct:]')" == "HOLAZAPDOS" && "$rep" == *resultado=Copied* ]]; then
+      row "Editar: copia y su atajo" "✅" "$rep"
+    else
+      row "Editar: copia y su atajo" "❌ (doc «${got}», clipboard «${clip:0:40}»)" "$rep"
+    fi
+  else
+    row "Editar: copia y su atajo" "❌" "sin «atajo Ctrl+Alt+G → gritar»; $(grep -E 'comando (guardado|sin guardar)' "$LOG" | tail -1)"
+  fi
+  close_doc
+
+  # Con el toml inválido en disco, guardar falla con la línea y no toca el archivo.
+  printf '\n[[command]]\nid = 3\n' >> "$TOML"
+  local bad sum failed; bad=$(grep -n '^id = 3$' "$TOML" | cut -d: -f1); sum=$(shasum "$TOML")
+  wait_count "línea $bad:.*se mantiene la configuración anterior" 1 5 || true
+  failed=$(count "comando sin guardar")
+  editor "gritar:$paste"
+  if wait_count "comando sin guardar: commands.toml, línea $bad:" $((failed + 1)) 5 && [[ "$(shasum "$TOML")" == "$sum" ]]; then
+    row "Guardar con el toml inválido" "✅" "$(grep 'comando sin guardar' "$LOG" | tail -1)"
+  else
+    row "Guardar con el toml inválido" "❌ (esperaba la línea $bad)" "$(grep 'comando sin guardar' "$LOG" | tail -1)"
+  fi
+  local loads; loads=$(count "configuración cargada")
+  cp "$OUT/commands.orig.toml" "$TOML"
+  wait_count "configuración cargada" $((loads + 1)) 5 || true
+}
+
+check_editor
 check_reload
 grep -q "sk-ant" "$LOG" && row "Keys en el log" "❌" "revisa $LOG" || true
 

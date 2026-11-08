@@ -75,7 +75,7 @@ pub fn uses(command: &Command) -> String {
 }
 
 /// Minúsculas y sin tildes, para comparar como escribe el usuario.
-fn fold(s: &str) -> String {
+pub(crate) fn fold(s: &str) -> String {
     s.to_lowercase()
         .chars()
         .map(|c| match c {

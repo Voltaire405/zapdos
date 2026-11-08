@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { accelerator } from "./recorder";
+import { Recorder } from "./HotkeyRecorder";
 
 /** `label`: el atajo con los símbolos de macOS, ya formateado en Rust. */
 type Entry = { target: string; title: string; hotkey: string | null; label: string | null };
@@ -10,7 +10,6 @@ type Applied = { status: "ok" | "unchanged" | "spotlight" | "rejected"; message:
 /** Sección «Atajos» de Ajustes: un grabador por atajo. Rust valida, guarda y aplica. */
 export function Shortcuts() {
   const [entries, setEntries] = useState<Entry[]>([]);
-  const [recording, setRecording] = useState<string | null>(null);
   const [result, setResult] = useState<{ target: string } & Applied>();
   const fields = useRef(new Map<string, HTMLButtonElement>());
 
@@ -24,30 +23,10 @@ export function Shortcuts() {
     return () => void unlisten.then((f) => f());
   }, []);
 
-  // Graba al hacer clic (o Espacio con el foco), no al enfocar: enfocar no suelta atajos.
-  // Mientras graba, los atajos globales se sueltan para que la combinación llegue aquí.
-  const start = (target: string) => {
-    setRecording(target);
-    invoke("record", { on: true });
-  };
-  const stop = () => {
-    if (recording) invoke("record", { on: false });
-    setRecording(null);
-  };
   const save = async (target: string, hotkey: string) => {
     const r = await invoke<Applied>("save_hotkey", { target, hotkey });
     setResult({ target, ...r });
     await load();
-  };
-
-  const keyDown = (target: string, e: KeyboardEvent) => {
-    if (recording !== target) return;
-    e.preventDefault();
-    const plain = !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey;
-    if (e.key === "Escape" && plain) return stop();
-    const hotkey = accelerator(e);
-    if (!hotkey) return;
-    save(target, hotkey).finally(stop);
   };
 
   return (
@@ -56,15 +35,11 @@ export function Shortcuts() {
         {entries.map((e) => (
           <li key={e.target}>
             <span className="title">{e.title}</span>
-            <button
+            <Recorder
               ref={(b) => void (b ? fields.current.set(e.target, b) : fields.current.delete(e.target))}
-              className={"recorder" + (recording === e.target ? " recording" : "")}
-              onClick={() => start(e.target)}
-              onBlur={stop}
-              onKeyDown={(k) => keyDown(e.target, k)}
-            >
-              {recording === e.target ? "Pulsa la combinación…" : e.label ?? "Sin atajo"}
-            </button>
+              label={e.label}
+              onHotkey={(hotkey) => save(e.target, hotkey)}
+            />
             {/* Con Spotlight activo, ⌘Space nunca llega al WebView: se elige con un botón. */}
             {e.target === "launcher" && (
               <button onClick={() => save("launcher", "Cmd+Space")}>Usar ⌘Space</button>

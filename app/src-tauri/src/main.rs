@@ -19,6 +19,7 @@ mod app {
         }};
     }
 
+    mod editor;
     mod import;
     mod launcher;
     mod recorder;
@@ -81,6 +82,11 @@ mod app {
                 launcher::search,
                 launcher::launch,
                 launcher::close_launcher,
+                launcher::leave_launcher,
+                launcher::open_launcher,
+                editor::editor_state,
+                editor::save_command,
+                recorder::check_hotkey,
                 settings::open_settings,
                 settings::settings_state,
                 settings::save_key,
@@ -115,6 +121,8 @@ mod app {
                     {
                         eprintln!("zapdos: ventana oculta al perder el foco");
                         let _ = blurred.hide();
+                        // El grabador del editor no recibe siempre el blur del DOM.
+                        recorder::release(blurred.app_handle());
                     }
                 });
                 status_icon::install(app.handle())?;
@@ -136,6 +144,7 @@ mod app {
     /// - `--hotkey=<launcher|id>:<atajo>` guarda un atajo como el grabador.
     /// - `--launcher=<id|close>` elige esa fila del launcher abierto, o lo cierra (como Esc);
     ///   cada `--arg=<nombre>=<valor>` rellena un campo de argumento.
+    /// - `--editor=<new|id>:<json>` guarda un comando como ⌘Enter en el editor.
     /// - `--importar=<ruta>` importa ese JSON de Raycast sin panel ni diálogos; cada conflicto
     ///   se resuelve con `--conflicto=<reemplazar|ambos|omitir>` (por defecto, omitir).
     /// - `--launcher-key=<tecla>` (`Enter`, `ArrowDown`, `Meta+,`…) llega al launcher como
@@ -155,6 +164,8 @@ mod app {
         } else if let Some((target, hotkey)) = flag("--hotkey=").and_then(|h| h.split_once(':')) {
             let (app, target, hotkey) = (app.clone(), target.to_string(), hotkey.to_string());
             std::thread::spawn(move || recorder::apply(&app, &target, &hotkey));
+        } else if let Some(order) = flag("--editor=") {
+            editor::debug(app, order);
         } else if let Some(path) = flag("--importar=") {
             use zapdos_core::config::raycast::Decision;
             let decision = match flag("--conflicto=") {
@@ -365,6 +376,7 @@ mod app {
             return false;
         };
         REOPENED.store(false, Ordering::Relaxed);
+        launcher::EDITING.store(false, Ordering::Relaxed);
         let app = app.clone();
         std::thread::spawn(move || {
             let in_flight = app.state::<InFlight>();

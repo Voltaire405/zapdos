@@ -11,6 +11,7 @@ use crate::hotkey::symbols;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
@@ -25,6 +26,9 @@ use zapdos_platform::macos::ports;
 /// La fila fija «Ajustes»: Enter la abre como ⌘, (`SETTINGS_ROW` en `keys.ts`).
 const SETTINGS_ROW: &str = "zapdos:ajustes";
 const SETTINGS_TITLE: &str = "Ajustes";
+/// La fila fija «Crear comando»: abre el editor vacío (`CREATE_ROW` en `keys.ts`).
+const CREATE_ROW: &str = "zapdos:crear";
+const CREATE_TITLE: &str = "Crear comando";
 
 /// El launcher abierto: lo que necesita la búsqueda y el canal por el que llega la elección
 /// (`None` = cerrar sin ejecutar).
@@ -83,10 +87,19 @@ pub fn toggle(app: &AppHandle, config: Arc<Config>, pressed: Instant) {
         close_launcher(app.clone(), app.state());
         return hide(app);
     }
-    if !reopen(app) {
-        start(app, config, pressed, None);
+    if reopen(app) {
+        return;
     }
+    // El editor sigue montado aunque el panel se ocultara: se vuelve a él con su borrador.
+    if EDITING.load(Ordering::Relaxed) {
+        return present(&window);
+    }
+    start(app, config, pressed, None);
 }
+
+/// El editor de comandos ocupa la ventana (desde `leave_launcher` hasta la siguiente
+/// Invocación, que también es la que reabre el launcher al guardar o volver).
+pub static EDITING: AtomicBool = AtomicBool::new(false);
 
 /// Abre el launcher (Esc sobre un resultado pendiente reabierto).
 pub fn open(app: &AppHandle) {
@@ -138,6 +151,10 @@ fn pick_and_run(
         choice: choice_tx,
     };
     let rows = picker.rows("");
+    if cfg!(debug_assertions) {
+        let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+        eprintln!("zapdos: launcher filas={}", ids.join(","));
+    }
     *app.state::<Picking>().0.lock().unwrap() = Some(picker);
     let highlighted = highlight
         .as_deref()
@@ -221,6 +238,15 @@ fn recents_path(app: &AppHandle) -> Option<PathBuf> {
 impl Picker {
     fn rows(&self, query: &str) -> Vec<Row> {
         let commands = &self.config.commands;
+        let create = fixed_row_matches(CREATE_TITLE, query).then(|| Row {
+            id: CREATE_ROW.into(),
+            title: CREATE_TITLE.into(),
+            hotkey: None,
+            provider: String::new(),
+            model: String::new(),
+            arguments: vec![],
+            uses: String::new(),
+        });
         rank(commands, query, &self.recents)
             .into_iter()
             .map(|i| {
@@ -235,6 +261,7 @@ impl Picker {
                     uses: uses(c),
                 }
             })
+            .chain(create)
             .chain(fixed_row_matches(IMPORT_TITLE, query).then(|| Row {
                 id: IMPORT_ROW.into(),
                 title: IMPORT_TITLE.into(),
@@ -255,6 +282,22 @@ impl Picker {
             }))
             .collect()
     }
+}
+
+/// El editor de comandos ocupa la ventana: el launcher deja de elegir, sin ocultarla, para
+/// que la Invocación deje de estar en vuelo y los atajos de comando sigan funcionando.
+#[tauri::command]
+pub fn leave_launcher(state: tauri::State<Picking>) {
+    EDITING.store(true, Ordering::Relaxed);
+    if let Some(p) = state.0.lock().unwrap().take() {
+        let _ = p.choice.send(None);
+    }
+}
+
+/// Vuelta del editor sin guardar: el launcher con la configuración vigente.
+#[tauri::command]
+pub fn open_launcher(app: AppHandle) {
+    open(&app);
 }
 
 #[tauri::command]

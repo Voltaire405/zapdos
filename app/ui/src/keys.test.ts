@@ -1,7 +1,7 @@
 // Teclado del launcher: `pnpm test` (node --test, sin dependencias).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { IMPORT_ROW, SETTINGS_ROW, initial, onKey, opened, typed, type Row } from "./keys.ts";
+import { COMMAND_ACTIONS, CREATE_ROW, IMPORT_ROW, SETTINGS_ROW, initial, onKey, opened, typed, type Row } from "./keys.ts";
 
 const row = (id: string, args: Row["arguments"] = []): Row => ({
   id,
@@ -128,4 +128,37 @@ test("Enter sobre la fila «Ajustes» abre Ajustes en vez de ejecutar", () => {
   const withSettings = [...rows, row(SETTINGS_ROW)];
   const s = { ...initial, selected: 3 };
   assert.deepEqual(onKey(s, withSettings, key("Enter")).effect, { type: "settings" });
+});
+
+const create = { ...row(CREATE_ROW), model: "", provider: "" };
+
+test("Enter sobre «Crear comando» abre el editor vacío", () => {
+  assert.deepEqual(onKey({ ...initial, selected: 3 }, [...rows, create], key("Enter")).effect, {
+    type: "edit",
+    id: null,
+  });
+});
+
+test("⌘K sobre un comando abre su menú: flechas, Enter en Editar y Esc lo cierra", () => {
+  let s = onKey({ ...initial, selected: 2 }, rows, key("k", { meta: true })).state;
+  assert.equal(s.menu, 0);
+  assert.equal(COMMAND_ACTIONS[0].label, "Editar");
+  s = onKey(s, rows, key("ArrowDown")).state;
+  assert.equal(s.menu, 0, "no se sale del menú");
+  assert.equal(s.selected, 2, "las flechas no mueven la fila");
+  // Con el menú abierto, ninguna tecla llega a la búsqueda.
+  assert.equal(onKey(s, rows, key("a")).handled, true);
+  const chosen = onKey(s, rows, key("Enter"));
+  assert.deepEqual(chosen.effect, { type: "edit", id: "sel" });
+  assert.equal(chosen.state.menu, null);
+  const closed = onKey(s, rows, key("Escape"));
+  assert.equal(closed.state.menu, null);
+  assert.equal(closed.effect, null, "Esc cierra el menú, no el launcher");
+  assert.equal(onKey(s, rows, key("k", { meta: true })).state.menu, null);
+});
+
+test("⌘K no abre menú sobre una fila fija ni desde un campo de argumento", () => {
+  assert.equal(onKey({ ...initial, selected: 3 }, [...rows, create], key("k", { meta: true })).state.menu, null);
+  const arg = { ...initial, selected: 1, field: 0 };
+  assert.equal(onKey(arg, rows, key("k", { meta: true })).state.menu, null);
 });

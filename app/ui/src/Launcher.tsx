@@ -1,10 +1,19 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { IMPORT_ROW, initial, onKey, opened, typed, type Row, type State } from "./keys";
+import { COMMAND_ACTIONS, IMPORT_ROW, initial, onKey, opened, typed, type Row, type State } from "./keys";
 
-/** Búsqueda de comandos. `onOpen` avisa a la raíz; `onLaunch` pasa a la vista de resultado. */
-export function Launcher({ onOpen, onLaunch }: { onOpen: () => void; onLaunch: (review: boolean) => void }) {
+/** Búsqueda de comandos. `onOpen` avisa a la raíz; `onLaunch` pasa a la vista de resultado y
+ * `onEdit`, al editor de comandos (`null`: uno nuevo). */
+export function Launcher({
+  onOpen,
+  onLaunch,
+  onEdit,
+}: {
+  onOpen: () => void;
+  onLaunch: (review: boolean) => void;
+  onEdit: (id: string | null) => void;
+}) {
   const [rows, setRows] = useState<Row[]>([]);
   const [state, setState] = useState<State>(initial);
   const [opens, setOpens] = useState(0);
@@ -44,6 +53,8 @@ export function Launcher({ onOpen, onLaunch }: { onOpen: () => void; onLaunch: (
       invoke("close_launcher");
     } else if (fx?.type === "settings") {
       invoke("open_settings");
+    } else if (fx?.type === "edit") {
+      onEdit(fx.id);
     } else if (fx?.type === "import") {
       // Rust cierra el launcher y abre el panel de abrir archivo; no hay vista de resultado.
       invoke("launch", { id: IMPORT_ROW, arguments: {} });
@@ -114,7 +125,16 @@ export function Launcher({ onOpen, onLaunch }: { onOpen: () => void; onLaunch: (
           </li>
         ))}
       </ul>
-      <footer>↵ Ejecutar ⌘↵ Sin acción ⇥ Argumentos ⌘, Ajustes Esc Cerrar</footer>
+      {state.menu !== null && (
+        <ul className="menu" role="listbox">
+          {COMMAND_ACTIONS.map((a, i) => (
+            <li key={a.id} role="option" aria-selected={i === state.menu}>
+              {a.label}
+            </li>
+          ))}
+        </ul>
+      )}
+      <footer>↵ Ejecutar ⌘↵ Sin acción ⇥ Argumentos ⌘K Acciones ⌘, Ajustes Esc Cerrar</footer>
     </main>
   );
 }
