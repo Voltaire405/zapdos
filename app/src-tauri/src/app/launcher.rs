@@ -3,8 +3,8 @@
 //! de resultado.
 
 use super::{
-    WindowUi, config_path, current_config, hide, llm_for, notify, on_press, present, reopen,
-    report, spawn_invocation,
+    config_path, current_config, hide, notify, on_press, present, reopen, report, run_launch,
+    spawn_invocation,
 };
 use crate::hotkey::symbols;
 use serde::Serialize;
@@ -211,24 +211,14 @@ fn pick_and_run(
             return report(app, &window, &r);
         }
     };
-    let llm = match llm_for(app, command) {
-        Ok(llm) => llm,
+    super::status_icon::update(app, |m| m.push_recent(&id, &command.title));
+    let r = match run_launch(app, &window, command, launch, arguments, ticket) {
+        Ok(r) => r,
         Err(e) => {
-            eprintln!("zapdos: {e}");
             hide(app);
             return notify(app, &e);
         }
     };
-    let mut ui = WindowUi {
-        app: app.clone(),
-        window: window.clone(),
-        title: command.title.clone(),
-        streaming: ticket.streaming,
-        actions: ticket.actions,
-    };
-    super::status_icon::update(app, |m| m.push_recent(&id, &command.title));
-    let delay = super::settings::get(app).restore_delay();
-    let r = launch.run(command, arguments, &*llm, &ticket.cancel, delay, &mut ui);
     if matches!(r.outcome, Outcome::Empty(_)) {
         hide(app); // la vista de resultado nunca llegó a abrirse
     }

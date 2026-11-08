@@ -28,6 +28,7 @@ mod app {
     mod status_icon;
 
     use crate::hotkey::PressGate;
+    use std::collections::HashMap;
     use std::path::PathBuf;
     use std::sync::OnceLock;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -454,13 +455,23 @@ mod app {
             Ok(launch) => launch,
             Err(r) => return report(app, &window, &r),
         };
-        let llm = match llm_for(app, command) {
-            Ok(llm) => llm,
-            Err(e) => {
-                eprintln!("zapdos: {e}");
-                return notify(app, &e); // soltar `launch` restaura el clipboard
-            }
-        };
+        match run_launch(app, &window, command, launch, Default::default(), ticket) {
+            Ok(r) => report(app, &window, &r),
+            Err(e) => notify(app, &e), // `launch` ya se soltó: el clipboard está restaurado
+        }
+    }
+
+    /// Conecta con el proveedor del comando y ejecuta la Invocación ya leída en la vista de
+    /// resultado. `Err` (ya en el log): no se pudo conectar y `launch` se suelta.
+    fn run_launch(
+        app: &AppHandle,
+        window: &WebviewWindow,
+        command: &Command,
+        launch: Launch,
+        arguments: HashMap<String, String>,
+        ticket: Ticket,
+    ) -> Result<Report, String> {
+        let llm = llm_for(app, command).inspect_err(|e| eprintln!("zapdos: {e}"))?;
         let mut ui = WindowUi {
             app: app.clone(),
             window: window.clone(),
@@ -469,15 +480,7 @@ mod app {
             actions: ticket.actions,
         };
         let delay = settings::get(app).restore_delay();
-        let r = launch.run(
-            command,
-            Default::default(),
-            &*llm,
-            &ticket.cancel,
-            delay,
-            &mut ui,
-        );
-        report(app, &window, &r);
+        Ok(launch.run(command, arguments, &*llm, &ticket.cancel, delay, &mut ui))
     }
 
     /// Registra la Invocación terminada y avisa de su desenlace.
