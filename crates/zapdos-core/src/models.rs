@@ -12,8 +12,6 @@ pub struct Model {
     pub provider: &'static str,
     /// Esfuerzos de razonamiento que admite (`output_config.effort`).
     pub efforts: &'static [&'static str],
-    /// Si acepta `temperature`. Ninguno lo hace: un valor no por defecto devuelve 400.
-    pub temperature: bool,
 }
 
 const EFFORTS: &[&str] = &["low", "medium", "high"];
@@ -25,21 +23,18 @@ pub const MODELS: [Model; 3] = [
         name: "Claude Opus 5.5",
         provider: "anthropic",
         efforts: EFFORTS,
-        temperature: false,
     },
     Model {
         id: "claude-sonnet-5-5",
         name: "Claude Sonnet 5.5",
         provider: "anthropic",
         efforts: EFFORTS,
-        temperature: false,
     },
     Model {
         id: "claude-haiku-5-5",
         name: "Claude Haiku 5.5",
         provider: "anthropic",
         efforts: EFFORTS,
-        temperature: false,
     },
 ];
 
@@ -95,7 +90,6 @@ mod tests {
         for m in &MODELS {
             assert_eq!(m.provider, "anthropic");
             assert_eq!(m.efforts, ["low", "medium", "high"]);
-            assert!(!m.temperature, "{}", m.id);
         }
         assert_eq!(find(DEFAULT_MODEL).unwrap().name, "Claude Haiku 5.5");
         assert_eq!(find("gpt-4o-mini"), None);
