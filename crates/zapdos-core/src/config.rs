@@ -567,12 +567,23 @@ fn command_table<'a>(
     doc: &'a mut toml_edit::DocumentMut,
     id: &str,
 ) -> Result<&'a mut toml_edit::Table, String> {
+    let (commands, index) = command_at(doc, id)?;
+    Ok(commands.get_mut(index).expect("índice de `command_at`"))
+}
+
+/// La lista `[[command]]` y la posición del comando con ese `id`.
+fn command_at<'a>(
+    doc: &'a mut toml_edit::DocumentMut,
+    id: &str,
+) -> Result<(&'a mut toml_edit::ArrayOfTables, usize), String> {
     use toml_edit::Item;
     doc.get_mut("command")
         .and_then(Item::as_array_of_tables_mut)
         .and_then(|a| {
-            a.iter_mut()
-                .find(|t| t.get("id").and_then(Item::as_str) == Some(id))
+            let i = a
+                .iter()
+                .position(|t| t.get("id").and_then(Item::as_str) == Some(id))?;
+            Some((a, i))
         })
         .ok_or_else(|| format!("el comando `{id}` no existe"))
 }
@@ -628,16 +639,9 @@ pub(super) fn free_id(title: &str, taken: impl Fn(&str) -> bool) -> String {
 /// Añade al final una copia del comando `from` con los campos del editor y un id nuevo:
 /// lo que el editor no edita (`keywords`…) se copia con sus comentarios.
 pub fn duplicate_command(src: &str, from: &str, draft: &Draft) -> Result<(String, String), String> {
-    use toml_edit::{DocumentMut, Item};
-    let mut doc: DocumentMut = src.parse().map_err(|e| format!("{e}"))?;
-    let commands = doc
-        .get_mut("command")
-        .and_then(Item::as_array_of_tables_mut)
-        .ok_or_else(|| format!("el comando `{from}` no existe"))?;
-    let mut table = (commands.iter())
-        .find(|t| t.get("id").and_then(Item::as_str) == Some(from))
-        .ok_or_else(|| format!("el comando `{from}` no existe"))?
-        .clone();
+    let mut doc: toml_edit::DocumentMut = src.parse().map_err(|e| format!("{e}"))?;
+    let (commands, index) = command_at(&mut doc, from)?;
+    let mut table = commands.get(index).expect("índice de `command_at`").clone();
     let id = fresh_id(commands, &draft.title);
     // Los comentarios de encima del original son suyos; el id nuevo, sin su comentario.
     table.decor_mut().clear();
@@ -650,15 +654,8 @@ pub fn duplicate_command(src: &str, from: &str, draft: &Draft) -> Result<(String
 
 /// Quita el comando `id` y los comentarios de encima de su tabla; el resto no cambia.
 pub fn delete_command(src: &str, id: &str) -> Result<String, String> {
-    use toml_edit::{DocumentMut, Item};
-    let mut doc: DocumentMut = src.parse().map_err(|e| format!("{e}"))?;
-    let commands = doc
-        .get_mut("command")
-        .and_then(Item::as_array_of_tables_mut)
-        .ok_or_else(|| format!("el comando `{id}` no existe"))?;
-    let index = (commands.iter())
-        .position(|t| t.get("id").and_then(Item::as_str) == Some(id))
-        .ok_or_else(|| format!("el comando `{id}` no existe"))?;
+    let mut doc: toml_edit::DocumentMut = src.parse().map_err(|e| format!("{e}"))?;
+    let (commands, index) = command_at(&mut doc, id)?;
     commands.remove(index);
     Ok(doc.to_string())
 }
