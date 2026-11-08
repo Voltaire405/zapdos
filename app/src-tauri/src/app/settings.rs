@@ -5,7 +5,7 @@
 use super::status_icon;
 use super::{applied, config_path, current_config, hide};
 use serde::Serialize;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::time::Duration;
 use tauri::window::{Effect, EffectState, EffectsBuilder};
 use tauri::{
@@ -13,12 +13,12 @@ use tauri::{
 };
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_opener::OpenerExt;
-use zapdos_core::config::{Config, ConfigHandle, ProviderKind, set_status_icon_visible};
+use zapdos_core::config::{ConfigHandle, set_status_icon_visible};
 use zapdos_core::debug_env;
-use zapdos_core::llm::probe;
+use zapdos_core::llm::{anthropic, probe};
 use zapdos_core::ports::Permissions;
 use zapdos_core::settings::Settings;
-use zapdos_platform::keychain::{has_key, read_key};
+use zapdos_platform::keychain::{account, has_key, read_key};
 use zapdos_platform::macos::MacOs;
 
 const WINDOW: &str = "settings";
@@ -71,11 +71,15 @@ struct ProviderRow {
     has_key: bool,
 }
 
-/// La última configuración válida, si tiene el proveedor `id`.
-fn with_provider(app: &AppHandle, id: &str) -> Result<Arc<Config>, String> {
-    current_config(app)
-        .filter(|c| c.provider(id).is_some())
-        .ok_or_else(|| format!("no hay ningún proveedor `{id}` en commands.toml"))
+/// El proveedor de los modelos del registro (ADR-0004).
+const PROVIDER: &str = "anthropic";
+
+/// Comprueba que `id` es la account del proveedor (la fila que muestra Ajustes).
+fn check_provider(id: &str) -> Result<(), String> {
+    match id == account(PROVIDER) {
+        true => Ok(()),
+        false => Err(format!("no hay ningún proveedor `{id}`")),
+    }
 }
 
 fn trusted() -> bool {
@@ -89,21 +93,14 @@ fn trusted() -> bool {
 pub fn settings_state(app: AppHandle) -> View {
     let config = current_config(&app);
     let visible = config.as_ref().is_none_or(|c| c.status_icon.visible);
-    let providers = config.map_or_else(Vec::new, |c| {
-        c.providers
-            .iter()
-            .map(|p| ProviderRow {
-                id: p.id.get_ref().clone(),
-                kind: match p.kind {
-                    ProviderKind::Anthropic => "anthropic",
-                    ProviderKind::OpenaiCompat => "openai_compat",
-                },
-                base_url: p.base_url().to_string(),
-                requires_key: p.requires_key,
-                has_key: has_key(p.id.get_ref()),
-            })
-            .collect()
-    });
+    // ponytail: la fila única de Anthropic hasta la sección «IA» (ticket 04).
+    let providers = vec![ProviderRow {
+        id: account(PROVIDER),
+        kind: PROVIDER,
+        base_url: anthropic::base_url(),
+        requires_key: true,
+        has_key: has_key(PROVIDER),
+    }];
     let view = View {
         providers,
         config_path: config_path(&app).map_or_else(String::new, |p| p.display().to_string()),
@@ -144,15 +141,15 @@ pub fn settings_state(app: AppHandle) -> View {
     view
 }
 
-/// Guarda la key en el llavero. Solo para proveedores de `commands.toml`.
+/// Guarda la key del proveedor en el llavero.
 #[tauri::command]
-pub fn save_key(app: AppHandle, id: String, key: String) -> Result<(), String> {
-    with_provider(&app, &id)?;
+pub fn save_key(id: String, key: String) -> Result<(), String> {
+    check_provider(&id)?;
     let key = key.trim();
     if key.is_empty() {
         return Err("la key está vacía".into());
     }
-    zapdos_platform::keychain::save_key(&id, key)?;
+    zapdos_platform::keychain::save_key(PROVIDER, key)?;
     eprintln!("zapdos: key guardada para {id}");
     Ok(())
 }
@@ -167,10 +164,10 @@ pub async fn test_key(app: AppHandle, id: String) -> Result<String, String> {
 }
 
 fn probe_key(app: &AppHandle, id: &str) -> Result<String, String> {
-    let config = with_provider(app, id)?;
-    let p = config.provider(id).expect("comprobado");
-    let key = read_key(p)?;
-    let r = probe(p, key, get(app).timeouts()).map(|()| "Conexión correcta".to_string());
+    check_provider(id)?;
+    let key = read_key(PROVIDER)?;
+    let r = probe(&anthropic::base_url(), key, get(app).timeouts())
+        .map(|()| "Conexión correcta".to_string());
     eprintln!("zapdos: probar {id}: {}", r.as_ref().unwrap_or_else(|e| e));
     r
 }
@@ -358,7 +355,7 @@ pub fn debug(app: &AppHandle, order: &str) {
     match (cmd, a, b) {
         (Some("open"), section, _) => open(&app, section),
         (Some("save_key"), Some(id), Some(key)) => {
-            if let Err(e) = save_key(app, id.into(), key.into()) {
+            if let Err(e) = save_key(id.into(), key.into()) {
                 eprintln!("zapdos: guardar key {id}: {e}");
             }
         }

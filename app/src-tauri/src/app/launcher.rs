@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::Shortcut;
-use zapdos_core::config::{Config, Inputs, Source};
+use zapdos_core::config::{Config, Inputs, Marker};
 use zapdos_core::in_flight::Ticket;
 use zapdos_core::invocation::{Launch, Outcome};
 use zapdos_core::launcher::{Recents, RowState, context, rank, row_state};
@@ -95,7 +95,8 @@ fn start(app: &AppHandle, config: Arc<Config>, pressed: Instant) {
 
 fn pick_and_run(app: &AppHandle, config: Arc<Config>, ticket: Ticket, pressed: Instant) {
     let ports = ports();
-    let launch = match Launch::begin(&ports) {
+    // ponytail: el launcher aún lee todo al abrir; el ticket 02 lo pasa a «al ejecutar».
+    let launch = match Launch::begin(&ports, &[Marker::Selection, Marker::Clipboard]) {
         Ok(launch) => launch,
         Err(r) => {
             eprintln!("zapdos: launcher sin destino: {r}");
@@ -152,7 +153,7 @@ fn pick_and_run(app: &AppHandle, config: Arc<Config>, ticket: Ticket, pressed: I
         let _ = std::fs::write(path, recents.to_json());
     }
     // Con la ventana ya visible: si el llavero pregunta, el destino sigue capturado.
-    let llm = match llm_for(app, command, &config) {
+    let llm = match llm_for(app, command) {
         Ok(llm) => llm,
         Err(e) => {
             eprintln!("zapdos: {e}");
@@ -170,7 +171,7 @@ fn pick_and_run(app: &AppHandle, config: Arc<Config>, ticket: Ticket, pressed: I
     super::status_icon::update(app, |m| m.push_recent(&id, &command.title));
     let delay = super::settings::get(app).restore_delay();
     let r = launch.run(command, argument, &*llm, &ticket.cancel, delay, &mut ui);
-    if r.outcome == Outcome::NoInput {
+    if matches!(r.outcome, Outcome::Empty(_)) {
         hide(app); // la vista de resultado nunca llegó a abrirse
     }
     report(app, &window, &r);
@@ -192,10 +193,10 @@ impl Picker {
                     id: c.id.get_ref().clone(),
                     title: c.title.clone(),
                     hotkey: c.hotkey.as_deref().map(symbols),
-                    provider: c.provider.get_ref().clone(),
-                    model: c.model.clone(),
+                    provider: c.registry_model().provider.to_string(),
+                    model: c.registry_model().id.to_string(),
                     state: row_state(c, &self.inputs),
-                    argument: c.input.contains(&Source::Argument),
+                    argument: c.markers().contains(&Marker::Argument),
                 }
             })
             .collect()

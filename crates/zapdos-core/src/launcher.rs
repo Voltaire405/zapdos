@@ -1,6 +1,6 @@
 //! Launcher: búsqueda difusa de comandos y uso reciente.
 
-use crate::config::{Command, Inputs, Source};
+use crate::config::{Command, Inputs, Marker};
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -57,21 +57,19 @@ pub fn rank(commands: &[Command], query: &str, recents: &Recents) -> Vec<usize> 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RowState {
-    /// Alguna fuente del comando tiene texto.
+    /// Todos los marcadores del prompt tienen texto.
     Ready,
-    /// Sin texto, pero el comando acepta un argumento: Enter o Tab abren el campo.
+    /// Solo falta el argumento: Enter o Tab abren el campo.
     NeedsArgument,
-    /// Sin texto y sin argumento posible («requiere selección»).
+    /// Falta la selección o el clipboard («requiere selección»).
     Disabled,
 }
 
 pub fn row_state(command: &Command, inputs: &Inputs) -> RowState {
-    if command.resolve(inputs).is_some() {
-        RowState::Ready
-    } else if command.input.contains(&Source::Argument) {
-        RowState::NeedsArgument
-    } else {
-        RowState::Disabled
+    match command.missing(inputs)[..] {
+        [] => RowState::Ready,
+        [Marker::Argument] => RowState::NeedsArgument,
+        _ => RowState::Disabled,
     }
 }
 
@@ -132,13 +130,11 @@ mod tests {
     use crate::config::{Config, Inputs};
 
     fn config(commands: &[(&str, &str, &str)]) -> Config {
-        let mut src = String::from(
-            "[[provider]]\nid = \"p\"\nkind = \"openai_compat\"\nbase_url = \"http://x\"\n",
-        );
+        let mut src = String::new();
         for (id, title, keywords) in commands {
             src += &format!(
-                "[[command]]\nid = \"{id}\"\ntitle = \"{title}\"\nprovider = \"p\"\n\
-                 model = \"m\"\nprompt = \"{{{{input}}}}\"\nkeywords = [{keywords}]\n"
+                "[[command]]\nid = \"{id}\"\ntitle = \"{title}\"\n\
+                 prompt = \"{{selection}}\"\nkeywords = [{keywords}]\n"
             );
         }
         Config::parse(&src).unwrap()
@@ -205,31 +201,31 @@ mod tests {
         );
     }
 
-    fn with_input(input: &str) -> Config {
+    fn with_prompt(prompt: &str) -> Config {
         Config::parse(&format!(
-            "[[provider]]\nid = \"p\"\nkind = \"openai_compat\"\nbase_url = \"http://x\"\n\
-             [[command]]\nid = \"c\"\ntitle = \"C\"\nprovider = \"p\"\nmodel = \"m\"\n\
-             prompt = \"{{{{input}}}}\"\ninput = {input}\n"
+            "[[command]]\nid = \"c\"\ntitle = \"C\"\nprompt = \"{prompt}\"\n"
         ))
         .unwrap()
     }
 
     #[test]
-    fn sin_texto_los_comandos_de_seleccion_se_deshabilitan_y_los_de_argumento_lo_piden() {
+    fn sin_su_marcador_el_comando_se_deshabilita_y_si_solo_falta_el_argumento_lo_pide() {
         let none = Inputs::default();
         let selected = Inputs {
             selection: Some("hola".into()),
             ..Inputs::default()
         };
-        let only_selection = with_input(r#"["selection"]"#);
-        let only_argument = with_input(r#"["argument"]"#);
-        let either = with_input(r#"["selection", "argument"]"#);
+        let only_selection = with_prompt("{selection}");
+        let only_argument = with_prompt("{argument}");
+        let both = with_prompt("{selection} {argument}");
+        let fixed = with_prompt("Di hola");
         let state = |c: &Config, i| row_state(&c.commands[0], i);
         assert_eq!(state(&only_selection, &none), RowState::Disabled);
         assert_eq!(state(&only_selection, &selected), RowState::Ready);
         assert_eq!(state(&only_argument, &selected), RowState::NeedsArgument);
-        assert_eq!(state(&either, &none), RowState::NeedsArgument);
-        assert_eq!(state(&either, &selected), RowState::Ready);
+        assert_eq!(state(&both, &none), RowState::Disabled);
+        assert_eq!(state(&both, &selected), RowState::NeedsArgument);
+        assert_eq!(state(&fixed, &none), RowState::Ready);
     }
 
     #[test]

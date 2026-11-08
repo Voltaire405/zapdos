@@ -1,21 +1,18 @@
 #!/usr/bin/env bash
 # E2E de la Fase 1 (tickets 06–08) contra un LLM real: el spike ejecuta un comando de
 # commands.toml sobre una selección de TextEdit y pega la respuesta; después cancela una
-# Invocación en vuelo pulsando ⌃⌥U dos veces. Requiere la key del proveedor en el llavero
-# (service `zapdos`, account = id del proveedor).
+# Invocación en vuelo pulsando ⌃⌥U dos veces. Requiere la key de Anthropic en el llavero
+# (service `zapdos`, account `anthropic`).
 #
-# Uso: ./scripts/e2e-fase1.sh [anthropic|openai]   (por defecto anthropic)
+# Uso: ./scripts/e2e-fase1.sh [anthropic]   (el único proveedor del registro, ADR-0004)
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 source scripts/lib.sh
 
 PROVIDER="${1:-anthropic}"
-case "$PROVIDER" in
-  anthropic) KIND=anthropic; BASE=""; MODEL="${MODEL:-claude-haiku-5-5}" ;;
-  openai)    KIND=openai_compat; BASE='base_url = "https://api.openai.com/v1"'; MODEL="${MODEL:-gpt-4o-mini}" ;;
-  *) echo "Proveedor desconocido: $PROVIDER"; exit 2 ;;
-esac
+[[ "$PROVIDER" == anthropic ]] || { echo "Proveedor desconocido: $PROVIDER (solo anthropic)"; exit 2; }
+MODEL="${MODEL:-claude-haiku-5-5}"
 require_key "$PROVIDER"
 KEYS="$PWD/target/e2e/keys"; make_test_keys "$KEYS"
 
@@ -24,29 +21,20 @@ LOG="$PWD/$OUT/spike.log"     # absoluta: launchd resuelve rutas relativas desde
 REPORT="$OUT/resultado.md"
 TOML="$PWD/$OUT/commands.toml"
 cat > "$TOML" <<EOF
-[[provider]]
-id = "$PROVIDER"
-kind = "$KIND"
-$BASE
-
 [[command]]
 id = "mayus"
 title = "Mayúsculas"
-input = ["selection"]
 output = "paste"
-provider = "$PROVIDER"
 model = "$MODEL"
-system = "Devuelve exactamente el texto del usuario en mayúsculas. Sin comillas, sin puntuación añadida, sin nada más."
-prompt = "{{input}}"
+effort = "low"
+prompt = "Devuelve exactamente el texto que sigue en mayúsculas. Sin comillas, sin puntuación añadida, sin nada más.\n\n{selection}"
 
 [[command]]
 id = "largo"
 title = "Respuesta larga"
-input = ["selection"]
 output = "paste"
-provider = "$PROVIDER"
 model = "$MODEL"
-prompt = "Escribe un ensayo de 600 palabras sobre: {{input}}"
+prompt = "Escribe un ensayo de 600 palabras sobre: {selection}"
 EOF
 
 start_command() { # id

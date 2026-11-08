@@ -6,6 +6,7 @@ pub mod invocation;
 pub mod launcher;
 pub mod llm;
 pub mod log;
+pub mod models;
 pub mod ports;
 pub mod settings;
 

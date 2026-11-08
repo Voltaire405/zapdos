@@ -43,54 +43,41 @@ FILE_LOG="$HOME/Library/Logs/$BUNDLE_ID/zapdos.log"
 
 [[ -n "$ONLY_RELOAD$ONLY_PANEL" ]] || require_key anthropic
 
-# Sin `temperature`: claude-haiku-5-5 la rechaza.
+# Esquema del registro de modelos (ADR-0004): sin proveedores ni `temperature`.
 cat > "$TOML" <<EOF
+default_model = "$MODEL"
+
 [launcher]
 hotkey = "Ctrl+Alt+K"
-
-[[provider]]
-id = "anthropic"
-kind = "anthropic"
 
 [[command]]
 id = "mayus"
 title = "Mayúsculas"
 hotkey = "Ctrl+Alt+U"
-input = ["selection"]
 keywords = ["upper"]
-provider = "anthropic"
-model = "$MODEL"
-system = "Devuelve exactamente el texto del usuario en mayúsculas. Sin comillas, sin puntuación añadida, sin nada más."
-prompt = "{{input}}"
+effort = "low"
+prompt = "Devuelve exactamente el texto que sigue en mayúsculas. Sin comillas, sin puntuación añadida, sin nada más.\n\n{selection}"
 
 [[command]]
 id = "copiar"
 title = "Mayúsculas al clipboard"
 hotkey = "Ctrl+Alt+J"
-input = ["selection"]
 output = "copy"
-provider = "anthropic"
 model = "$MODEL"
-system = "Devuelve exactamente el texto del usuario en mayúsculas. Sin comillas, sin puntuación añadida, sin nada más."
-prompt = "{{input}}"
+prompt = "Devuelve exactamente el texto que sigue en mayúsculas. Sin comillas, sin puntuación añadida, sin nada más.\n\n{selection}"
 
 [[command]]
 id = "largo"
 title = "Respuesta larga"
 hotkey = "Ctrl+Alt+L"
-input = ["selection"]
-provider = "anthropic"
 model = "$MODEL"
-prompt = "Escribe un ensayo de 600 palabras sobre: {{input}}"
+prompt = "Escribe un ensayo de 600 palabras sobre: {selection}"
 
 [[command]]
 id = "eco"
 title = "Eco del argumento"
-input = ["argument"]
-provider = "anthropic"
 model = "$MODEL"
-system = "Devuelve exactamente el texto del usuario en mayúsculas. Sin comillas, sin puntuación añadida, sin nada más."
-prompt = "{{argument}}"
+prompt = "Devuelve exactamente el texto que sigue en mayúsculas. Sin comillas, sin puntuación añadida, sin nada más.\n\n{argument}"
 EOF
 rm -f "$OUT/recents.json"
 
@@ -127,9 +114,7 @@ check_reload() {
 id = "nuevo"
 title = "Nuevo"
 hotkey = "Ctrl+Alt+N"
-provider = "anthropic"
-model = "m"
-prompt = "{{input}}"
+prompt = "{selection}"
 EOT
   if wait_count "configuración cargada" $((loads + 1)) 5 && grep -q "atajo Ctrl+Alt+N → nuevo" "$LOG" \
      && [[ "$(count "→ launcher")" -gt "$launchers" ]]; then
@@ -354,7 +339,7 @@ if wait_key 5; then
     sleep 1
   fi
   got=$(doc_text); rep=$(last_report)
-  if [[ "$(printf '%s' "$got" | tr -d '[:space:][:punct:]')" == "HOLAZAPDOS" && "$rep" == *fuente=Argument* ]]; then
+  if [[ "$(printf '%s' "$got" | tr -d '[:space:][:punct:]')" == "HOLAZAPDOS" && "$rep" == *marcadores=Argument* ]]; then
     row "Argumento tras Tab" "✅" "$rep"
   else
     row "Argumento tras Tab" "❌ («${got}»)" "$rep"

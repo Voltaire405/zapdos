@@ -36,7 +36,7 @@ mod app {
     use zapdos_core::config::{Command, Config, ConfigHandle};
     use zapdos_core::in_flight::{InFlight, Ticket};
     use zapdos_core::invocation::{Action, FOCUS_POLL, FOCUS_TIMEOUT, Launch, Outcome, Report, Ui};
-    use zapdos_core::llm::{LlmProvider, connect};
+    use zapdos_core::llm::{LlmProvider, anthropic, connect};
     use zapdos_core::log::{MAX_LOG_BYTES, RotatingLog};
     use zapdos_core::ports::{Destination, FocusTracker};
     use zapdos_platform::macos::{MacOs, float_over_fullscreen, into_panel, ports};
@@ -355,21 +355,22 @@ mod app {
         let (id, title) = (command.id.get_ref().clone(), command.title.clone());
         let config = config.clone();
         if spawn_invocation(app, move |app, ticket| {
-            run_invocation(app, &config.commands[index], &config, ticket)
+            run_invocation(app, &config.commands[index], ticket)
         }) {
             status_icon::update(app, |m| m.push_recent(&id, &title));
         }
     }
 
-    fn run_invocation(app: &AppHandle, command: &Command, config: &Config, ticket: Ticket) {
+    fn run_invocation(app: &AppHandle, command: &Command, ticket: Ticket) {
         let window = app.get_webview_window("main").expect("ventana main");
-        // Se captura antes de leer la key: el diálogo del llavero nunca es el destino.
+        // Se captura antes de leer la key: el diálogo del llavero nunca es el destino. Solo
+        // se lee lo que piden los marcadores del comando.
         let ports = ports();
-        let launch = match Launch::begin(&ports) {
+        let launch = match Launch::begin(&ports, &command.markers()) {
             Ok(launch) => launch,
             Err(r) => return report(app, &window, &r),
         };
-        let llm = match llm_for(app, command, config) {
+        let llm = match llm_for(app, command) {
             Ok(llm) => llm,
             Err(e) => {
                 eprintln!("zapdos: {e}");
@@ -392,7 +393,7 @@ mod app {
     fn report(app: &AppHandle, window: &WebviewWindow, report: &Report) {
         eprintln!("zapdos: {report}");
         match &report.outcome {
-            Outcome::NoInput => notify(app, "No hay texto seleccionado"),
+            Outcome::Empty(marker) => notify(app, marker.empty_message()),
             Outcome::Protected => notify(app, PROTECTED),
             Outcome::Copied | Outcome::CopiedFocusLost | Outcome::CopiedModifiersHeld => {
                 notify(app, "Resultado copiado al portapapeles")
@@ -409,19 +410,15 @@ mod app {
         }
     }
 
-    /// Conecta con el proveedor del comando, con la key del llavero si la pide.
+    /// Conecta con el proveedor del modelo del comando, con la key del llavero.
     /// Los timeouts son los de Ajustes en este momento.
     fn llm_for(
         app: &AppHandle,
         command: &Command,
-        config: &Config,
     ) -> Result<Box<dyn LlmProvider + Send + Sync>, String> {
-        let provider = config
-            .provider(command.provider.get_ref())
-            .expect("validado al cargar");
-        let id = provider.id.get_ref();
-        let key = zapdos_platform::keychain::read_key(provider)?;
-        connect(provider, key, settings::get(app).timeouts())
+        let id = command.registry_model().provider;
+        let key = zapdos_platform::keychain::read_key(id)?;
+        connect(&anthropic::base_url(), key, settings::get(app).timeouts())
             .map_err(|e| format!("{e} (llavero: service zapdos, account {id})"))
     }
 

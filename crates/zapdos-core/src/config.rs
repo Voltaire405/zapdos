@@ -1,5 +1,6 @@
-//! `commands.toml`: carga, validación con línea y render de plantillas.
+//! `commands.toml`: carga, validación con línea y render de marcadores.
 
+use crate::models::{self, MODELS, Model};
 use serde::Deserialize;
 use std::collections::HashSet;
 use std::fmt;
@@ -10,13 +11,13 @@ use toml::Spanned;
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    /// Modelo predeterminado (registro de modelos); sin él, `models::DEFAULT_MODEL`.
+    pub default_model: Option<Spanned<String>>,
     #[serde(default)]
     pub launcher: Launcher,
     /// Sección `[tray]` (nombre fijado por la spec).
     #[serde(default, rename = "tray")]
     pub status_icon: StatusIconConfig,
-    #[serde(default, rename = "provider")]
-    pub providers: Vec<Provider>,
     #[serde(default, rename = "command")]
     pub commands: Vec<Command>,
 }
@@ -56,65 +57,56 @@ impl Default for StatusIconConfig {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Provider {
-    pub id: Spanned<String>,
-    pub kind: ProviderKind,
-    /// Obligatoria en `openai_compat`; en `anthropic` es opcional (por defecto, la API oficial).
-    base_url: Option<String>,
-    #[serde(default = "yes")]
-    pub requires_key: bool,
-}
-
-/// Base de la API de Anthropic cuando el proveedor no indica `base_url`.
-const ANTHROPIC_BASE_URL: &str = "https://api.anthropic.com/v1";
-
-impl Provider {
-    pub fn base_url(&self) -> &str {
-        match (&self.base_url, self.kind) {
-            (Some(url), _) => url,
-            (None, ProviderKind::Anthropic) => ANTHROPIC_BASE_URL,
-            // `Config::parse` rechaza `openai_compat` sin `base_url`.
-            (None, ProviderKind::OpenaiCompat) => unreachable!("validado al cargar"),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ProviderKind {
-    OpenaiCompat,
-    Anthropic,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Command {
     pub id: Spanned<String>,
     pub title: String,
     pub hotkey: Option<String>,
-    /// Fuentes de entrada en orden de respaldo.
-    #[serde(default = "default_input")]
-    pub input: Vec<Source>,
     #[serde(default)]
     pub output: Output,
-    pub provider: Spanned<String>,
-    pub model: String,
-    pub temperature: Option<f64>,
-    pub system: Option<String>,
+    /// Id del registro de modelos; sin él, el modelo predeterminado.
+    pub model: Option<Spanned<String>>,
+    /// Esfuerzo de razonamiento; sin él no se envía y el modelo usa el suyo.
+    pub effort: Option<Spanned<String>>,
     pub prompt: Spanned<String>,
     #[serde(default)]
     pub keywords: Vec<String>,
     #[serde(default)]
     pub strip_code_fence: bool,
+    /// El modelo del registro que usa: `model` o el predeterminado (lo fija `parse`).
+    #[serde(skip, default = "default_model")]
+    registry_model: &'static Model,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Source {
+fn default_model() -> &'static Model {
+    models::find(models::DEFAULT_MODEL).expect("el predeterminado está en el registro")
+}
+
+/// Un hueco del prompt que se rellena al ejecutar el comando.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Marker {
     Selection,
     Clipboard,
+    /// El argumento que el usuario escribe en el launcher.
     Argument,
 }
+
+impl Marker {
+    /// El aviso cuando el marcador queda vacío (no se llama al proveedor).
+    pub fn empty_message(self) -> &'static str {
+        match self {
+            Marker::Selection => "No hay texto seleccionado",
+            Marker::Clipboard => "El clipboard no tiene texto",
+            Marker::Argument => "Falta el argumento",
+        }
+    }
+}
+
+/// Los marcadores con su sintaxis en el prompt.
+const MARKERS: [(&str, Marker); 3] = [
+    ("{selection}", Marker::Selection),
+    ("{clipboard}", Marker::Clipboard),
+    ("{argument}", Marker::Argument),
+];
 
 /// Acción primaria de Enter.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -125,15 +117,8 @@ pub enum Output {
     Copy,
 }
 
-/// Variables que admite una plantilla.
-const VARIABLES: [&str; 4] = ["input", "selection", "clipboard", "argument"];
-
 fn yes() -> bool {
     true
-}
-
-fn default_input() -> Vec<Source> {
-    vec![Source::Selection, Source::Clipboard]
 }
 
 /// Error de configuración con la línea afectada (1-based) si se conoce.
@@ -156,57 +141,96 @@ fn line_of(src: &str, offset: usize) -> usize {
     src[..offset.min(src.len())].matches('\n').count() + 1
 }
 
+/// Qué cambiar por cada clave de la sintaxis v1, que ya no existe.
+const LEGACY: [(&str, &str); 4] = [
+    (
+        "provider",
+        "`provider` y `[[provider]]` ya no existen: el proveedor sale del modelo; borra la sección y elige el modelo con `model`",
+    ),
+    (
+        "input",
+        "`input` ya no existe: pon `{selection}` o `{clipboard}` en el prompt",
+    ),
+    (
+        "temperature",
+        "`temperature` ya no existe: usa `effort` (low, medium o high)",
+    ),
+    (
+        "system",
+        "`system` ya no existe: pon las instrucciones en `prompt`",
+    ),
+];
+
+/// La lista de ids del registro, para los mensajes de error.
+fn model_ids() -> String {
+    MODELS.map(|m| m.id).join(", ")
+}
+
 impl Config {
     pub fn parse(src: &str) -> Result<Config, ConfigError> {
-        let config: Config = toml::from_str(src).map_err(|e| ConfigError {
-            line: e.span().map(|s| line_of(src, s.start)),
-            message: e.message().to_string(),
+        let mut config: Config = toml::from_str(src).map_err(|e| {
+            let legacy = LEGACY
+                .iter()
+                .find(|(key, _)| e.message().starts_with(&format!("unknown field `{key}`")));
+            ConfigError {
+                line: e.span().map(|s| line_of(src, s.start)),
+                message: legacy.map_or_else(|| e.message().to_string(), |(_, m)| m.to_string()),
+            }
         })?;
         let err = |at: &Spanned<String>, message: String| ConfigError {
             line: Some(line_of(src, at.span().start)),
             message,
         };
-        let mut providers = HashSet::new();
-        for p in &config.providers {
-            if !providers.insert(p.id.get_ref()) {
-                return Err(err(
-                    &p.id,
-                    format!("proveedor `{}` duplicado", p.id.get_ref()),
-                ));
-            }
-            if p.kind == ProviderKind::OpenaiCompat && p.base_url.is_none() {
-                return Err(err(
-                    &p.id,
-                    format!(
-                        "el proveedor `{}` (openai_compat) necesita `base_url`",
-                        p.id.get_ref()
-                    ),
-                ));
-            }
-        }
+        let unknown = |at: &Spanned<String>| {
+            err(
+                at,
+                format!(
+                    "el modelo `{}` no está en el registro: usa {}",
+                    at.get_ref(),
+                    model_ids()
+                ),
+            )
+        };
+        let default = match &config.default_model {
+            Some(m) => models::find(m.get_ref()).ok_or_else(|| unknown(m))?,
+            None => default_model(),
+        };
         let mut commands = HashSet::new();
-        for c in &config.commands {
+        for c in &mut config.commands {
             if !commands.insert(c.id.get_ref()) {
                 return Err(err(
                     &c.id,
                     format!("comando `{}` duplicado", c.id.get_ref()),
                 ));
             }
-            if !providers.contains(c.provider.get_ref()) {
+            c.registry_model = match &c.model {
+                Some(m) => models::find(m.get_ref()).ok_or_else(|| unknown(m))?,
+                None => default,
+            };
+            if let Some(effort) = &c.effort {
+                let model = c.registry_model;
+                if !model.efforts.contains(&effort.get_ref().as_str()) {
+                    return Err(err(
+                        effort,
+                        format!(
+                            "{} no admite el esfuerzo `{}`: usa {}",
+                            model.name,
+                            effort.get_ref(),
+                            model.efforts.join(", ")
+                        ),
+                    ));
+                }
+            }
+            if let Some(name) = legacy_variable(c.prompt.get_ref()) {
+                let new = match name {
+                    "selection" | "clipboard" | "argument" => format!("`{{{name}}}`"),
+                    _ => "`{selection}` o `{clipboard}`".to_string(),
+                };
                 return Err(err(
-                    &c.provider,
-                    format!("el proveedor `{}` no está definido", c.provider.get_ref()),
+                    &c.prompt,
+                    format!("`{{{{{name}}}}}` ya no existe: usa {new}"),
                 ));
             }
-            render(c.prompt.get_ref(), |name| {
-                VARIABLES.contains(&name).then_some("")
-            })
-            .map_err(|name| {
-                err(
-                    &c.prompt,
-                    format!("variable desconocida `{{{{{name}}}}}` en la plantilla"),
-                )
-            })?;
         }
         Ok(config)
     }
@@ -214,15 +238,49 @@ impl Config {
     pub fn command(&self, id: &str) -> Option<&Command> {
         self.commands.iter().find(|c| c.id.get_ref() == id)
     }
-
-    pub fn provider(&self, id: &str) -> Option<&Provider> {
-        self.providers.iter().find(|p| p.id.get_ref() == id)
-    }
 }
 
-/// Contenido de un `commands.toml` recién creado: válido, con el atajo del launcher a la vista
-/// para que Ajustes pueda cambiarlo.
-const SEED: &str = "# Comandos de Zapdos. Cada [[command]] puede llevar su propio `hotkey`.\n\n[launcher]\nhotkey = \"Alt+Space\"\n";
+/// La primera variable `{{nombre}}` de la sintaxis v1 en una plantilla.
+fn legacy_variable(template: &str) -> Option<&str> {
+    let start = template.find("{{")? + 2;
+    let len = template[start..].find("}}")?;
+    Some(template[start..start + len].trim())
+}
+
+/// Contenido de un `commands.toml` recién creado: válido, con el modelo predeterminado y el
+/// atajo del launcher a la vista para que Ajustes pueda cambiarlos, y tres ejemplos.
+const SEED: &str = r#"# Comandos de Zapdos. Cada [[command]] puede llevar su propio `hotkey`.
+# Marcadores del prompt: {selection} (texto seleccionado) y {clipboard}.
+
+default_model = "claude-haiku-5-5"
+
+[launcher]
+hotkey = "Alt+Space"
+
+[[command]]
+id = "mejorar-redaccion"
+title = "Mejorar redacción"
+prompt = """Mejora la redacción del texto: corrige la ortografía y la gramática y hazlo más claro, \
+sin cambiar su significado ni su idioma. Devuelve solo el texto mejorado.
+
+{selection}"""
+
+[[command]]
+id = "explicar"
+title = "Explicar de forma simple"
+output = "copy"
+prompt = """Explica el texto de forma simple, como a alguien que no conoce el tema, en el idioma \
+del texto y en pocas frases.
+
+{selection}"""
+
+[[command]]
+id = "traducir-ingles"
+title = "Traducir al inglés"
+prompt = """Traduce el texto al inglés. Conserva el tono y el formato. Devuelve solo la traducción.
+
+{selection}"""
+"#;
 
 /// Crea `path` (y su carpeta) con `SEED` si no existe; nunca pisa un archivo existente.
 pub fn seed(path: &Path) -> std::io::Result<()> {
@@ -230,7 +288,11 @@ pub fn seed(path: &Path) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    match std::fs::OpenOptions::new().write(true).create_new(true).open(path) {
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+    {
         Ok(mut f) => f.write_all(SEED.as_bytes()),
         Err(e) if e.kind() == ErrorKind::AlreadyExists => Ok(()),
         Err(e) => Err(e),
@@ -379,7 +441,7 @@ fn set_value(table: &mut dyn toml_edit::TableLike, key: &str, new: toml_edit::Va
     }
 }
 
-/// Textos de cada fuente capturados para una Invocación.
+/// Los textos capturados para los marcadores de una Invocación.
 #[derive(Debug, Default, Clone)]
 pub struct Inputs {
     pub selection: Option<String>,
@@ -388,55 +450,79 @@ pub struct Inputs {
 }
 
 impl Inputs {
-    fn get(&self, source: Source) -> Option<&str> {
-        match source {
-            Source::Selection => self.selection.as_deref(),
-            Source::Clipboard => self.clipboard.as_deref(),
-            Source::Argument => self.argument.as_deref(),
+    /// El valor de `marker`; `None` si está vacío.
+    pub fn get(&self, marker: Marker) -> Option<&str> {
+        match marker {
+            Marker::Selection => self.selection.as_deref(),
+            Marker::Clipboard => self.clipboard.as_deref(),
+            Marker::Argument => self.argument.as_deref(),
         }
         .filter(|s| !s.is_empty())
     }
 }
 
 impl Command {
-    /// La entrada: la primera fuente no vacía, en el orden del comando.
-    pub fn resolve<'a>(&self, inputs: &'a Inputs) -> Option<(Source, &'a str)> {
-        self.input
-            .iter()
-            .find_map(|&s| inputs.get(s).map(|text| (s, text)))
+    /// Los marcadores del prompt, en orden y sin repetir.
+    pub fn markers(&self) -> Vec<Marker> {
+        let mut found = Vec::new();
+        render(self.prompt.get_ref(), |m| {
+            if !found.contains(&m) {
+                found.push(m);
+            }
+            ""
+        });
+        found
     }
 
-    /// Renderiza el prompt; `None` si no hay entrada (no se llama al LLM).
-    pub fn render_prompt(&self, inputs: &Inputs) -> Option<String> {
-        let (_, input) = self.resolve(inputs)?;
-        let prompt = render(self.prompt.get_ref(), |name| match name {
-            "input" => Some(input),
-            "selection" => Some(inputs.get(Source::Selection).unwrap_or("")),
-            "clipboard" => Some(inputs.get(Source::Clipboard).unwrap_or("")),
-            "argument" => Some(inputs.get(Source::Argument).unwrap_or("")),
-            _ => None,
-        });
-        // La plantilla se validó al cargar: no quedan variables desconocidas.
-        prompt.ok()
+    /// Los marcadores que quedan vacíos con `inputs`.
+    pub fn missing(&self, inputs: &Inputs) -> Vec<Marker> {
+        let mut missing = self.markers();
+        missing.retain(|&m| inputs.get(m).is_none());
+        missing
+    }
+
+    /// El prompt con sus marcadores rellenos, o el primer marcador vacío (no se envía).
+    pub fn render_prompt(&self, inputs: &Inputs) -> Result<String, Marker> {
+        if let Some(&m) = self.missing(inputs).first() {
+            return Err(m);
+        }
+        Ok(render(self.prompt.get_ref(), |m| {
+            inputs.get(m).unwrap_or_default()
+        }))
+    }
+
+    /// El modelo del registro que usa: el suyo o el predeterminado.
+    pub fn registry_model(&self) -> &'static Model {
+        self.registry_model
+    }
+
+    /// El esfuerzo de razonamiento, si el comando fija uno.
+    pub fn effort(&self) -> Option<&str> {
+        self.effort.as_ref().map(|e| e.get_ref().as_str())
     }
 }
 
-/// Sustituye `{{nombre}}` en una sola pasada: el texto insertado no se vuelve a interpretar.
-/// Devuelve el nombre de la primera variable que `value` no conoce.
-fn render<'a>(template: &str, value: impl Fn(&str) -> Option<&'a str>) -> Result<String, String> {
+/// Sustituye los marcadores en una sola pasada: el texto insertado no se vuelve a
+/// interpretar. Cualquier otro texto entre llaves queda literal.
+fn render<'a>(template: &str, mut value: impl FnMut(Marker) -> &'a str) -> String {
     let mut out = String::with_capacity(template.len());
     let mut rest = template;
-    while let Some(start) = rest.find("{{") {
-        let Some(len) = rest[start + 2..].find("}}") else {
-            break;
-        };
-        let name = &rest[start + 2..start + 2 + len];
+    while let Some(start) = rest.find('{') {
         out.push_str(&rest[..start]);
-        out.push_str(value(name.trim()).ok_or_else(|| name.trim().to_string())?);
-        rest = &rest[start + 2 + len + 2..];
+        rest = &rest[start..];
+        match MARKERS.iter().find(|(syntax, _)| rest.starts_with(syntax)) {
+            Some((syntax, marker)) => {
+                out.push_str(value(*marker));
+                rest = &rest[syntax.len()..];
+            }
+            None => {
+                out.push('{');
+                rest = &rest[1..];
+            }
+        }
     }
     out.push_str(rest);
-    Ok(out)
+    out
 }
 
 #[cfg(test)]
@@ -457,7 +543,7 @@ mod tests {
         let before = commands(&live);
 
         let added = format!(
-            "{VALID}\n[[command]]\nid = \"nuevo\"\ntitle = \"Nuevo\"\nprovider = \"ollama\"\nmodel = \"m\"\nprompt = \"{{{{input}}}}\"\n"
+            "{VALID}\n[[command]]\nid = \"nuevo\"\ntitle = \"Nuevo\"\nprompt = \"{{selection}}\"\n"
         );
         std::fs::write(&path, &added).unwrap();
         assert!(live.reload().unwrap().is_some());
@@ -496,20 +582,41 @@ mod tests {
     }
 
     #[test]
-    fn sin_commands_toml_se_crea_uno_valido_donde_se_puede_fijar_el_atajo() {
+    fn sin_commands_toml_se_siembra_uno_con_tres_ejemplos_sobre_la_seleccion_y_haiku() {
         let dir = std::env::temp_dir().join(format!("zapdos-seed-{}", std::process::id()));
         let path = dir.join("nueva/commands.toml");
         seed(&path).unwrap();
         let live = ConfigHandle::new(path.clone());
         let config = live.reload().unwrap().expect("válido");
         assert_eq!(config.launcher.effective_hotkey(), "Alt+Space");
+        assert_eq!(
+            config.default_model.as_ref().map(|m| m.get_ref().as_str()),
+            Some("claude-haiku-5-5")
+        );
+        let titles: Vec<_> = config.commands.iter().map(|c| c.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            [
+                "Mejorar redacción",
+                "Explicar de forma simple",
+                "Traducir al inglés"
+            ]
+        );
+        for c in &config.commands {
+            assert_eq!(c.markers(), [Marker::Selection], "{}", c.title);
+            assert_eq!(c.registry_model().id, "claude-haiku-5-5");
+        }
         let config = live
             .edit(|src| set_hotkey(src, None, "Ctrl+Alt+K"))
             .unwrap()
             .expect("cambió");
         assert_eq!(config.launcher.effective_hotkey(), "Ctrl+Alt+K");
         seed(&path).unwrap(); // no pisa el archivo del usuario
-        assert!(std::fs::read_to_string(&path).unwrap().contains("Ctrl+Alt+K"));
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("Ctrl+Alt+K")
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -585,7 +692,8 @@ title = "Eco"
         assert!(set_hotkey(COMMENTED, Some("nada"), "Ctrl+Alt+K").is_err());
     }
 
-    const VALID: &str = r#"
+    const VALID: &str = r#"default_model = "claude-sonnet-5-5"
+
 [launcher]
 hotkey = "Alt+Space"
 hotkey_macos = "Alt+Space"
@@ -593,23 +701,20 @@ hotkey_macos = "Alt+Space"
 [tray]
 visible = false
 
-[[provider]]
-id = "ollama"
-kind = "openai_compat"
-base_url = "http://localhost:11434/v1"
-requires_key = false
-
 [[command]]
 id = "fix"
 title = "Corregir"
-input = ["selection", "clipboard"]
-provider = "ollama"
-model = "llama3.2"
-temperature = 0.2
-system = "Corrige la ortografía."
-prompt = "Texto: {{input}}"
+model = "claude-opus-5-5"
+effort = "high"
+output = "copy"
+prompt = "Corrige: {selection}"
 keywords = ["ortografía"]
 strip_code_fence = true
+
+[[command]]
+id = "eco"
+title = "Eco"
+prompt = "{clipboard}"
 "#;
 
     fn error(src: &str) -> ConfigError {
@@ -621,44 +726,87 @@ strip_code_fence = true
         let c = Config::parse(VALID).unwrap();
         assert_eq!(c.launcher.hotkey.as_deref(), Some("Alt+Space"));
         assert!(!c.status_icon.visible);
-        let p = c.provider("ollama").unwrap();
-        assert_eq!(p.kind, ProviderKind::OpenaiCompat);
-        assert!(!p.requires_key);
         let cmd = c.command("fix").unwrap();
-        assert_eq!(cmd.output, Output::Paste);
-        assert_eq!(cmd.temperature, Some(0.2));
+        assert_eq!(cmd.output, Output::Copy);
+        assert_eq!(cmd.registry_model().id, "claude-opus-5-5");
+        assert_eq!(cmd.effort(), Some("high"));
         assert!(cmd.strip_code_fence);
+        // Sin `model`, el predeterminado del archivo; sin `effort`, ninguno.
+        let eco = c.command("eco").unwrap();
+        assert_eq!(eco.registry_model().id, "claude-sonnet-5-5");
+        assert_eq!(eco.effort(), None);
+        assert_eq!(eco.output, Output::Paste);
     }
 
     #[test]
-    fn por_defecto_la_bandeja_es_visible_la_key_obligatoria_y_la_entrada_seleccion_luego_clipboard()
-    {
-        let c = Config::parse(
-            "[[provider]]\nid = \"p\"\nkind = \"openai_compat\"\nbase_url = \"http://x\"\n\
-             [[command]]\nid = \"c\"\ntitle = \"C\"\nprovider = \"p\"\nmodel = \"m\"\nprompt = \"{{input}}\"\n",
-        )
-        .unwrap();
+    fn sin_default_model_se_usa_haiku_y_la_bandeja_es_visible() {
+        let c = Config::parse("[[command]]\nid = \"c\"\ntitle = \"C\"\nprompt = \"x\"\n").unwrap();
         assert!(c.status_icon.visible);
-        assert!(c.provider("p").unwrap().requires_key);
-        let cmd = c.command("c").unwrap();
-        assert_eq!(cmd.input, [Source::Selection, Source::Clipboard]);
-        assert_eq!(cmd.output, Output::Paste);
+        assert_eq!(c.commands[0].registry_model().id, "claude-haiku-5-5");
     }
 
     #[test]
-    fn anthropic_no_necesita_base_url_y_usa_la_api_oficial() {
-        let c = Config::parse("[[provider]]\nid = \"anthropic\"\nkind = \"anthropic\"\n").unwrap();
-        assert_eq!(
-            c.provider("anthropic").unwrap().base_url(),
-            "https://api.anthropic.com/v1"
-        );
+    fn un_modelo_fuera_del_registro_es_un_error_con_su_linea() {
+        let e = error(&VALID.replace("\"claude-opus-5-5\"", "\"gpt-4o-mini\""));
+        assert_eq!(e.line, Some(13));
+        assert!(e.message.contains("gpt-4o-mini"), "{e}");
+        assert!(e.message.contains("claude-haiku-5-5"), "{e}");
+        let e = error(&VALID.replace("\"claude-sonnet-5-5\"", "\"llama3.2\""));
+        assert_eq!(e.line, Some(1));
     }
 
     #[test]
-    fn openai_compat_sin_base_url_es_un_error_con_su_linea() {
-        let e = error("[launcher]\n\n[[provider]]\nid = \"p\"\nkind = \"openai_compat\"\n");
-        assert_eq!(e.line, Some(4));
-        assert!(e.message.contains("base_url"), "{}", e.message);
+    fn un_esfuerzo_que_el_modelo_no_admite_es_un_error_con_su_linea() {
+        let e = error(&VALID.replace("\"high\"", "\"max\""));
+        assert_eq!(e.line, Some(14));
+        assert!(e.message.contains("`max`"), "{e}");
+        assert!(e.message.contains("low, medium, high"), "{e}");
+    }
+
+    #[test]
+    fn la_sintaxis_v1_dice_que_cambiar_con_su_linea() {
+        let cases = [
+            (
+                "[[provider]]\nid = \"anthropic\"\nkind = \"anthropic\"\n",
+                1,
+                "`model`",
+            ),
+            (
+                "[[command]]\nid = \"c\"\ntitle = \"C\"\nprompt = \"x\"\ninput = [\"selection\"]\n",
+                5,
+                "`{selection}` o `{clipboard}`",
+            ),
+            (
+                "[[command]]\nid = \"c\"\ntitle = \"C\"\nprovider = \"p\"\nprompt = \"x\"\n",
+                4,
+                "`model`",
+            ),
+            (
+                "[[command]]\nid = \"c\"\ntitle = \"C\"\nprompt = \"x\"\ntemperature = 0.2\n",
+                5,
+                "`effort`",
+            ),
+            (
+                "[[command]]\nid = \"c\"\ntitle = \"C\"\nsystem = \"s\"\nprompt = \"x\"\n",
+                4,
+                "en `prompt`",
+            ),
+            (
+                "[[command]]\nid = \"c\"\ntitle = \"C\"\nprompt = \"T: {{input}}\"\n",
+                4,
+                "`{{input}}` ya no existe: usa `{selection}` o `{clipboard}`",
+            ),
+            (
+                "[[command]]\nid = \"c\"\ntitle = \"C\"\nprompt = \"{{ clipboard }}\"\n",
+                4,
+                "usa `{clipboard}`",
+            ),
+        ];
+        for (src, line, hint) in cases {
+            let e = error(src);
+            assert_eq!(e.line, Some(line), "{src}: {e}");
+            assert!(e.message.contains(hint), "{src}: {e}");
+        }
     }
 
     #[test]
@@ -666,49 +814,27 @@ strip_code_fence = true
         assert_eq!(error("[tray]\nvisible = sí\n").line, Some(2));
         assert_eq!(error("[launcher]\nhotkey = 3\n").line, Some(2));
         assert_eq!(error("\n[tray]\ncolor = \"rojo\"\n").line, Some(3));
-        let bad_kind = VALID.replace("\"openai_compat\"", "\"gemini\"");
-        assert_eq!(error(&bad_kind).line, Some(11));
-        let bad_source = VALID.replace("\"clipboard\"]", "\"pantalla\"]");
-        assert_eq!(error(&bad_source).line, Some(18));
+        let bad_output = VALID.replace("\"copy\"", "\"replace\"");
+        assert_eq!(error(&bad_output).line, Some(15));
     }
 
     #[test]
     fn falta_un_campo_obligatorio_indica_el_comando() {
-        let e = error(&VALID.replace("model = \"llama3.2\"\n", ""));
-        assert!(e.message.contains("model"), "{e}");
-        assert_eq!(e.line, Some(15));
-    }
-
-    #[test]
-    fn proveedor_inexistente_indica_la_linea_del_comando() {
-        let e = error(&VALID.replace("provider = \"ollama\"", "provider = \"openai\""));
-        assert_eq!(e.line, Some(19));
-        assert!(e.message.contains("openai"), "{e}");
-    }
-
-    #[test]
-    fn variable_desconocida_en_la_plantilla_indica_la_linea() {
-        let e = error(&VALID.replace("{{input}}", "{{entrada}}"));
-        assert_eq!(e.line, Some(23));
-        assert!(e.message.contains("{{entrada}}"), "{e}");
+        let e = error(&VALID.replace("prompt = \"{clipboard}\"\n", ""));
+        assert!(e.message.contains("prompt"), "{e}");
+        assert_eq!(e.line, Some(20));
     }
 
     #[test]
     fn comando_duplicado_indica_la_segunda_definicion() {
-        let dup = format!(
-            "{VALID}\n[[command]]\nid = \"fix\"\ntitle = \"Otra\"\nprovider = \"ollama\"\nmodel = \"m\"\nprompt = \"x\"\n"
-        );
+        let dup = format!("{VALID}\n[[command]]\nid = \"fix\"\ntitle = \"Otra\"\nprompt = \"x\"\n");
         let e = error(&dup);
-        assert_eq!(e.line, Some(28));
+        assert_eq!(e.line, Some(26));
         assert!(e.message.contains("duplicado"), "{e}");
     }
 
-    fn command(input: &str, prompt: &str) -> Command {
-        let src = format!(
-            "[[provider]]\nid = \"p\"\nkind = \"openai_compat\"\nbase_url = \"http://x\"\n\
-             [[command]]\nid = \"c\"\ntitle = \"C\"\nprovider = \"p\"\nmodel = \"m\"\n\
-             input = {input}\nprompt = '''{prompt}'''\n"
-        );
+    fn command(prompt: &str) -> Command {
+        let src = format!("[[command]]\nid = \"c\"\ntitle = \"C\"\nprompt = '''{prompt}'''\n");
         Config::parse(&src).unwrap().commands.remove(0)
     }
 
@@ -721,43 +847,56 @@ strip_code_fence = true
     }
 
     #[test]
-    fn input_es_la_primera_fuente_no_vacia() {
-        let cmd = command(r#"["selection", "clipboard"]"#, "<{{input}}>");
-        assert_eq!(cmd.render_prompt(&inputs("sel", "clip")).unwrap(), "<sel>");
-        assert_eq!(cmd.render_prompt(&inputs("", "clip")).unwrap(), "<clip>");
-        let cmd = command(r#"["clipboard", "selection"]"#, "<{{input}}>");
-        assert_eq!(cmd.render_prompt(&inputs("sel", "clip")).unwrap(), "<clip>");
+    fn el_prompt_declara_sus_marcadores_en_orden_y_sin_repetir() {
+        let cmd = command("{clipboard} y {selection}, otra vez {clipboard}");
+        assert_eq!(cmd.markers(), [Marker::Clipboard, Marker::Selection]);
+        assert_eq!(command("Sin marcadores").markers(), []);
+        assert_eq!(command("{argument}").markers(), [Marker::Argument]);
     }
 
     #[test]
-    fn sin_entrada_no_hay_prompt() {
-        let cmd = command(r#"["selection", "clipboard"]"#, "{{input}}");
-        assert_eq!(cmd.render_prompt(&inputs("", "")), None);
-        assert_eq!(cmd.render_prompt(&Inputs::default()), None);
-        // El clipboard no cuenta si el comando no lo lista.
-        let cmd = command(r#"["selection"]"#, "{{input}}");
-        assert_eq!(cmd.render_prompt(&inputs("", "clip")), None);
-    }
-
-    #[test]
-    fn las_variables_explicitas_usan_su_fuente_y_vacio_si_no_hay() {
-        let cmd = command(
-            r#"["selection"]"#,
-            "s={{selection}} c={{ clipboard }} a={{argument}}",
-        );
+    fn cada_marcador_se_rellena_con_su_valor() {
+        let cmd = command("s={selection} c={clipboard}");
         assert_eq!(
             cmd.render_prompt(&inputs("sel", "clip")).unwrap(),
-            "s=sel c=clip a="
+            "s=sel c=clip"
+        );
+        // Sin marcadores, el prompt se envía tal cual.
+        assert_eq!(
+            command("Di hola").render_prompt(&Inputs::default()),
+            Ok("Di hola".to_string())
         );
     }
 
     #[test]
-    fn el_texto_insertado_no_se_reinterpreta_como_plantilla() {
-        let cmd = command(r#"["selection"]"#, "{{selection}} / {{clipboard}}");
+    fn un_marcador_vacio_impide_el_prompt_y_se_nombra() {
+        let cmd = command("{selection} / {clipboard}");
         assert_eq!(
-            cmd.render_prompt(&inputs("{{clipboard}}", "secreto"))
+            cmd.render_prompt(&inputs("", "clip")),
+            Err(Marker::Selection)
+        );
+        assert_eq!(
+            cmd.render_prompt(&inputs("sel", "")),
+            Err(Marker::Clipboard)
+        );
+        assert_eq!(
+            cmd.missing(&Inputs::default()),
+            [Marker::Selection, Marker::Clipboard]
+        );
+        // Ya no hay respaldo: con selección, el clipboard no cuenta si el prompt no lo pide.
+        assert_eq!(
+            command("{selection}").render_prompt(&inputs("", "clip")),
+            Err(Marker::Selection)
+        );
+    }
+
+    #[test]
+    fn otras_llaves_quedan_literales_y_el_texto_insertado_no_se_reinterpreta() {
+        let cmd = command("{\"json\": 1} {snippet} {selection}");
+        assert_eq!(
+            cmd.render_prompt(&inputs("{clipboard}", "secreto"))
                 .unwrap(),
-            "{{clipboard}} / secreto"
+            "{\"json\": 1} {snippet} {clipboard}"
         );
     }
 }

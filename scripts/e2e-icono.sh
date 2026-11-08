@@ -4,8 +4,9 @@
 # en depuración; la segunda instancia lo reenvía a la primera). Cada cambio del icono deja en
 # el log una línea `icono estado=… visible=… tooltip=«…» menu=…` que es lo que se comprueba.
 #
-# Ajustes (ticket 13): `zapdos --settings=<orden>` guarda una key FALSA (account e2e-fake,
-# se borra al salir), la prueba contra un servidor local y simula revocar el permiso.
+# Ajustes (ticket 13): `zapdos --settings=<orden>` guarda una key FALSA (account e2e-fake por
+# ZAPDOS_KEY_ACCOUNT, se borra al salir), la prueba contra un servidor local
+# (ZAPDOS_ANTHROPIC_URL) y simula revocar el permiso. La key real nunca se lee ni se pisa.
 #
 # Uso: ./scripts/e2e-icono.sh        (SKIP_BUILD=1 reutiliza el .app ya compilado)
 set -euo pipefail
@@ -26,13 +27,14 @@ system_hotkeys() { # spotlight(0|1) fuente_de_entrada(true|false)
 }
 system_hotkeys 0 false
 
-# Un servidor que acepta y no responde: el stream queda en vuelo hasta cerrarlo.
-STALL_PORT=8799
+# La API de Anthropic simulada en local: primero un servidor que acepta y no responde (el
+# stream queda en vuelo hasta cerrarlo) y después el servidor falso de Ajustes.
 FAKE_PORT=8798
 # Permiso de Accesibilidad simulado (solo depuración): «1» concedido, «0» revocado.
 AX="$PWD/$OUT/ax"; echo 1 > "$AX"
 KEYS="$PWD/$OUT/keys"
-launch() { open --env "ZAPDOS_CONFIG=$TOML" --env "ZAPDOS_TEST_KEYS_DIR=$KEYS" --env "ZAPDOS_AX_FILE=$AX" --env "ZAPDOS_SYMBOLIC_HOTKEYS=$SYM" --stdout "$LOG" --stderr "$LOG" "$APP"; }
+FAKE_ACCOUNT=e2e-fake
+launch() { open --env "ZAPDOS_CONFIG=$TOML" --env "ZAPDOS_TEST_KEYS_DIR=$KEYS" --env "ZAPDOS_KEY_ACCOUNT=$FAKE_ACCOUNT" --env "ZAPDOS_ANTHROPIC_URL=http://127.0.0.1:$FAKE_PORT/v1" --env "ZAPDOS_AX_FILE=$AX" --env "ZAPDOS_SYMBOLIC_HOTKEYS=$SYM" --stdout "$LOG" --stderr "$LOG" "$APP"; }
 valid() { # visible
   cat > "$TOML" <<EOF
 [launcher]
@@ -41,31 +43,11 @@ hotkey = "Alt+Space"
 [tray]
 visible = $1
 
-[[provider]]
-id = "local"
-kind = "openai_compat"
-base_url = "http://127.0.0.1:$STALL_PORT/v1"
-requires_key = false
-
-# Ajustes (ticket 13): key FALSA guardada por la app y probada contra un servidor local.
-[[provider]]
-id = "e2e-fake"
-kind = "anthropic"
-base_url = "http://127.0.0.1:$FAKE_PORT/v1"
-
-[[provider]]
-id = "e2e-sec"
-kind = "anthropic"
-base_url = "http://127.0.0.1:$FAKE_PORT/v1"
-
 [[command]]
 id = "mayus"
 title = "Mayúsculas"
 hotkey = "Ctrl+Alt+U"
-input = ["selection", "clipboard"]
-provider = "local"
-model = "x"
-prompt = "{{input}}"
+prompt = "{clipboard}"
 EOF
 }
 broken() { printf '[launcher]\nhotkey = "Alt+Space"\nvisible = sí\n' > "$TOML"; }   # línea 3
@@ -105,11 +87,9 @@ row "Un dibujo por estado" "$([[ $n == 4 ]] && echo ✅ || echo ❌)" "$n dibujo
 
 say "Arranque"
 stop_spike; stop_app; : > "$LOG"
-FAKE_ACCOUNT=e2e-fake
-SEC_ACCOUNT=e2e-sec
-forget_key() { local a; for a in "$FAKE_ACCOUNT" "$SEC_ACCOUNT"; do security delete-generic-password -s zapdos -a "$a" >/dev/null 2>&1 || true; done; }
-cleanup() { stop_app; forget_test_keys "$KEYS"; forget_key; [[ -n "${fake:-}" ]] && kill "$fake" 2>/dev/null; rm -f "$OUT/settings.json"; }
-forget_key; rm -f "$OUT/settings.json"; make_test_keys "$KEYS"
+forget_key() { security delete-generic-password -s zapdos -a "$FAKE_ACCOUNT" >/dev/null 2>&1 || true; }
+cleanup() { stop_app; rm -rf "$KEYS"; forget_key; [[ -n "${fake:-}" ]] && kill "$fake" 2>/dev/null; rm -f "$OUT/settings.json"; }
+forget_key; rm -f "$OUT/settings.json"; rm -rf "$KEYS"; (umask 077; mkdir -p "$KEYS")
 trap cleanup EXIT
 valid true
 t0=$(perl -MTime::HiRes=time -e 'printf "%d", time*1000')
@@ -152,11 +132,14 @@ valid true; click reload
 say "Comando desde el menú (entrada del clipboard; el proveedor no responde)"
 clip_saved=$(pbpaste 2>/dev/null || true)
 printf 'hola' | pbcopy
-nc -l "$STALL_PORT" >/dev/null 2>&1 & stall=$!
+# Key FALSA de prueba para la Invocación; se quita antes de Ajustes.
+(umask 077; echo "sk-ant-e2e-stall" > "$KEYS/$FAKE_ACCOUNT")
+nc -l "$FAKE_PORT" >/dev/null 2>&1 & stall=$!
 sleep 0.3
 expect "Running" recent:mayus 'Cancelar: Mayúsculas'
 click cancel
 kill "$stall" 2>/dev/null || true; wait "$stall" 2>/dev/null || true
+rm -f "$KEYS/$FAKE_ACCOUNT"
 printf '%s' "$clip_saved" | pbcopy
 for ((i = 0; i < 100; i++)); do [[ "$(last_icono)" == *estado=idle* ]] && break; sleep 0.1; done
 line=$(last_icono)
@@ -197,14 +180,17 @@ http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_foreve
 PY
 python3 "$OUT/fake.py" "$FAKE_PORT" "$OUT/received-key" & fake=$!
 FAKE="sk-ant-e2e-FAKE-$RANDOM$RANDOM"
-# Una key guardada con `security` (como las reales): saber que existe no debe abrir el
-# diálogo del llavero ni bloquear Ajustes.
-security add-generic-password -U -s zapdos -a "$SEC_ACCOUNT" -w "FAKE-sec-$RANDOM" >/dev/null
 
 n=$(lines); click settings
 line=$(wait_log "$n" 'ajustes payload=' 100)
 [[ "$line" == *'"id":"e2e-fake"'*'"has_key":false'* ]] && row "Ajustes… desde el menú" "✅" "sin key: has_key=false" || row "Ajustes… desde el menú" "❌" "${line:-sin payload}"
-[[ "$line" == *'"id":"e2e-sec"'*'"has_key":true'* ]] && row "Key de \`security\` sin diálogo" "✅" "has_key=true" || row "Key de \`security\` sin diálogo" "❌" "${line:-sin payload}"
+# Una key guardada con `security` (como las reales): saber que existe no debe abrir el
+# diálogo del llavero ni bloquear Ajustes. Se borra antes de que la app guarde la suya.
+security add-generic-password -U -s zapdos -a "$FAKE_ACCOUNT" -w "FAKE-sec-$RANDOM" >/dev/null
+n=$(lines); settings open:proveedores
+line=$(wait_log "$n" 'ajustes payload=' 50)
+[[ "$line" == *'"id":"e2e-fake"'*'"has_key":true'* ]] && row "Key de \`security\` sin diálogo" "✅" "has_key=true" || row "Key de \`security\` sin diálogo" "❌" "${line:-sin payload}"
+forget_key
 n=$(lines); settings "save_key:$FAKE_ACCOUNT:$FAKE"
 line=$(wait_log "$n" "key guardada para $FAKE_ACCOUNT")
 security find-generic-password -s zapdos -a "$FAKE_ACCOUNT" >/dev/null 2>&1 && in_kc=sí || in_kc=no

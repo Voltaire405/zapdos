@@ -7,62 +7,38 @@ use std::time::Duration;
 
 pub mod anthropic;
 
-use crate::config::{Provider, ProviderKind};
+/// Error sin key: no se llama a la red.
+pub const NO_KEY: &str = "Configura tu key de Anthropic";
 
-/// Crea el adapter de un proveedor con los timeouts dados. Si requiere key y no la hay,
-/// falla sin tocar la red.
+/// Crea el adapter de Anthropic (el proveedor de todos los modelos del registro) con los
+/// timeouts dados. Sin key falla sin tocar la red.
 pub fn connect(
-    provider: &Provider,
+    base_url: &str,
     key: Option<String>,
     timeouts: Timeouts,
 ) -> Result<Box<dyn LlmProvider + Send + Sync>, String> {
-    let key = required_key(provider, key)?;
-    let base = provider.base_url();
-    Ok(match provider.kind {
-        ProviderKind::OpenaiCompat => Box::new(OpenAiCompat::new(base, key, timeouts)),
-        ProviderKind::Anthropic => Box::new(anthropic::Anthropic::new(
-            base,
-            key.unwrap_or_default(),
-            timeouts,
-        )),
-    })
-}
-
-/// La key si el proveedor la usa; error sin tocar la red si la requiere y no la hay.
-fn required_key(provider: &Provider, key: Option<String>) -> Result<Option<String>, String> {
-    let key = key.filter(|_| provider.requires_key);
-    if provider.requires_key && key.is_none() {
-        return Err(format!(
-            "el proveedor `{}` requiere una API key y no hay ninguna en el llavero",
-            provider.id.get_ref()
-        ));
-    }
-    Ok(key)
+    let key = key.ok_or(NO_KEY)?;
+    Ok(Box::new(anthropic::Anthropic::new(base_url, key, timeouts)))
 }
 
 /// «Probar» de Ajustes: `GET {base_url}/models` con la key, sin gastar tokens. El error es
 /// el mismo mensaje corto que el de una Invocación (`send`).
-pub fn probe(provider: &Provider, key: Option<String>, timeouts: Timeouts) -> Result<(), String> {
-    let key = required_key(provider, key)?;
-    let url = format!("{}/models", provider.base_url().trim_end_matches('/'));
-    let mut http = http_client(timeouts).get(url);
-    if let Some(key) = key {
-        http = match provider.kind {
-            ProviderKind::OpenaiCompat => http.bearer_auth(key),
-            ProviderKind::Anthropic => http
-                .header("x-api-key", key)
-                .header("anthropic-version", anthropic::VERSION),
-        };
-    }
+pub fn probe(base_url: &str, key: Option<String>, timeouts: Timeouts) -> Result<(), String> {
+    let key = key.ok_or(NO_KEY)?;
+    let url = format!("{}/models", base_url.trim_end_matches('/'));
+    let http = http_client(timeouts)
+        .get(url)
+        .header("x-api-key", key)
+        .header("anthropic-version", anthropic::VERSION);
     send(http).map(|_| ())
 }
 
 #[derive(Debug, Clone, Copy)]
 pub struct ChatRequest<'a> {
     pub model: &'a str,
-    pub system: Option<&'a str>,
     pub prompt: &'a str,
-    pub temperature: Option<f64>,
+    /// Esfuerzo de razonamiento; `None` no envía nada y el modelo usa el suyo.
+    pub effort: Option<&'a str>,
 }
 
 pub trait LlmProvider {
@@ -234,7 +210,8 @@ fn read_error(e: &io::Error) -> String {
     }
 }
 
-/// Proveedor compatible con OpenAI (OpenAI, Ollama, LM Studio, OpenRouter, vLLM).
+/// Proveedor compatible con OpenAI (OpenAI, Ollama, LM Studio, OpenRouter, vLLM). Sin uso
+/// hasta que el registro añada un modelo que lo necesite (ADR-0004).
 pub struct OpenAiCompat {
     pub base_url: String,
     pub api_key: Option<String>,
@@ -258,15 +235,8 @@ impl LlmProvider for OpenAiCompat {
         cancel: &AtomicBool,
         on_delta: &mut dyn FnMut(&str),
     ) -> Result<String, String> {
-        let mut messages = Vec::new();
-        if let Some(system) = request.system {
-            messages.push(json!({"role": "system", "content": system}));
-        }
-        messages.push(json!({"role": "user", "content": request.prompt}));
-        let mut body = json!({"model": request.model, "messages": messages, "stream": true});
-        if let Some(t) = request.temperature {
-            body["temperature"] = json!(t);
-        }
+        let messages = [json!({"role": "user", "content": request.prompt})];
+        let body = json!({"model": request.model, "messages": messages, "stream": true});
         let mut http = self
             .client
             .post(format!("{}/chat/completions", self.base_url))
@@ -439,9 +409,8 @@ mod tests {
             .stream(
                 &ChatRequest {
                     model: "llama3.2",
-                    system: Some("Corrige."),
                     prompt: "hola",
-                    temperature: Some(0.2),
+                    effort: None,
                 },
                 &AtomicBool::new(false),
                 &mut |d| deltas.push(d.to_string()),
@@ -458,11 +427,7 @@ mod tests {
             json!({
                 "model": "llama3.2",
                 "stream": true,
-                "temperature": 0.2,
-                "messages": [
-                    {"role": "system", "content": "Corrige."},
-                    {"role": "user", "content": "hola"},
-                ],
+                "messages": [{"role": "user", "content": "hola"}],
             })
         );
     }
@@ -471,12 +436,7 @@ mod tests {
     fn respuesta_http_no_exitosa_es_error_con_el_estado() {
         let (base_url, server) = fake_server::serve_once("404 Not Found", "model not found");
         let llm = OpenAiCompat::new(&base_url, None, Timeouts::default());
-        let request = ChatRequest {
-            model: "x",
-            system: None,
-            prompt: "hola",
-            temperature: None,
-        };
+        let request = hola();
         let err = llm
             .stream(&request, &AtomicBool::new(false), &mut |_| {})
             .unwrap_err();
@@ -486,15 +446,13 @@ mod tests {
             body["messages"],
             json!([{"role": "user", "content": "hola"}])
         );
-        assert!(body.get("temperature").is_none());
     }
 
     fn hola() -> ChatRequest<'static> {
         ChatRequest {
             model: "x",
-            system: None,
             prompt: "hola",
-            temperature: None,
+            effort: None,
         }
     }
 
@@ -657,21 +615,11 @@ mod tests {
         assert_eq!(deltas, ["Hola"]);
     }
 
-    fn provider(kind: &str, base_url: &str) -> Provider {
-        let toml =
-            format!("[[provider]]\nid = \"p\"\nkind = \"{kind}\"\nbase_url = \"{base_url}\"\n");
-        crate::config::Config::parse(&toml)
-            .unwrap()
-            .providers
-            .remove(0)
-    }
-
     #[test]
     fn probar_anthropic_lista_los_modelos_con_su_key_sin_gastar_tokens() {
         let (base_url, server) = fake_server::serve_once("200 OK", "{}");
-        let p = provider("anthropic", &base_url);
         assert_eq!(
-            probe(&p, Some("sk-prueba".into()), Timeouts::default()),
+            probe(&base_url, Some("sk-prueba".into()), Timeouts::default()),
             Ok(())
         );
         let got = server.join().unwrap();
@@ -684,38 +632,20 @@ mod tests {
     }
 
     #[test]
-    fn probar_openai_compat_usa_bearer() {
-        let (base_url, server) = fake_server::serve_once("200 OK", "{}");
-        let p = provider("openai_compat", &base_url);
-        assert_eq!(
-            probe(&p, Some("sk-prueba".into()), Timeouts::default()),
-            Ok(())
-        );
-        let got = server.join().unwrap();
-        assert_eq!(got.request_line, "GET /v1/models HTTP/1.1");
-        assert!(
-            got.headers
-                .contains(&"authorization: bearer sk-prueba".to_string())
-        );
-    }
-
-    #[test]
     fn probar_con_key_invalida_da_el_error_mapeado() {
         let (base_url, _server) =
             fake_server::serve_once("401 Unauthorized", "{\"error\":\"sk-prueba\"}");
-        let p = provider("anthropic", &base_url);
         assert_eq!(
-            probe(&p, Some("sk-prueba".into()), Timeouts::default()),
+            probe(&base_url, Some("sk-prueba".into()), Timeouts::default()),
             Err("key inválida (401)".into())
         );
     }
 
     #[test]
     fn probar_sin_key_falla_sin_llamar_a_la_red() {
-        let p = provider("anthropic", "http://127.0.0.1:9/v1");
         assert_eq!(
-            probe(&p, None, Timeouts::default()).unwrap_err(),
-            "el proveedor `p` requiere una API key y no hay ninguna en el llavero"
+            probe("http://127.0.0.1:9/v1", None, Timeouts::default()).unwrap_err(),
+            NO_KEY
         );
     }
 
@@ -724,12 +654,11 @@ mod tests {
         let parts = split_ollama();
         let chunks = vec![(Duration::ZERO, parts[0]), (IDLE * 3, parts[1])];
         let (base_url, _server) = fake_server::serve_chunks("200 OK", chunks);
-        let p = provider("anthropic", &base_url);
         let short = Timeouts {
             connect: Duration::from_secs(1),
             idle: IDLE,
         };
-        let llm = connect(&p, Some("k".into()), short).unwrap();
+        let llm = connect(&base_url, Some("k".into()), short).unwrap();
         assert_eq!(
             llm.stream(&hola(), &AtomicBool::new(false), &mut |_| {})
                 .unwrap_err(),

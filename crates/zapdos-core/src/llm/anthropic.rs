@@ -7,6 +7,16 @@ use serde_json::{Value, json};
 use std::io::BufRead;
 use std::sync::atomic::AtomicBool;
 
+/// La API oficial.
+pub const BASE_URL: &str = "https://api.anthropic.com/v1";
+/// Solo en depuración: otra base para los e2e (un servidor local).
+const BASE_URL_ENV: &str = "ZAPDOS_ANTHROPIC_URL";
+
+/// La base de la API: la oficial, salvo el gancho de depuración.
+pub fn base_url() -> String {
+    crate::debug_env(BASE_URL_ENV).unwrap_or_else(|| BASE_URL.to_string())
+}
+
 /// Cabecera `anthropic-version`.
 pub const VERSION: &str = "2023-06-01";
 
@@ -41,11 +51,9 @@ impl LlmProvider for Anthropic {
             "stream": true,
             "messages": [{"role": "user", "content": request.prompt}],
         });
-        if let Some(system) = request.system {
-            body["system"] = json!(system);
-        }
-        if let Some(t) = request.temperature {
-            body["temperature"] = json!(t);
+        // Nunca `temperature`: los modelos del registro la rechazan (ADR-0004).
+        if let Some(effort) = request.effort {
+            body["output_config"] = json!({"effort": effort});
         }
         let response = send(
             self.client
@@ -110,84 +118,65 @@ mod tests {
         assert_eq!(deltas, ["uno"]);
     }
 
-    #[test]
-    fn el_adapter_hace_post_a_messages_con_key_version_y_system_de_nivel_superior() {
+    /// El cuerpo JSON que recibe el servidor para `request`.
+    fn body_for(request: &ChatRequest) -> (crate::llm::fake_server::Received, Value) {
         let (base_url, server) = crate::llm::fake_server::serve_once("200 OK", TEXT);
         let llm = Anthropic::new(&base_url, "sk-prueba".into(), Timeouts::default());
-        let request = ChatRequest {
-            model: "claude-haiku-5-5",
-            system: Some("Corrige."),
-            prompt: "hola",
-            temperature: Some(0.2),
-        };
         let text = llm
-            .stream(&request, &AtomicBool::new(false), &mut |_| {})
+            .stream(request, &AtomicBool::new(false), &mut |_| {})
             .unwrap();
         assert_eq!(text, "uno, dos, tres, cuatro, cinco, seis");
         let got = server.join().unwrap();
+        let body = serde_json::from_str(&got.body).unwrap();
+        (got, body)
+    }
+
+    #[test]
+    fn el_adapter_hace_post_a_messages_con_key_version_y_el_esfuerzo_en_output_config() {
+        let (got, body) = body_for(&ChatRequest {
+            model: "claude-haiku-5-5",
+            prompt: "hola",
+            effort: Some("low"),
+        });
         assert_eq!(got.request_line, "POST /v1/messages HTTP/1.1");
         assert!(got.headers.contains(&"x-api-key: sk-prueba".to_string()));
         assert!(
             got.headers
                 .contains(&"anthropic-version: 2023-06-01".to_string())
         );
-        let body: Value = serde_json::from_str(&got.body).unwrap();
         assert_eq!(
             body,
             json!({
                 "model": "claude-haiku-5-5",
                 "max_tokens": 4096,
                 "stream": true,
-                "temperature": 0.2,
-                "system": "Corrige.",
+                "output_config": {"effort": "low"},
                 "messages": [{"role": "user", "content": "hola"}],
             })
         );
     }
 
-    fn provider(toml: &str) -> crate::config::Provider {
-        let mut config = crate::config::Config::parse(toml).unwrap();
-        config.providers.remove(0)
-    }
-
     #[test]
-    fn proveedor_que_requiere_key_sin_ella_falla_con_mensaje_claro_sin_llamar_a_la_red() {
-        for kind in ["anthropic", "openai_compat"] {
-            // Puerto 9: si se llamara a la red, no habría error de key sino de conexión.
-            let p = provider(&format!(
-                "[[provider]]\nid = \"nube\"\nkind = \"{kind}\"\nbase_url = \"http://127.0.0.1:9/v1\"\n"
-            ));
-            let err = crate::llm::connect(&p, None, Timeouts::default())
-                .err()
-                .unwrap();
-            assert_eq!(
-                err,
-                "el proveedor `nube` requiere una API key y no hay ninguna en el llavero"
-            );
-        }
-    }
-
-    #[test]
-    fn proveedor_anthropic_con_key_crea_su_adapter() {
-        let (base_url, server) = crate::llm::fake_server::serve_once("200 OK", TEXT);
-        let p = provider(&format!(
-            "[[provider]]\nid = \"anthropic\"\nkind = \"anthropic\"\nbase_url = \"{base_url}\"\n"
-        ));
-        let llm = crate::llm::connect(&p, Some("sk-prueba".into()), Timeouts::default()).unwrap();
-        let request = ChatRequest {
-            model: "m",
-            system: None,
-            prompt: "hola",
-            temperature: None,
-        };
-        assert!(
-            llm.stream(&request, &AtomicBool::new(false), &mut |_| {})
-                .is_ok()
-        );
+    fn sin_esfuerzo_no_se_envia_output_config_y_nunca_temperature() {
+        let (_, body) = body_for(&hola());
         assert_eq!(
-            server.join().unwrap().request_line,
-            "POST /v1/messages HTTP/1.1"
+            body,
+            json!({
+                "model": "m",
+                "max_tokens": 4096,
+                "stream": true,
+                "messages": [{"role": "user", "content": "hola"}],
+            })
         );
+    }
+
+    #[test]
+    fn sin_key_falla_con_mensaje_claro_sin_llamar_a_la_red() {
+        // Puerto 9: si se llamara a la red, no habría error de key sino de conexión.
+        let err = crate::llm::connect("http://127.0.0.1:9/v1", None, Timeouts::default())
+            .err()
+            .unwrap();
+        assert_eq!(err, crate::llm::NO_KEY);
     }
 
     #[test]
@@ -199,9 +188,8 @@ mod tests {
     fn hola() -> ChatRequest<'static> {
         ChatRequest {
             model: "m",
-            system: None,
             prompt: "hola",
-            temperature: None,
+            effort: None,
         }
     }
 
