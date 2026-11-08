@@ -86,9 +86,18 @@ impl Store {
         Ok(self.dir.join(TRASH).join(format!("{}.md", valid(id)?)))
     }
 
+    /// Un `notes.json` ilegible se copia a `notes.json.corrupto` antes de que la próxima escritura
+    /// lo reemplace: las fijadas se pierden, pero no sin rastro.
     fn index(&self) -> Index {
-        let json = std::fs::read_to_string(self.dir.join(INDEX)).unwrap_or_default();
-        serde_json::from_str(&json).unwrap_or_default()
+        let path = self.dir.join(INDEX);
+        let json = std::fs::read_to_string(&path).unwrap_or_default();
+        if json.trim().is_empty() {
+            return Index::default();
+        }
+        serde_json::from_str(&json).unwrap_or_else(|_| {
+            let _ = std::fs::copy(&path, path.with_extension("json.corrupto"));
+            Index::default()
+        })
     }
 
     fn save_index(&self, index: &Index) -> io::Result<()> {
@@ -149,8 +158,10 @@ impl Store {
         let mut index = self.index();
         let mut out = vec![];
         for (id, text) in Self::scan(&self.dir.join(TRASH)) {
-            let meta = index.notes.get(&id).cloned().unwrap_or_default();
-            let deleted = meta.deleted.unwrap_or(0);
+            // Sin fecha (índice perdido o archivo movido a mano): los días cuentan desde ahora.
+            let meta = index.notes.entry(id.clone()).or_default();
+            let deleted = *meta.deleted.get_or_insert(now);
+            let meta = meta.clone();
             if now.saturating_sub(deleted) > TRASH_DAYS * DAY_MS {
                 std::fs::remove_file(self.trashed(&id)?)?;
                 index.notes.remove(&id);
@@ -314,6 +325,27 @@ mod tests {
         assert_eq!(s.trash(TRASH_DAYS * DAY_MS).unwrap().len(), 1);
         assert!(s.trash(TRASH_DAYS * DAY_MS + 1).unwrap().is_empty());
         assert!(!s.dir.join(TRASH).join(format!("{id}.md")).exists());
+    }
+
+    #[test]
+    fn una_borrada_sin_fecha_en_el_indice_no_se_purga() {
+        let s = store("sin-fecha");
+        std::fs::create_dir_all(s.dir.join(TRASH)).unwrap();
+        std::fs::write(s.dir.join(TRASH).join("42.md"), "a mano").unwrap();
+        let now = 100 * TRASH_DAYS * DAY_MS;
+        let trash = s.trash(now).unwrap();
+        assert_eq!((trash[0].id.as_str(), trash[0].at), ("42", now));
+        assert_eq!(s.trash(now + DAY_MS).unwrap().len(), 1, "la fecha quedó guardada");
+    }
+
+    #[test]
+    fn un_indice_ilegible_se_guarda_aparte_antes_de_reescribirse() {
+        let s = store("corrupto");
+        let id = s.create(1).unwrap();
+        std::fs::write(s.dir.join(INDEX), "{roto").unwrap();
+        s.set_pinned(&id, true).unwrap();
+        assert_eq!(std::fs::read_to_string(s.dir.join("notes.json.corrupto")).unwrap(), "{roto");
+        assert!(s.list()[0].pinned);
     }
 
     #[test]
