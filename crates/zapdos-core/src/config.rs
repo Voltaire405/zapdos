@@ -96,7 +96,7 @@ pub enum Marker {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Argument {
     pub name: String,
-    /// Valor si el campo queda vacío; sin él, vacío bloquea la ejecución.
+    /// Valor si el campo queda vacío; sin él, vacío bloquea la invocación.
     pub default: Option<String>,
 }
 
@@ -404,7 +404,7 @@ fn legacy_variable(template: &str) -> Option<&str> {
 /// Contenido de un `commands.toml` recién creado: válido, con el modelo predeterminado y el
 /// atajo del launcher a la vista para que Ajustes pueda cambiarlos, y tres ejemplos.
 const SEED: &str = r#"# Comandos de Zapdos. Cada [[command]] puede llevar su propio `hotkey`.
-# Marcadores del prompt: {selection} (texto seleccionado) y {clipboard}.
+# Marcadores del prompt: {selection} (la selección) y {clipboard}.
 
 default_model = "claude-haiku-5-5"
 
@@ -1275,7 +1275,7 @@ prompt = "{clipboard}"
     }
 
     #[test]
-    fn sin_default_model_se_usa_haiku_y_la_bandeja_es_visible() {
+    fn sin_default_model_se_usa_haiku_y_el_icono_de_estado_es_visible() {
         let c = Config::parse("[[command]]\nid = \"c\"\ntitle = \"C\"\nprompt = \"x\"\n").unwrap();
         assert!(c.status_icon.visible);
         assert_eq!(c.commands[0].registry_model().id, "claude-haiku-5-5");
