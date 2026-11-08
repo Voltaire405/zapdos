@@ -171,6 +171,10 @@ const KEY_COMMAND: u16 = 55;
 /// Envía también ⌘↓ y ⌘↑ como un teclado real: sin el ⌘↑, el sistema da ⌘ por pulsada
 /// (queda en `HIDSystemState`) y las siguientes teclas del usuario llegan como atajos.
 fn post_cmd(key: u16) -> bool {
+    // Gancho de depuración (e2e): cuenta los eventos publicados, sin texto.
+    if cfg!(debug_assertions) {
+        eprintln!("zapdos: evento de teclado simulado");
+    }
     let sequence = [
         (KEY_COMMAND, true, CGEventFlags::MaskCommand),
         (key, true, CGEventFlags::MaskCommand),

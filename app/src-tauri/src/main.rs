@@ -132,6 +132,7 @@ mod app {
     /// - `--icono=<id>` pulsa ese ítem del menú del icono de estado.
     /// - `--settings=<orden>` conduce Ajustes (ver `settings::debug`).
     /// - `--hotkey=<launcher|id>:<atajo>` guarda un atajo como el grabador.
+    /// - `--launcher=<id|close>` elige esa fila del launcher abierto, o lo cierra (como Esc).
     fn debug_argv(app: &AppHandle, argv: &[String]) -> bool {
         if !cfg!(debug_assertions) {
             return false;
@@ -147,6 +148,11 @@ mod app {
         } else if let Some((target, hotkey)) = flag("--hotkey=").and_then(|h| h.split_once(':')) {
             let (app, target, hotkey) = (app.clone(), target.to_string(), hotkey.to_string());
             std::thread::spawn(move || recorder::apply(&app, &target, &hotkey));
+        } else if let Some(id) = flag("--launcher=") {
+            match id {
+                "close" => launcher::close_launcher(app.clone(), app.state()),
+                id => launcher::launch(app.state(), id.to_string(), None),
+            }
         } else {
             return false;
         }
