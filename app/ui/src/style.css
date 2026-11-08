@@ -43,8 +43,9 @@
   --card: rgb(255 255 255 / 0.04);
   --btn: rgb(255 255 255 / 0.12);
   --btn-hover: rgb(255 255 255 / 0.16);
-  --btn-primary: rgb(244 188 53 / 0.2);
-  --btn-primary-hover: rgb(244 188 53 / 0.28);
+  /* Primario: más blanco que --btn, sin dorado (el dorado es solo foco); 0.18 es el máximo que deja AA sobre escritorio blanco. */
+  --btn-primary: rgb(255 255 255 / 0.17);
+  --btn-primary-hover: rgb(255 255 255 / 0.18);
   --btn-danger: rgb(255 105 97 / 0.26);
   --btn-danger-hover: rgb(255 105 97 / 0.38);
   /* Zapdos Notes: fondo de los bloques de código, enlaces y sintaxis (pasteles: AA sobre el
@@ -581,8 +582,9 @@ pre {
 .recorder {
   min-width: 140px;
 }
+/* Grabando: el anillo dorado del foco, como en el editor. */
 .settings .recorder.recording {
-  background: var(--btn-primary-hover);
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 .settings .guide {
   margin-left: 196px;

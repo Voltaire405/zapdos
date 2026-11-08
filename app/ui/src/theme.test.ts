@@ -54,7 +54,7 @@ test("--fg sobre la fila seleccionada cumple AA", () => {
 });
 
 // Botones de Ajustes: texto --fg sobre cada fondo acrílico, apilado sobre la tarjeta y el panel
-// (peor caso: escritorio blanco). El estado «grabando» usa --btn-primary-hover.
+// (peor caso: escritorio blanco).
 const card = over(parse(token("card")), panel);
 for (const bg of ["btn", "btn-hover", "btn-primary", "btn-primary-hover", "btn-danger", "btn-danger-hover"]) {
   test(`--fg sobre --${bg} cumple AA`, () => {
