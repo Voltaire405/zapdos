@@ -588,6 +588,9 @@ mod app {
             place_in_upper_third(window);
         }
         let _ = window.show();
+        if !main {
+            let _ = window.set_focus(); // Ajustes siempre al frente y con el teclado
+        }
         if cfg!(debug_assertions) {
             let name = if main { "ventana" } else { "ajustes" };
             let active = MacOs.capture().is_some_and(|d| is_own(&d));

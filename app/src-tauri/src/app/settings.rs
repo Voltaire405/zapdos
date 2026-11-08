@@ -262,9 +262,12 @@ pub fn open(app: &AppHandle, section: Option<&str>) {
                         EffectsBuilder::new()
                             .effect(Effect::HudWindow)
                             .state(EffectState::Active)
+                            .radius(12.0) // el mismo que el launcher; sin él, el material tiene esquinas vivas
                             .build(),
                     )
                     .decorations(false)
+                    // Como el launcher: sin esto, al abrirla desde otra app queda detrás de ella.
+                    .always_on_top(true)
                     .build()
                 {
                     Ok(w) => {
