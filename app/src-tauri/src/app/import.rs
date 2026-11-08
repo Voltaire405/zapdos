@@ -9,10 +9,6 @@ use tauri::AppHandle;
 use zapdos_core::config::raycast::{self, Decision};
 use zapdos_platform::dialogs;
 
-/// La fila fija del launcher (`IMPORT_ROW` en `keys.ts`).
-pub const IMPORT_ROW: &str = "zapdos:importar";
-pub const IMPORT_TITLE: &str = "Importar comandos";
-
 /// Solo en depuración (e2e): la ruta y la respuesta a todos los conflictos, en lugar del
 /// panel y de las preguntas. Tampoco se muestra el resumen, que bloquearía el script.
 pub struct Scripted {

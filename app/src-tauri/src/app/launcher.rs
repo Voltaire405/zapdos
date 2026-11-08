@@ -2,8 +2,6 @@
 //! comando elegido lee lo que piden sus marcadores y sigue en la misma ventana como vista
 //! de resultado.
 
-use super::export::{EXPORT_ROW, EXPORT_TITLE};
-use super::import::{IMPORT_ROW, IMPORT_TITLE};
 use super::{
     WindowUi, config_path, current_config, hide, llm_for, notify, on_press, present, reopen,
     report, spawn_invocation,
@@ -30,6 +28,12 @@ const SETTINGS_TITLE: &str = "Ajustes";
 /// La fila fija «Crear comando»: abre el editor vacío (`CREATE_ROW` en `keys.ts`).
 const CREATE_ROW: &str = "zapdos:crear";
 const CREATE_TITLE: &str = "Crear comando";
+/// La fila fija «Importar comandos»: el panel de abrir archivo (`app::import`).
+const IMPORT_ROW: &str = "zapdos:importar";
+const IMPORT_TITLE: &str = "Importar comandos";
+/// La fila fija «Exportar comandos»: el panel de guardar (`app::export`).
+const EXPORT_ROW: &str = "zapdos:exportar";
+const EXPORT_TITLE: &str = "Exportar comandos";
 
 /// El launcher abierto: lo que necesita la búsqueda y el canal por el que llega la elección
 /// (`None` = cerrar sin ejecutar).

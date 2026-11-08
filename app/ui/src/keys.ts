@@ -61,9 +61,9 @@ export type Effect =
 export const SETTINGS_ROW = "zapdos:ajustes";
 /** Id de la fila fija «Crear comando» (`launcher::CREATE_ROW` en Rust). */
 export const CREATE_ROW = "zapdos:crear";
-/** Id de la fila fija «Importar comandos» (`import::IMPORT_ROW` en Rust). */
+/** Id de la fila fija «Importar comandos» (`launcher::IMPORT_ROW` en Rust). */
 export const IMPORT_ROW = "zapdos:importar";
-/** Id de la fila fija «Exportar comandos» (`export::EXPORT_ROW` en Rust). */
+/** Id de la fila fija «Exportar comandos» (`launcher::EXPORT_ROW` en Rust). */
 export const EXPORT_ROW = "zapdos:exportar";
 
 export const initial: State = { query: "", selected: 0, field: null, values: [], marked: [], menu: null, confirm: null };

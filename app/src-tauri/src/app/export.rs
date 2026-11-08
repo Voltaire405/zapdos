@@ -8,10 +8,6 @@ use tauri::AppHandle;
 use zapdos_core::config::raycast;
 use zapdos_platform::dialogs;
 
-/// La fila fija del launcher (`EXPORT_ROW` en `keys.ts`).
-pub const EXPORT_ROW: &str = "zapdos:exportar";
-pub const EXPORT_TITLE: &str = "Exportar comandos";
-
 /// Exporta el comando `id` (`None`: todos) en un hilo propio: el panel de guardar se muestra
 /// en el principal. `scripted` (solo e2e) es la ruta en lugar del panel, sin alertas.
 pub fn run(app: &AppHandle, id: Option<String>, scripted: Option<PathBuf>) {
