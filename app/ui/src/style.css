@@ -283,15 +283,6 @@ pre {
   caret-color: var(--accent);
   outline: none;
 }
-.context {
-  padding: 6px 16px;
-  font-size: 12px;
-  color: var(--muted);
-  border-bottom: 1px solid var(--line);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 .rows {
   flex: 1;
   overflow-y: auto;
@@ -336,6 +327,26 @@ pre {
 }
 .rows kbd {
   color: var(--accent);
+}
+/* Badge de entrada: ::after del nombre, una sola máscara con los iconos de `--uses` (`glyphsUrl`)
+   en `--n` casillas, atenuada y a la derecha del texto. */
+.rows .title[data-uses]::after {
+  content: "";
+  display: inline-block;
+  width: calc(var(--n) * 15.17px);
+  height: 13px;
+  margin-left: 8px;
+  vertical-align: -2px;
+  background: var(--muted);
+  /* Longhands y con prefijo: WebKit no sustituye var() dentro del shorthand `mask`. */
+  -webkit-mask-image: var(--uses);
+  mask-image: var(--uses);
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: left center;
+  mask-position: left center;
 }
 /* Ajustes al estilo Raycast: pestañas con icono arriba (arrastran la ventana) y filas
    «etiqueta a la izquierda, control a la derecha». */

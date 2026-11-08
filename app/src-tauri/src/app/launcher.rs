@@ -71,8 +71,8 @@ pub struct Row {
     model: String,
     /// Los campos que aparecen junto a la búsqueda al resaltarlo.
     arguments: Vec<Argument>,
-    /// Qué leerá al ejecutarse («Usa: selección»); vacío si nada.
-    uses: String,
+    /// Los tipos de entrada que usa (`selection`, `clipboard`, `either`, `argument`); vacío si ninguno.
+    uses: Vec<&'static str>,
     /// Las fuentes entre las que elige el usuario (radios); vacío si el prompt no tiene `{a|b}`.
     sources: Vec<&'static str>,
 }
@@ -295,7 +295,7 @@ impl Picker {
                         provider: String::new(),
                         model: String::new(),
                         arguments: vec![],
-                        uses: String::new(),
+                        uses: vec![],
                         sources: vec![],
                     }
                 }

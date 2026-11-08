@@ -8,8 +8,8 @@ export type Row = {
   hotkey: string | null;
   provider: string;
   model: string;
-  /** Qué leerá al ejecutarse («Usa: selección»); vacío si nada. */
-  uses: string;
+  /** Los tipos de entrada que usa (`USES`); vacío si ninguno. */
+  uses: string[];
   /** Las fuentes entre las que elige el usuario (`{selection|clipboard}`), la primera por defecto. */
   sources: string[];
   /** Los campos que aparecen junto a la búsqueda al resaltarlo. */
@@ -107,6 +107,14 @@ export const EXPORT_ROW = "zapdos:exportar";
 
 /** Cómo nombra el launcher cada fuente de `Row.sources`. */
 export const SOURCE_LABEL: Record<string, string> = { selection: "Selección", clipboard: "Portapapeles" };
+
+/** El badge de cada tipo de entrada de `Row.uses`: iconos (`Glyph`) y pista al pasar el ratón. */
+export const USES: Record<string, { icons: string[]; label: string }> = {
+  selection: { icons: ["ibeam"], label: "Usa la selección" },
+  clipboard: { icons: ["scissors"], label: "Usa el portapapeles" },
+  either: { icons: ["ibeam", "scissors"], label: "Usa la selección o el portapapeles" },
+  argument: { icons: ["input"], label: "Recibe argumentos" },
+};
 
 export const initial: State = {
   query: "",

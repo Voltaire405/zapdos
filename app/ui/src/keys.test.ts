@@ -10,7 +10,7 @@ const row = (id: string, args: Row["arguments"] = [], sources: string[] = []): R
   provider: "p",
   model: "m",
   arguments: args,
-  uses: "",
+  uses: [],
   sources,
 });
 const rows = [

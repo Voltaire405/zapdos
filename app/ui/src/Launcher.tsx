@@ -1,14 +1,21 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import comandos from "./assets/badges/comandos.png";
 import ajustes from "./assets/badges/ajustes.png";
 import notas from "./assets/badges/notas.png";
+import { glyphsUrl } from "./Glyph";
 import { Popup } from "./Popup";
-import { CHAT_ROW, EXPORT_ROW, menuItems, menuTyped, IMPORT_ROW, NOTES_ROW, SETTINGS_ROW, SOURCE_LABEL, hints, initial, onKey, opened, typed, type Row, type State } from "./keys";
+import { CHAT_ROW, EXPORT_ROW, menuItems, menuTyped, IMPORT_ROW, NOTES_ROW, SETTINGS_ROW, SOURCE_LABEL, USES, hints, initial, onKey, opened, typed, type Row, type State } from "./keys";
 
 /** El badge de cada fila fija que tiene uno propio; el resto, el de comandos. */
 const BADGES: Record<string, string> = { [SETTINGS_ROW]: ajustes, [NOTES_ROW]: notas };
+
+/** Las variables del ::after del nombre: los iconos de todas sus entradas en una sola máscara. */
+const usesStyle = (uses: string[]) => {
+  const icons = uses.flatMap((u) => USES[u].icons);
+  return icons.length ? ({ "--uses": glyphsUrl(icons), "--n": icons.length } as CSSProperties) : undefined;
+};
 
 /** Búsqueda de comandos. `onOpen` avisa a la raíz; `onLaunch` pasa a la vista de resultado,
  * `onChat` (Tab) al chat con `text` de borrador y `onEdit`, al editor de comandos (`null`: uno nuevo; `from`: una copia de ese comando). */
@@ -193,8 +200,6 @@ export function Launcher({
           </button>
         )}
       </div>
-      {/* Qué leerá el comando resaltado: abrir no lee nada. */}
-      <div className="context">{rows[state.selected]?.uses}</div>
       <ul className="rows" ref={list}>
         {rows.map((r, i) => (
           <li
@@ -209,7 +214,14 @@ export function Launcher({
             }}
           >
             <img className="icon" src={BADGES[r.id] ?? comandos} alt="" />
-            <span className="title">{r.title}</span>
+            {/* Qué entradas usa (selección, portapapeles, ambas, argumentos): el ::after del nombre. */}
+            <span
+              className="title"
+              data-uses={r.uses.length ? r.uses.join(" ") : undefined}
+              style={usesStyle(r.uses)}
+            >
+              {r.title}
+            </span>
             {r.hotkey && <kbd>{r.hotkey}</kbd>}
             {r.model && (
               <span className="meta">

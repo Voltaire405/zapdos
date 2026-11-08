@@ -64,29 +64,22 @@ pub fn rank(commands: &[Command], fixed: &[&str], query: &str, recents: &Recents
     scored.into_iter().map(|(_, _, hit)| hit).collect()
 }
 
-/// La franja del launcher: qué leerá el comando al ejecutarlo («Usa: selección»); vacía
-/// si solo usa el argumento o nada.
-pub fn uses(command: &Command) -> String {
-    let read: Vec<String> = (command.markers().iter()).filter_map(label).collect();
-    match read.is_empty() {
-        true => String::new(),
-        false => format!("Usa: {}", read.join(", ")),
+/// Las entradas del comando, una por tipo y en el orden del prompt, para el badge de su fila:
+/// `selection`, `clipboard`, `either` (`{selection|clipboard}`) y `argument`.
+pub fn uses(command: &Command) -> Vec<&'static str> {
+    let mut out: Vec<&'static str> = Vec::new();
+    for m in command.markers() {
+        let kind = match m {
+            Marker::Selection => "selection",
+            Marker::Clipboard => "clipboard",
+            Marker::Either(_) => "either",
+            Marker::Argument(_) => "argument",
+        };
+        if !out.contains(&kind) {
+            out.push(kind);
+        }
     }
-}
-
-/// Cómo nombra la franja la fuente de un marcador; los argumentos no se leen.
-fn label(m: &Marker) -> Option<String> {
-    match m {
-        Marker::Selection => Some("selección".into()),
-        Marker::Clipboard => Some("clipboard".into()),
-        Marker::Either(alts) => Some(
-            alts.iter()
-                .filter_map(label)
-                .collect::<Vec<_>>()
-                .join(" o "),
-        ),
-        Marker::Argument(_) => None,
-    }
+    out
 }
 
 /// Minúsculas y sin tildes, para comparar como escribe el usuario.
@@ -230,15 +223,16 @@ mod tests {
     }
 
     #[test]
-    fn la_franja_dice_que_leera_el_comando() {
+    fn el_badge_dice_que_entradas_usa_el_comando() {
         let uses = |prompt| uses(&with_prompt(prompt).commands[0]);
-        assert_eq!(uses("Corrige: {selection}"), "Usa: selección");
-        assert_eq!(uses("Resume: {clipboard}"), "Usa: clipboard");
+        assert_eq!(uses("Corrige: {selection}"), ["selection"]);
+        assert_eq!(uses("Resume: {clipboard}"), ["clipboard"]);
+        assert_eq!(uses("Resume {selection|clipboard}"), ["either"]);
         assert_eq!(
-            uses("{clipboard} {selection} {argument}"),
-            "Usa: clipboard, selección"
+            uses("{clipboard} {selection} {argument} {selection}"),
+            ["clipboard", "selection", "argument"]
         );
-        assert_eq!(uses("Di {argument}"), "");
-        assert_eq!(uses("Di hola"), "");
+        assert_eq!(uses("Di {argument}"), ["argument"]);
+        assert!(uses("Di hola").is_empty());
     }
 }

@@ -24,6 +24,7 @@ Reutiliza antes de crear; cada uno tiene una sola implementación:
 - **Iconos** (`Glyph.tsx`): trazo de 24×24 estilo Lucide, `currentColor`, 16px. Un icono nuevo es un path nuevo en ese mapa.
 - **Fila de preferencia** (`Pref.tsx`): etiqueta atenuada alineada a la derecha en una columna fija, y a su derecha el control con su nota debajo. Toda opción de Ajustes es una fila; lo de un mismo tema se separa del resto con `.pref-divider`.
 - **Pestañas** (Ajustes): iconos con su etiqueta debajo, centradas arriba, que además arrastran la ventana; una pestaña a la vez, ⌘1…⌘n. Una sección nueva de Ajustes es una pestaña o una fila en una existente, nunca una tarjeta suelta.
+- **Badges de entrada**: iconos atenuados en el `::after` del nombre de la fila (máscara de `glyphsUrl`), uno por tipo de entrada.
 - **Cabecera de vista**: flecha atrás `‹` (`.icon-button`) a la izquierda; título y, debajo, un subtítulo atenuado. Lo clicable del subtítulo (modelo, esfuerzo) abre su menú.
 
 ## Teclado

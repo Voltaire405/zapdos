@@ -28,7 +28,9 @@ const GLYPHS: Record<string, string> = {
   up: "M12 19V5M5 12l7-7 7 7",
   down: "M12 5v14M19 12l-7 7-7-7",
   zoom: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM21 21l-4.3-4.3M11 8v6M8 11h6",
-  info: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM12 16v-5M12 8h.01",
+  ibeam: "M8 4h8M8 20h8M12 4v16",
+  scissors: "M6 3a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM6 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12",
+  info:"M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM12 16v-5M12 8h.01",
 };
 
 export function Glyph({ name }: { name?: string }) {
@@ -37,4 +39,12 @@ export function Glyph({ name }: { name?: string }) {
       {name && <path d={GLYPHS[name]} />}
     </svg>
   );
+}
+
+/** Máscara CSS (`url(...)`) con los iconos `names` en fila, para un pseudo-elemento: 28×24 por
+ * icono, así que ocupa `names.length * 28 / 24` de su alto. */
+export function glyphsUrl(names: string[]): string {
+  const paths = names.map((n, i) => `<path transform="translate(${i * 28} 0)" d="${GLYPHS[n]}"/>`).join("");
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${names.length * 28}" height="24" viewBox="0 0 ${names.length * 28} 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${paths}</svg>`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
 }
