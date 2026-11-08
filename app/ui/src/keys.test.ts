@@ -12,6 +12,7 @@ const row = (id: string, args: Row["arguments"] = [], sources: string[] = []): R
   arguments: args,
   uses: [],
   sources,
+  section: null,
 });
 const rows = [
   row("fix"),

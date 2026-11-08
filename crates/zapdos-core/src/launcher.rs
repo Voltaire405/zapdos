@@ -64,6 +64,16 @@ pub fn rank(commands: &[Command], fixed: &[&str], query: &str, recents: &Recents
     scored.into_iter().map(|(_, _, hit)| hit).collect()
 }
 
+/// Con la búsqueda vacía: cuántas de las primeras filas de `hits` (salida de `rank`) son
+/// «Sugerencias», los hasta 5 comandos usados más recientemente, del más al menos reciente
+/// (`rank` ya los pone primero y en ese orden). 0 si no se ha usado ninguno.
+pub fn suggestions(commands: &[Command], hits: &[Hit], recents: &Recents) -> usize {
+    hits.iter()
+        .take(5)
+        .take_while(|h| matches!(h, Hit::Command(i) if recents.last(commands[*i].id.get_ref()) > 0))
+        .count()
+}
+
 /// Las entradas del comando, una por tipo y en el orden del prompt, para el badge de su fila:
 /// `selection`, `clipboard`, `either` (`{selection|clipboard}`) y `argument`.
 pub fn uses(command: &Command) -> Vec<&'static str> {
@@ -213,6 +223,32 @@ mod tests {
         // El archivo local conserva el orden.
         let reloaded = Recents::parse(&recents.to_json());
         assert_eq!(ids(&c, "", &reloaded), ["translate", "fix", "tone"]);
+    }
+
+    #[test]
+    fn las_sugerencias_son_los_cinco_usados_mas_recientes() {
+        let c = config(&[
+            ("a", "A", ""),
+            ("b", "B", ""),
+            ("c", "C", ""),
+            ("d", "D", ""),
+            ("e", "E", ""),
+            ("f", "F", ""),
+            ("g", "G", ""),
+        ]);
+        let n = |r: &Recents| suggestions(&c.commands, &rank(&c.commands, &[], "", r), r);
+        // Sin usos: ninguna sugerencia, solo comandos.
+        assert_eq!(n(&Recents::default()), 0);
+        let mut r = Recents::default();
+        r.record("c", 10);
+        r.record("a", 20);
+        assert_eq!(n(&r), 2);
+        // Seis usados: solo los cinco más recientes; el más antiguo vuelve a «Comandos».
+        for (i, id) in ["b", "d", "e", "f"].iter().enumerate() {
+            r.record(id, 30 + i as u64);
+        }
+        assert_eq!(n(&r), 5);
+        assert_eq!(ids(&c, "", &r)[..5], ["f", "e", "d", "b", "a"]);
     }
 
     fn with_prompt(prompt: &str) -> Config {

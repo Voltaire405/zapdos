@@ -18,7 +18,7 @@ use zapdos_core::config::{Argument, Config, Marker};
 use zapdos_core::in_flight::Ticket;
 use zapdos_core::invocation::{FOCUS_POLL, FOCUS_TIMEOUT};
 use zapdos_core::invocation::{Launch, Outcome};
-use zapdos_core::launcher::{Hit, Recents, rank, uses};
+use zapdos_core::launcher::{Hit, Recents, rank, suggestions, uses};
 use zapdos_platform::macos::ports;
 
 /// La fila fija «Ajustes»: Enter la abre como ⌘, (`SETTINGS_ROW` en `keys.ts`).
@@ -83,6 +83,9 @@ pub struct Row {
     uses: Vec<&'static str>,
     /// Las fuentes entre las que elige el usuario (radios); vacío si el prompt no tiene `{a|b}`.
     sources: Vec<&'static str>,
+    /// El encabezado que va sobre esta fila («Sugerencias», «Comandos»); solo la primera de
+    /// cada sección, y solo con la búsqueda vacía y algún comando ya usado.
+    section: Option<&'static str>,
 }
 
 /// Registra el atajo de `[launcher]` (`hotkey_macos` manda sobre `hotkey`).
@@ -291,33 +294,50 @@ impl Picker {
             (SETTINGS_ROW, SETTINGS_TITLE, Some("⌘,".to_string())),
         ];
         let titles = fixed.each_ref().map(|(_, title, _)| *title);
-        rank(commands, &titles, query, &self.recents)
-            .into_iter()
-            .map(|hit| match hit {
-                Hit::Command(i) => {
-                    let c = &commands[i];
-                    Row {
-                        id: c.id.get_ref().clone(),
-                        title: c.title.clone(),
-                        hotkey: c.hotkey.as_deref().map(symbols),
-                        provider: c.registry_model().provider.to_string(),
-                        model: c.registry_model().id.to_string(),
-                        arguments: c.arguments(),
-                        uses: uses(c),
-                        sources: c.sources(),
+        let hits = rank(commands, &titles, query, &self.recents);
+        // Sin escribir nada: «Sugerencias» (los 5 usados más recientes) y luego «Comandos».
+        let suggested = if query.trim().is_empty() {
+            suggestions(commands, &hits, &self.recents)
+        } else {
+            0
+        };
+        hits.into_iter()
+            .enumerate()
+            .map(|(n, hit)| {
+                let section = match n {
+                    _ if suggested == 0 => None,
+                    0 => Some("Sugerencias"),
+                    n if n == suggested => Some("Comandos"),
+                    _ => None,
+                };
+                match hit {
+                    Hit::Command(i) => {
+                        let c = &commands[i];
+                        Row {
+                            id: c.id.get_ref().clone(),
+                            title: c.title.clone(),
+                            hotkey: c.hotkey.as_deref().map(symbols),
+                            provider: c.registry_model().provider.to_string(),
+                            model: c.registry_model().id.to_string(),
+                            arguments: c.arguments(),
+                            uses: uses(c),
+                            sources: c.sources(),
+                            section,
+                        }
                     }
-                }
-                Hit::Fixed(i) => {
-                    let (id, title, hotkey) = fixed[i].clone();
-                    Row {
-                        id: id.into(),
-                        title: title.into(),
-                        hotkey,
-                        provider: String::new(),
-                        model: String::new(),
-                        arguments: vec![],
-                        uses: vec![],
-                        sources: vec![],
+                    Hit::Fixed(i) => {
+                        let (id, title, hotkey) = fixed[i].clone();
+                        Row {
+                            id: id.into(),
+                            title: title.into(),
+                            hotkey,
+                            provider: String::new(),
+                            model: String::new(),
+                            arguments: vec![],
+                            uses: vec![],
+                            sources: vec![],
+                            section,
+                        }
                     }
                 }
             })

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { Fragment, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import comandos from "./assets/badges/comandos.png";
@@ -80,7 +80,9 @@ export function Launcher({
   useEffect(() => {
     if (!follow.current) return;
     follow.current = false;
-    list.current?.children[state.selected]?.scrollIntoView({ block: "nearest" });
+    // Los encabezados de sección (`li.section`) no son filas; la primera deja el encabezado a la vista.
+    if (state.selected === 0) return list.current?.scrollTo({ top: 0 });
+    list.current?.querySelectorAll("li:not(.section)")[state.selected]?.scrollIntoView({ block: "nearest" });
   }, [state.selected]);
 
   const change = (s: State) => {
@@ -240,8 +242,13 @@ export function Launcher({
       </div>
       <ul className="rows" ref={list}>
         {rows.map((r, i) => (
+          <Fragment key={r.id}>
+            {r.section && (
+              <li className="section" role="presentation">
+                {r.section}
+              </li>
+            )}
           <li
-            key={r.id}
             className={i === state.selected ? "selected" : ""}
             onMouseMove={() => i !== state.selected && setState({ ...state, selected: i })}
             // Clic = resaltar y Enter; sin robar el foco al campo de búsqueda.
@@ -267,6 +274,7 @@ export function Launcher({
               </span>
             )}
           </li>
+          </Fragment>
         ))}
       </ul>
       {/* Menú ⌘K al estilo Raycast: el comando arriba, acciones agrupadas y búsqueda abajo. */}

@@ -14,6 +14,8 @@ export type Row = {
   sources: string[];
   /** Los campos que aparecen junto a la búsqueda al resaltarlo. */
   arguments: Argument[];
+  /** El encabezado sobre esta fila («Sugerencias», «Comandos»); solo en la primera de cada sección. */
+  section: string | null;
 };
 
 /** `{argument name="…" default="…"}` del prompt. */
