@@ -7,6 +7,7 @@ pub mod launcher;
 pub mod llm;
 pub mod log;
 pub mod models;
+pub mod notes;
 pub mod ports;
 pub mod settings;
 
