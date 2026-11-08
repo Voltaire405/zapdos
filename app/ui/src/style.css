@@ -14,6 +14,15 @@
   --selected: rgb(244 188 53 / 0.18);
   --error: #ff6961;
   --radius: 12px;
+  /* Superficies acrílicas de Ajustes (tarjetas y botones): tintes translúcidos; el texto de los
+     botones es siempre --fg (theme.test.ts mide el contraste sobre el peor fondo). */
+  --card: rgb(255 255 255 / 0.04);
+  --btn: rgb(255 255 255 / 0.12);
+  --btn-hover: rgb(255 255 255 / 0.16);
+  --btn-primary: rgb(244 188 53 / 0.2);
+  --btn-primary-hover: rgb(244 188 53 / 0.28);
+  --btn-danger: rgb(255 105 97 / 0.26);
+  --btn-danger-hover: rgb(255 105 97 / 0.38);
 }
 html,
 body {
@@ -215,64 +224,205 @@ pre {
   height: 100%;
   overflow-y: auto;
   /* Deja sitio a la franja de arrastre (sin barra de título). */
-  padding: 28px 20px 20px;
+  padding: 32px 20px 20px;
   box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
+.settings h1 {
+  margin: 0 4px 2px;
+  font-size: 20px;
+  font-weight: 700;
+}
+/* Cada sección es una tarjeta casi transparente: deja ver el rayo de fondo. */
 .settings section {
-  border-bottom: 1px solid var(--line);
-  padding: 8px 0 14px;
+  flex: none;
+  scroll-margin-top: 32px;
+  padding: 16px 18px 18px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
 }
 .settings h2 {
-  font-size: 15px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.settings p {
   margin: 8px 0;
 }
 .settings .meta {
   color: var(--muted);
+  font-size: 12px;
 }
-.settings .providers {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-}
-.settings .providers li {
-  padding: 6px 0;
+.settings .path {
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 .settings .row {
   display: flex;
-  gap: 6px;
-  margin-top: 4px;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.settings .row.end {
+  justify-content: flex-end;
 }
 .settings .row input {
   flex: 1;
+  min-width: 0;
 }
-.settings .badge {
-  font-size: 12px;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  padding: 0 4px;
-}
-.settings label {
+/* Fila «nombre … control», común a interruptores, números, selects y el badge de la key. */
+.settings .field {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin: 4px 0;
+  gap: 12px;
+  min-height: 36px;
 }
-.settings label input {
-  width: 90px;
+.settings .unit {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
-.settings label.toggle input {
-  width: auto;
+.settings .unit .u {
+  width: 24px;
+  color: var(--muted);
+}
+/* Sin flechas nativas (desentonan y ensanchan el campo): se teclea o con ↑↓. */
+.settings .field input[type="number"] {
+  width: 68px;
+  padding: 5px 10px;
+  text-align: right;
+  appearance: textfield;
+}
+.settings input[type="number"]::-webkit-inner-spin-button,
+.settings input[type="number"]::-webkit-outer-spin-button {
+  appearance: none;
+}
+.settings .badge {
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--muted);
+  background: rgb(255 255 255 / 0.1);
+  border-radius: 999px;
+  padding: 1px 9px;
+}
+.settings .badge.ok {
+  color: #7ee2a8;
+  background: rgb(126 226 168 / 0.16);
+}
+.settings .badge.warn {
+  color: var(--accent);
+  background: var(--selected);
+}
+/* Controles acrílicos como las tarjetas: relleno translúcido sin contorno (solo un brillo
+   superior), texto claro y, en lo principal, un tinte dorado. */
+.settings button,
+.settings input,
+.settings select {
+  border: 0;
+  border-radius: 8px;
+  padding: 6px 12px;
+  background: var(--btn);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.1);
+}
+.settings select {
+  font: inherit;
+  color: var(--fg);
+}
+.settings button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg);
+  cursor: default;
+  transition: background 0.12s;
+}
+.settings .icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.settings button:hover:not(:disabled) {
+  background: var(--btn-hover);
+}
+.settings button.primary {
+  background: var(--btn-primary);
+  font-weight: 600;
+}
+.settings button.primary:hover:not(:disabled) {
+  background: var(--btn-primary-hover);
+}
+.settings button.danger {
+  background: var(--btn-danger);
+}
+.settings button.danger:hover:not(:disabled) {
+  background: var(--btn-danger-hover);
+}
+/* Interruptor nativo restilizado: sigue siendo un checkbox (teclado y lectores de pantalla). */
+.settings input[role="switch"] {
+  appearance: none;
+  flex: none;
+  position: relative;
+  width: 36px;
+  height: 20px;
+  padding: 0;
+  border-radius: 999px;
+  cursor: default;
+  transition: background 0.15s;
+}
+.settings input[role="switch"]::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--fg);
+  transition: transform 0.15s;
+}
+.settings input[role="switch"]:checked {
+  background: var(--accent);
+}
+.settings input[role="switch"]:checked::after {
+  transform: translateX(16px);
+  background: #1c1c1f;
+}
+/* Atajos: las filas del launcher, sin su selección; el grabador va a la derecha. */
+.settings .rows {
+  overflow: visible;
+  padding: 0;
+}
+.settings .rows li {
+  padding: 4px 0;
 }
 .recorder {
   min-width: 140px;
 }
-.recorder.recording {
-  outline: 2px solid var(--accent);
+.settings .recorder.recording {
+  background: var(--btn-primary-hover);
 }
 .settings .guide {
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
+  margin: 10px 0;
+  padding: 10px 12px;
+  background: rgb(255 255 255 / 0.06);
+  border-radius: 8px;
 }
 .search::placeholder {
   color: var(--muted);
@@ -370,4 +520,8 @@ pre {
   background: rgb(36 36 40);
   border: 1px solid var(--line);
   border-radius: 8px;
+}
+/* En Ajustes las tarjetas cubren el centro: el rayo se sube un poco para que se vea igual. */
+#root:has(.settings)::before {
+  opacity: 0.09;
 }

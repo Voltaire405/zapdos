@@ -46,6 +46,16 @@ test("--fg sobre la fila seleccionada cumple AA", () => {
   assert.ok(c >= 4.5, `${c.toFixed(2)}:1`);
 });
 
+// Botones de Ajustes: texto --fg sobre cada fondo acrílico, apilado sobre la tarjeta y el panel
+// (peor caso: escritorio blanco). El estado «grabando» usa --btn-primary-hover.
+const card = over(parse(token("card")), panel);
+for (const bg of ["btn", "btn-hover", "btn-primary", "btn-primary-hover", "btn-danger", "btn-danger-hover"]) {
+  test(`--fg sobre --${bg} cumple AA`, () => {
+    const c = contrast(parse(token("fg")), over(parse(token(bg)), card));
+    assert.ok(c >= 4.5, `${c.toFixed(2)}:1`);
+  });
+}
+
 test("el contraste se mide de verdad: blanco sobre blanco no pasa", () => {
   assert.ok(contrast(white, white) < 1.01);
 });

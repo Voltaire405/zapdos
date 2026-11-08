@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { Icon } from "./Icon";
 import { Recorder } from "./HotkeyRecorder";
 
 /** `label`: el atajo con los símbolos de macOS, ya formateado en Rust. */
@@ -42,7 +43,7 @@ export function Shortcuts() {
             />
             {/* Con Spotlight activo, ⌘Space nunca llega al WebView: se elige con un botón. */}
             {e.target === "launcher" && (
-              <button onClick={() => save("launcher", "Cmd+Space")}>Usar ⌘Space</button>
+              <button onClick={() => save("launcher", "Cmd+Space")}><Icon name="keyboard" />Usar ⌘Space</button>
             )}
           </li>
         ))}
@@ -56,7 +57,7 @@ export function Shortcuts() {
             Spotlight usa ⌘Space. Para dárselo a Zapdos, abre System Settings → Keyboard → Keyboard
             Shortcuts… → Spotlight, desmarca «Show Spotlight search» y vuelve a pulsar «Usar ⌘Space».
           </p>
-          <button onClick={() => invoke("open_keyboard_settings")}>Abrir ajustes de Teclado</button>
+          <button onClick={() => invoke("open_keyboard_settings")}><Icon name="external" />Abrir ajustes de Teclado</button>
         </div>
       )}
       <p className="meta">Haz clic en un atajo y pulsa la combinación. Esc cancela.</p>
