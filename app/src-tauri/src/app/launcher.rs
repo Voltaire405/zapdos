@@ -166,10 +166,7 @@ fn pick_and_run(
         choice: choice_tx,
     };
     let rows = picker.rows("");
-    if cfg!(debug_assertions) {
-        let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
-        eprintln!("zapdos: launcher filas={}", ids.join(","));
-    }
+    log_rows(&rows);
     *app.state::<Picking>().0.lock().unwrap() = Some(picker);
     let highlighted = highlight
         .as_deref()
@@ -345,11 +342,16 @@ pub async fn delete_command(app: AppHandle, id: String, query: String) -> Result
         picker.config = config;
     }
     let rows = picker.rows(&query);
+    log_rows(&rows);
+    Ok(rows)
+}
+
+/// Solo en depuración (e2e): las filas que muestra el launcher, al abrirse y al eliminar.
+fn log_rows(rows: &[Row]) {
     if cfg!(debug_assertions) {
         let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
         eprintln!("zapdos: launcher filas={}", ids.join(","));
     }
-    Ok(rows)
 }
 
 /// Esc con la búsqueda vacía o el atajo con la ventana visible.
