@@ -80,6 +80,13 @@ for name in STATES:
     draw(name, 36).save(OUT / f"{name}@2x.png")
     print(OUT / f"{name}.png")
 
+# Marca de agua de la interfaz: el rayo solo, 256 px, como máscara (`#root::before` en style.css).
+MARCA = ROOT / "app/ui/src/rayo.png"
+marca = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
+marca.putalpha(bolt(256))
+marca.save(MARCA)
+print(MARCA)
+
 # Comprobación: tamaños de 18 pt, monocromos (template: solo negro con alfa) y un dibujo
 # distinto por estado.
 for px, suffix in [(18, ""), (36, "@2x")]:

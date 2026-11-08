@@ -29,6 +29,19 @@ body {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   overflow: hidden;
+  position: relative;
+  isolation: isolate;
+}
+/* Marca de agua: el rayo del logo, centrado tras el contenido (z-index -1 dentro de #root). */
+#root::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--accent);
+  opacity: 0.06;
+  mask: url("./rayo.png") center / min(60%, 60vh) no-repeat;
 }
 :focus-visible {
   outline: 2px solid var(--accent);
