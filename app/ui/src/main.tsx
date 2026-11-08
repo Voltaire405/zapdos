@@ -1,4 +1,4 @@
-import { StrictMode, useCallback, useEffect, useRef, useState } from "react";
+import { StrictMode, Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -7,6 +7,9 @@ import { Editor } from "./Editor";
 import { Launcher } from "./Launcher";
 import { Settings } from "./Settings";
 import "./style.css";
+
+// CodeMirror solo en la ventana de notas: el launcher arranca sin él (e2e-latencia).
+const Notes = lazy(() => import("./Notes").then((m) => ({ default: m.Notes })));
 
 /// Una ventana, tres vistas: el launcher, el editor de comandos y el chat (donde también se ve
 /// el resultado de un comando). Tab avanza del launcher al chat; Esc retrocede.
@@ -65,6 +68,14 @@ function Root() {
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    {location.hash.startsWith("#settings") ? <Settings /> : <Root />}
+    {location.hash.startsWith("#settings") ? (
+      <Settings />
+    ) : location.hash.startsWith("#notes") ? (
+      <Suspense>
+        <Notes />
+      </Suspense>
+    ) : (
+      <Root />
+    )}
   </StrictMode>,
 );

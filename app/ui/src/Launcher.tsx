@@ -3,8 +3,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import comandos from "./assets/badges/comandos.png";
 import ajustes from "./assets/badges/ajustes.png";
+import notas from "./assets/badges/notas.png";
 import { Glyph } from "./Glyph";
-import { CHAT_ROW, EXPORT_ROW, menuItems, menuTyped, IMPORT_ROW, SETTINGS_ROW, SOURCE_LABEL, hints, initial, onKey, opened, typed, type Row, type State } from "./keys";
+import { CHAT_ROW, EXPORT_ROW, menuItems, menuTyped, IMPORT_ROW, NOTES_ROW, SETTINGS_ROW, SOURCE_LABEL, hints, initial, onKey, opened, typed, type Row, type State } from "./keys";
 
 /** Búsqueda de comandos. `onOpen` avisa a la raíz; `onLaunch` pasa a la vista de resultado,
  * `onChat` (Tab) al chat con `text` de borrador y `onEdit`, al editor de comandos (`null`: uno nuevo; `from`: una copia de ese comando). */
@@ -89,6 +90,9 @@ export function Launcher({
     } else if (fx?.type === "import") {
       // Rust cierra el launcher y abre el panel de abrir archivo; no hay vista de resultado.
       invoke("launch", { id: IMPORT_ROW, arguments: {} });
+    } else if (fx?.type === "notes") {
+      // Como importar: Rust cierra el launcher y muestra la ventana de notas.
+      invoke("launch", { id: NOTES_ROW, arguments: {} });
     } else if (fx?.type === "export") {
       // Igual que importar, con el panel de guardar; `command` = el comando de ⌘K.
       invoke("launch", { id: EXPORT_ROW, arguments: fx.id ? { command: fx.id } : {} });
@@ -190,7 +194,7 @@ export function Launcher({
               setTimeout(() => key("Enter"));
             }}
           >
-            <img className="icon" src={r.id === SETTINGS_ROW ? ajustes : comandos} alt="" />
+            <img className="icon" src={r.id === SETTINGS_ROW ? ajustes : r.id === NOTES_ROW ? notas : comandos} alt="" />
             <span className="title">{r.title}</span>
             {r.hotkey && <kbd>{r.hotkey}</kbd>}
             {r.model && (

@@ -84,6 +84,8 @@ export type Effect =
   /** Ya confirmado. */
   | { type: "delete"; id: string }
   | { type: "import" }
+  /** La fila «Zapdos Notes»: abre la ventana de notas. */
+  | { type: "notes" }
   /** Tab sobre una fila sin campos: abre el chat con lo escrito en la búsqueda como borrador. */
   | { type: "chat"; text: string }
   /** Guarda en un JSON ese comando; `id: null` = todos. */
@@ -94,6 +96,8 @@ export type Effect =
 export const CHAT_ROW = "zapdos:chat";
 /** Id de la fila fija «Ajustes» (`launcher::SETTINGS_ROW` en Rust). */
 export const SETTINGS_ROW = "zapdos:ajustes";
+/** Id de la fila fija «Zapdos Notes» (`launcher::NOTES_ROW` en Rust). */
+export const NOTES_ROW = "zapdos:notas";
 /** Id de la fila fija «Crear comando» (`launcher::CREATE_ROW` en Rust). */
 export const CREATE_ROW = "zapdos:crear";
 /** Id de la fila fija «Importar comandos» (`launcher::IMPORT_ROW` en Rust). */
@@ -138,6 +142,7 @@ export type Hint = { label: string; keys: string[]; key: string; meta?: boolean 
 const ENTER_LABEL: Record<string, string> = {
   [CREATE_ROW]: "Crear comando",
   [SETTINGS_ROW]: "Abrir Ajustes",
+  [NOTES_ROW]: "Abrir Notes",
   [IMPORT_ROW]: "Importar",
   [EXPORT_ROW]: "Exportar",
 };
@@ -229,6 +234,7 @@ export function onKey(s: State, rows: Row[], k: Key): { state: State; effect: Ef
   if (k.key === "Enter" && row?.id === CREATE_ROW) return done(s, { type: "edit", id: null });
   if (k.key === "Enter" && row?.id === SETTINGS_ROW) return done(s, { type: "settings" });
   if (k.key === "Enter" && row?.id === IMPORT_ROW) return done(s, { type: "import" });
+  if (k.key === "Enter" && row?.id === NOTES_ROW) return done(s, { type: "notes" });
   if (k.key === "Enter" && row?.id === EXPORT_ROW) return done(s, { type: "export", id: null });
   if (k.key === "Enter" && row) return launch(s, k.meta);
   if (k.key === "Enter") return done(s);

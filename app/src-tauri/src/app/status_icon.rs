@@ -33,6 +33,8 @@ pub enum Status {
 pub struct Model {
     /// Atajo del launcher tal como está en `commands.toml` (`Alt+Space`).
     pub launcher_hotkey: Option<String>,
+    /// Atajo de Zapdos Notes (`None`: sin atajo).
+    pub notes_hotkey: Option<String>,
     /// Título del comando en vuelo.
     pub running: Option<String>,
     pub paused: bool,
@@ -140,6 +142,8 @@ impl Model {
         }
         let hotkey = self.launcher_hotkey.clone();
         menu.push(item("launcher", "Abrir launcher", Kind::Action(hotkey)));
+        let notes = self.notes_hotkey.clone();
+        menu.push(item("notes", "Zapdos Notes", Kind::Action(notes)));
         if let Some(title) = &self.running {
             menu.push(action("cancel", &format!("Cancelar: {title}")));
         }
@@ -263,6 +267,7 @@ pub fn loaded(app: &AppHandle, config: &Arc<Config>) {
     let hotkey = config.launcher.effective_hotkey().to_string();
     update(app, |m| {
         m.launcher_hotkey = Some(hotkey);
+        m.notes_hotkey = config.notes.hotkey.clone();
         m.visible = config.status_icon.visible;
         m.alert("config", None);
     });
@@ -358,6 +363,7 @@ pub fn on_menu(app: &AppHandle, id: &str) {
             }
         }
         "settings" => super::settings::open(app, None),
+        "notes" => super::notes::toggle(app),
         "cancel" => {
             hide(app);
             app.state::<InFlight>().send(Action::Cancel);
@@ -506,7 +512,7 @@ mod tests {
         };
         assert_eq!(
             dump(&m.menu()),
-            "Abrir launcher [Alt+Space] | --- | [ ] Pausar atajos | Recargar configuración | \
+            "Abrir launcher [Alt+Space] | Zapdos Notes | --- | [ ] Pausar atajos | Recargar configuración | \
              Abrir commands.toml | --- | Ajustes… | [ ] Iniciar con la sesión | Acerca de Zapdos | \
              --- | Salir"
         );
@@ -526,7 +532,7 @@ mod tests {
         let menu = m.menu();
         assert_eq!(
             dump(&menu),
-            "(Error en commands.toml (línea 3)) | --- | Abrir launcher | Cancelar: Corregir | --- | \
+            "(Error en commands.toml (línea 3)) | --- | Abrir launcher | Zapdos Notes | Cancelar: Corregir | --- | \
              Corregir | Resumir | --- | [x] Pausar atajos | Recargar configuración | \
              Abrir commands.toml | --- | Ajustes… | [x] Iniciar con la sesión | Acerca de Zapdos | \
              --- | Salir"

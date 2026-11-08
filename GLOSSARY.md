@@ -106,6 +106,14 @@ _Avoid_: vista de resultado, panel de resultado, panel flotante, popup
 Lista con búsqueda que abre ⌘K sobre el chat: Pegar respuesta, Copiar respuesta, Reintentar y Copiar entrada; y Nuevo chat, Cambiar modelo… y Cambiar esfuerzo de razonamiento…
 _Avoid_: action panel, menú contextual
 
+**Zapdos Notes**:
+Ventana de notas siempre al frente, aparte de la del launcher: una **Nota** a la vez en un editor markdown con estilo en vivo, que se guarda sola. Se abre y se oculta con su atajo (⌥⌘N por defecto, `[notes] hotkey`; sin él si otro atajo ya lo usa), desde el icono de estado o con la fila «Zapdos Notes» del launcher. ⌘K abre sus acciones y ⌘P explora las notas. Mientras se ve la ventana del launcher se aparta y vuelve al ocultarse esta, sin quitarle el teclado al destino.
+_Avoid_: bloc de notas, scratchpad, Raycast Notes
+
+**Nota**:
+Un archivo markdown de la carpeta `notes/` junto a `commands.toml`, con id estable; su título es su primera línea. Se puede fijar; borrarla la lleva a «Notas borradas», de donde se restaura durante 30 días.
+_Avoid_: documento, apunte, memo
+
 **Icono de estado**:
 La presencia permanente de Zapdos en la barra de menús o el área de notificación, con su menú y su estado (`idle`, `running`, `paused`, `attention`).
 _Avoid_: tray, bandeja, status item

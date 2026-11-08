@@ -17,6 +17,8 @@ pub struct Config {
     pub default_model: Option<Spanned<String>>,
     #[serde(default)]
     pub launcher: Launcher,
+    #[serde(default)]
+    pub notes: Notes,
     /// Sección `[tray]` (nombre fijado por la spec).
     #[serde(default, rename = "tray")]
     pub status_icon: StatusIconConfig,
@@ -31,6 +33,18 @@ pub struct Launcher {
     pub hotkey_macos: Option<String>,
     pub hotkey_windows: Option<String>,
 }
+
+/// Sección `[notes]`: Zapdos Notes.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Notes {
+    /// Tras `Config::parse`, el atajo efectivo: el de `[notes]` o `DEFAULT_NOTES_HOTKEY` si
+    /// ningún otro atajo lo usa (`None`: sin atajo).
+    pub hotkey: Option<String>,
+}
+
+/// Atajo de Zapdos Notes si `[notes]` no indica ninguno.
+pub const DEFAULT_NOTES_HOTKEY: &str = "Alt+Cmd+N";
 
 /// Atajo del launcher si `[launcher]` no indica ninguno.
 pub const DEFAULT_LAUNCHER_HOTKEY: &str = "Alt+Space";
@@ -333,6 +347,15 @@ impl Config {
         let mut commands = HashSet::new();
         // Dueño y atajo de los ya vistos, empezando por el launcher.
         let mut hotkeys = vec![("Launcher".to_string(), config.launcher.effective_hotkey())];
+        if let Some(h) = &config.notes.hotkey {
+            if same_hotkey(h, config.launcher.effective_hotkey()) {
+                return Err(ConfigError {
+                    line: None,
+                    message: format!("el atajo `{h}` de `[notes]` ya lo usa «Launcher»"),
+                });
+            }
+            hotkeys.push(("Zapdos Notes".to_string(), h));
+        }
         for c in &mut config.commands {
             if !commands.insert(c.id.get_ref()) {
                 return Err(err(
@@ -377,6 +400,13 @@ impl Config {
                     format!("`{{{{{name}}}}}` ya no existe: usa {new}"),
                 ));
             }
+        }
+        // El atajo predeterminado nunca invalida una configuración: si ya es de otro, no hay.
+        if config.notes.hotkey.is_none() {
+            let taken = std::iter::once(config.launcher.effective_hotkey())
+                .chain(config.commands.iter().filter_map(|c| c.hotkey.as_deref()))
+                .any(|h| same_hotkey(h, DEFAULT_NOTES_HOTKEY));
+            config.notes.hotkey = (!taken).then(|| DEFAULT_NOTES_HOTKEY.to_string());
         }
         Ok(config)
     }
@@ -595,6 +625,19 @@ pub fn set_hotkey(src: &str, command: Option<&str>, hotkey: &str) -> Result<Stri
         _ => "hotkey",
     };
     set_value(table, key, Value::from(hotkey));
+    Ok(doc.to_string())
+}
+
+/// Escribe `[notes] hotkey` sin tocar comentarios ni formato (Ajustes → Atajos).
+pub fn set_notes_hotkey(src: &str, hotkey: &str) -> Result<String, String> {
+    use toml_edit::{DocumentMut, Item, Table, Value};
+    let mut doc: DocumentMut = src.parse().map_err(|e| format!("{e}"))?;
+    let table = doc
+        .entry("notes")
+        .or_insert(Item::Table(Table::new()))
+        .as_table_like_mut()
+        .ok_or("`notes` no es una tabla")?;
+    set_value(table, "hotkey", Value::from(hotkey));
     Ok(doc.to_string())
 }
 
@@ -1636,5 +1679,28 @@ prompt = "{clipboard}"
                 .unwrap(),
             "{\"json\": 1} {snippet} {clipboard}"
         );
+    }
+
+    #[test]
+    fn notes_usa_alt_cmd_n_salvo_que_otro_atajo_ya_lo_tenga() {
+        let cmd = |h: &str| format!("[[command]]\nid = \"c\"\ntitle = \"C\"\nprompt = \"{{selection}}\"\nhotkey = \"{h}\"\n");
+        assert_eq!(Config::parse("").unwrap().notes.hotkey.as_deref(), Some(DEFAULT_NOTES_HOTKEY));
+        // Un comando que ya lo usaba sigue siendo válido: Notes se queda sin atajo.
+        assert_eq!(Config::parse(&cmd("Option+Command+N")).unwrap().notes.hotkey, None);
+        let own = Config::parse("[notes]\nhotkey = \"Ctrl+Alt+N\"\n").unwrap();
+        assert_eq!(own.notes.hotkey.as_deref(), Some("Ctrl+Alt+N"));
+        // Uno explícito sí choca, como el del launcher.
+        let clash = format!("[notes]\nhotkey = \"Ctrl+Alt+N\"\n{}", cmd("Ctrl+Alt+N"));
+        assert!(Config::parse(&clash).unwrap_err().message.contains("Zapdos Notes"));
+        assert!(Config::parse("[notes]\nhotkey = \"Alt+Space\"\n").is_err());
+    }
+
+    #[test]
+    fn set_notes_hotkey_crea_o_cambia_la_seccion() {
+        let out = set_notes_hotkey("# mío\n[launcher]\nhotkey = \"Alt+Space\"\n", "Ctrl+Alt+N").unwrap();
+        assert!(out.starts_with("# mío\n[launcher]"));
+        assert_eq!(Config::parse(&out).unwrap().notes.hotkey.as_deref(), Some("Ctrl+Alt+N"));
+        let again = set_notes_hotkey(&out, "Ctrl+Alt+M").unwrap();
+        assert_eq!(Config::parse(&again).unwrap().notes.hotkey.as_deref(), Some("Ctrl+Alt+M"));
     }
 }

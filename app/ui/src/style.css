@@ -26,6 +26,20 @@
   --btn-primary-hover: rgb(244 188 53 / 0.28);
   --btn-danger: rgb(255 105 97 / 0.26);
   --btn-danger-hover: rgb(255 105 97 / 0.38);
+  /* Zapdos Notes: fondo de los bloques de código, enlaces y sintaxis (pasteles: AA sobre el
+     bloque de código en el peor fondo, theme.test.ts), selección y coincidencias de ⌘F. */
+  --code-bg: rgb(0 0 0 / 0.22);
+  --link: #a9cbff;
+  --syn-keyword: #ffb3dc;
+  --syn-string: #ffb8a8;
+  --syn-number: #f0de8c;
+  --syn-comment: #cfcfd6;
+  --syn-type: #9eeaff;
+  --syn-function: #b5f0b9;
+  --syn-property: #c9d3ff;
+  --text-selection: rgb(244 188 53 / 0.2);
+  --match: rgb(244 188 53 / 0.22);
+  --match-selected: rgb(244 188 53 / 0.3);
 }
 html,
 body {
@@ -999,4 +1013,297 @@ pre {
 }
 .chat-model .effort {
   opacity: 0.75;
+}
+
+/* Zapdos Notes: cabecera que arrastra la ventana (título y píldora acrílica), el editor y el pie
+   con el contador. */
+.notes {
+  height: 100%;
+}
+/* Sin las líneas ni el relleno de los `header`/`footer` globales: como Raycast, sin separadores. */
+.notes-head,
+.notes-foot {
+  padding: 0;
+  border: none;
+}
+.notes-head {
+  position: relative;
+  flex: none;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 44px;
+}
+.notes-title {
+  max-width: 55%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--muted);
+  pointer-events: none;
+}
+.notes-tools {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--acrylic);
+  -webkit-backdrop-filter: blur(30px) saturate(1.8);
+  backdrop-filter: blur(30px) saturate(1.8);
+  border: 1px solid rgb(255 255 255 / 0.14);
+}
+.notes-tools button {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: none;
+  color: var(--muted);
+  font-size: 15px;
+}
+.notes-tools button:hover:not(:disabled) {
+  color: var(--fg);
+  background: var(--acrylic-selected);
+}
+.notes-editor {
+  flex: 1;
+  min-height: 0;
+}
+.notes-foot {
+  flex: none;
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  height: 28px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.notes-foot .toast {
+  color: var(--fg);
+}
+.notes-foot .streak {
+  color: var(--accent);
+}
+/* Markdown en vivo: tamaños de título y marcas atenuadas. */
+.cm-h1 {
+  font-size: 1.6em;
+  font-weight: 700;
+}
+.cm-h2 {
+  font-size: 1.3em;
+  font-weight: 650;
+}
+.cm-h3 {
+  font-size: 1.12em;
+  font-weight: 600;
+}
+.cm-h4,
+.cm-strong {
+  font-weight: 600;
+}
+.cm-em {
+  font-style: italic;
+}
+.cm-strike {
+  text-decoration: line-through;
+}
+.cm-quote {
+  color: var(--muted);
+  font-style: italic;
+}
+.tok-mark {
+  color: var(--muted);
+  font-weight: 400;
+}
+.tok-link {
+  color: var(--link);
+}
+.cm-inline-code,
+.cm-codeblock {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.9em;
+}
+.cm-inline-code {
+  padding: 1px 3px;
+  border-radius: 4px;
+  background: var(--chip);
+}
+.notes .cm-line.cm-codeblock {
+  padding: 0 14px;
+  background: var(--code-bg);
+}
+.notes .cm-line.cm-codeblock-first {
+  position: relative;
+  padding-top: 6px;
+  padding-right: 110px;
+  border-radius: 10px 10px 0 0;
+}
+.notes .cm-line.cm-codeblock-last {
+  padding-bottom: 6px;
+  border-radius: 0 0 10px 10px;
+}
+.notes .cm-line.cm-codeblock-first.cm-codeblock-last {
+  border-radius: 10px;
+}
+.tok-keyword {
+  color: var(--syn-keyword);
+}
+.tok-string {
+  color: var(--syn-string);
+}
+.tok-number {
+  color: var(--syn-number);
+}
+.tok-comment {
+  color: var(--syn-comment);
+  font-style: italic;
+}
+.tok-type {
+  color: var(--syn-type);
+}
+.tok-function {
+  color: var(--syn-function);
+}
+.tok-property {
+  color: var(--syn-property);
+}
+/* Cabecera del bloque de código: su lenguaje (clic para cambiarlo) y copiar. */
+.cm-code-header {
+  position: absolute;
+  top: 4px;
+  right: 8px;
+  display: flex;
+  gap: 2px;
+  font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+}
+.cm-code-header button {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+}
+.cm-code-header button:hover:not(:disabled) {
+  color: var(--fg);
+  background: var(--chip);
+}
+.cm-code-header .glyph {
+  width: 14px;
+  height: 14px;
+}
+.cm-task {
+  width: 14px;
+  height: 14px;
+  margin: 0 2px 0 0;
+  vertical-align: -2px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+/* Efecto al escribir: chispas doradas del rayo en el cursor y el contador que late. */
+.cm-spark {
+  position: absolute;
+  z-index: 5;
+  width: 4px;
+  height: 4px;
+  margin: -2px 0 0 -2px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 6px var(--accent);
+  pointer-events: none;
+  animation: spark 0.5s ease-out forwards;
+}
+.cm-spark.burst {
+  width: 5px;
+  height: 5px;
+  animation-duration: 0.75s;
+}
+@keyframes spark {
+  from {
+    opacity: 0.95;
+    transform: translate(0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate(var(--dx), var(--dy)) scale(0.2);
+  }
+}
+.notes-foot .tick {
+  display: inline-block;
+  animation: tick 0.35s ease-out;
+}
+@keyframes tick {
+  from {
+    color: var(--fg);
+    transform: scale(1.08);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cm-spark {
+    display: none;
+  }
+  .notes-foot .tick {
+    animation: none;
+  }
+}
+/* Menús de Notes: bajo la píldora de la cabecera, con encabezados de grupo y filas de dos líneas. */
+.popup.notes-popup {
+  top: 46px;
+  right: 10px;
+  bottom: auto;
+  width: 340px;
+  max-height: calc(100% - 56px);
+}
+.popup li.section {
+  padding: 4px 10px 2px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.popup li.two-line {
+  height: auto;
+  padding: 6px 10px;
+  line-height: 1.35;
+}
+.popup .label small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  color: var(--muted);
+}
+.popup li.danger .glyph {
+  color: var(--error);
+}
+.popup .row-tools {
+  display: none;
+  gap: 2px;
+}
+.popup li[aria-selected="true"] .row-tools {
+  display: flex;
+}
+.popup .row-tools button {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+}
+.popup .row-tools button:hover:not(:disabled) {
+  color: var(--fg);
+  background: var(--acrylic-selected);
 }

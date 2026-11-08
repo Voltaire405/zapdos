@@ -1,0 +1,279 @@
+// Las extensiones de CodeMirror del editor de Zapdos Notes: markdown con estilo en vivo, bloques de
+// código con su lenguaje y copiar, casillas de tareas clicables y el efecto al escribir. Los
+// colores son clases (`tok-*`, `cm-h*`) que pinta `style.css` con sus tokens.
+
+import { EditorState, RangeSetBuilder, type Extension } from "@codemirror/state";
+import { Decoration, EditorView, ViewPlugin, WidgetType, drawSelection, keymap, placeholder, type DecorationSet, type ViewUpdate } from "@codemirror/view";
+import { defaultKeymap, history, historyKeymap, indentWithTab, moveLineDown, moveLineUp } from "@codemirror/commands";
+import { HighlightStyle, bracketMatching, indentOnInput, syntaxHighlighting, syntaxTree } from "@codemirror/language";
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
+import { languages } from "@codemirror/language-data";
+import { search, searchKeymap } from "@codemirror/search";
+import { tags as t } from "@lezer/highlight";
+
+export { languages };
+
+/** Lo que el editor pide a la vista de Notes. */
+export type Hooks = {
+  onChange: (text: string) => void;
+  /** Clic en el lenguaje de un bloque: `from`–`to` es su info string (vacía si no tiene). */
+  onLanguage: (from: number, to: number) => void;
+  onCopy: (code: string) => void;
+  /** Una tarea recién marcada como hecha: el efecto la celebra en esa posición. */
+  onTaskDone: (pos: number) => void;
+};
+
+const style = HighlightStyle.define([
+  { tag: t.heading1, class: "cm-h1" },
+  { tag: t.heading2, class: "cm-h2" },
+  { tag: t.heading3, class: "cm-h3" },
+  { tag: [t.heading4, t.heading5, t.heading6], class: "cm-h4" },
+  { tag: t.strong, class: "cm-strong" },
+  { tag: t.emphasis, class: "cm-em" },
+  { tag: t.strikethrough, class: "cm-strike" },
+  { tag: [t.link, t.url], class: "tok-link" },
+  { tag: t.monospace, class: "cm-inline-code" },
+  { tag: t.quote, class: "cm-quote" },
+  // Las marcas de markdown (#, **, ```, >) se ven pero atenuadas.
+  { tag: [t.processingInstruction, t.contentSeparator], class: "tok-mark" },
+  // Código de los bloques.
+  { tag: [t.keyword, t.operatorKeyword, t.modifier, t.controlKeyword, t.definitionKeyword], class: "tok-keyword" },
+  { tag: [t.string, t.special(t.string), t.regexp, t.character], class: "tok-string" },
+  { tag: [t.number, t.bool, t.null, t.atom], class: "tok-number" },
+  { tag: [t.comment, t.lineComment, t.blockComment, t.docComment], class: "tok-comment" },
+  { tag: [t.typeName, t.className, t.namespace, t.tagName], class: "tok-type" },
+  { tag: [t.function(t.variableName), t.function(t.propertyName), t.macroName], class: "tok-function" },
+  { tag: [t.propertyName, t.attributeName, t.labelName], class: "tok-property" },
+]);
+
+class CodeHeader extends WidgetType {
+  constructor(
+    readonly lang: string,
+    readonly from: number,
+    readonly to: number,
+  ) {
+    super();
+  }
+  eq(o: CodeHeader) {
+    return o.lang === this.lang && o.from === this.from && o.to === this.to;
+  }
+  toDOM() {
+    const box = document.createElement("span");
+    box.className = "cm-code-header";
+    box.innerHTML = `<button type="button" class="cm-code-lang" title="Cambiar lenguaje"></button><button type="button" class="cm-code-copy" title="Copiar código" aria-label="Copiar código"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 9h11v11H9zM5 15H4V4h11v1"/></svg></button>`;
+    box.querySelector(".cm-code-lang")!.textContent = this.lang || "Texto";
+    box.dataset.from = String(this.from);
+    box.dataset.to = String(this.to);
+    return box;
+  }
+  ignoreEvent() {
+    return true;
+  }
+}
+
+class TaskBox extends WidgetType {
+  constructor(
+    readonly done: boolean,
+    readonly pos: number,
+  ) {
+    super();
+  }
+  eq(o: TaskBox) {
+    return o.done === this.done && o.pos === this.pos;
+  }
+  toDOM() {
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.className = "cm-task";
+    box.checked = this.done;
+    box.dataset.pos = String(this.pos);
+    box.setAttribute("aria-label", this.done ? "Tarea hecha" : "Tarea pendiente");
+    return box;
+  }
+  ignoreEvent() {
+    return true;
+  }
+}
+
+/** Fondo de los bloques de código, su cabecera (lenguaje y copiar) y las casillas `[ ]`/`[x]`. */
+function decorations(view: EditorView): DecorationSet {
+  const marks: { from: number; deco: Decoration }[] = [];
+  const doc = view.state.doc;
+  for (const { from, to } of view.visibleRanges) {
+    syntaxTree(view.state).iterate({
+      from,
+      to,
+      enter: (node) => {
+        if (node.name === "FencedCode") {
+          const first = doc.lineAt(node.from).number;
+          const last = doc.lineAt(node.to).number;
+          for (let n = first; n <= last; n++) {
+            const cls = "cm-codeblock" + (n === first ? " cm-codeblock-first" : "") + (n === last ? " cm-codeblock-last" : "");
+            marks.push({ from: doc.line(n).from, deco: Decoration.line({ class: cls }) });
+          }
+          const info = node.node.getChild("CodeInfo");
+          const mark = node.node.getChild("CodeMark");
+          const at = info ? [info.from, info.to] : [mark?.to ?? node.from, mark?.to ?? node.from];
+          const lang = info ? doc.sliceString(info.from, info.to) : "";
+          const end = doc.line(first).to;
+          marks.push({ from: end, deco: Decoration.widget({ widget: new CodeHeader(lang, at[0], at[1]), side: 1 }) });
+        } else if (node.name === "TaskMarker") {
+          const done = /x/i.test(doc.sliceString(node.from, node.to));
+          marks.push({ from: node.from, deco: Decoration.replace({ widget: new TaskBox(done, node.from) }) });
+          return false;
+        }
+      },
+    });
+  }
+  // El builder exige orden; a igual posición, las de línea primero.
+  marks.sort((a, b) => a.from - b.from || a.deco.startSide - b.deco.startSide);
+  const builder = new RangeSetBuilder<Decoration>();
+  for (const m of marks) {
+    const to = m.deco.spec.widget instanceof TaskBox ? m.from + 3 : m.from;
+    builder.add(m.from, to, m.deco);
+  }
+  return builder.finish();
+}
+
+function blocks(hooks: Hooks) {
+  return ViewPlugin.fromClass(
+    class {
+      decorations: DecorationSet;
+      constructor(view: EditorView) {
+        this.decorations = decorations(view);
+      }
+      update(u: ViewUpdate) {
+        if (u.docChanged || u.viewportChanged || syntaxTree(u.startState) !== syntaxTree(u.state)) this.decorations = decorations(u.view);
+      }
+    },
+    {
+      decorations: (v) => v.decorations,
+      eventHandlers: {
+        mousedown(e, view) {
+          const el = e.target as HTMLElement;
+          const header = el.closest<HTMLElement>(".cm-code-header");
+          if (header) {
+            e.preventDefault();
+            const from = +header.dataset.from!;
+            if (el.closest(".cm-code-copy")) {
+              const node = syntaxTree(view.state).resolveInner(from, 1);
+              const block = node.name === "FencedCode" ? node : node.parent;
+              const code = block?.getChild("CodeText");
+              hooks.onCopy(code ? view.state.sliceDoc(code.from, code.to) : "");
+            } else if (el.closest(".cm-code-lang")) hooks.onLanguage(from, +header.dataset.to!);
+            return true;
+          }
+          if (el.classList.contains("cm-task")) {
+            e.preventDefault();
+            const pos = +el.dataset.pos!;
+            const done = !/x/i.test(view.state.sliceDoc(pos + 1, pos + 2));
+            view.dispatch({ changes: { from: pos + 1, to: pos + 2, insert: done ? "x" : " " } });
+            if (done) hooks.onTaskDone(pos);
+            return true;
+          }
+          return false;
+        },
+      },
+    },
+  );
+}
+
+/** Las chispas doradas del rayo en el cursor al escribir: una por pulsación, como mucho cada 40 ms. */
+export function spark(view: EditorView, pos: number, burst = false) {
+  const at = view.coordsAtPos(pos);
+  if (!at) return;
+  const box = view.scrollDOM.getBoundingClientRect();
+  const n = burst ? 10 : 1;
+  for (let i = 0; i < n; i++) {
+    const el = document.createElement("span");
+    el.className = burst ? "cm-spark burst" : "cm-spark";
+    const angle = burst ? (i / n) * Math.PI * 2 : -Math.PI / 2 + (Math.random() - 0.5);
+    const dist = burst ? 22 + Math.random() * 10 : 10 + Math.random() * 8;
+    el.style.left = `${at.left - box.left + view.scrollDOM.scrollLeft}px`;
+    el.style.top = `${(at.top + at.bottom) / 2 - box.top + view.scrollDOM.scrollTop}px`;
+    el.style.setProperty("--dx", `${Math.cos(angle) * dist}px`);
+    el.style.setProperty("--dy", `${Math.sin(angle) * dist}px`);
+    el.addEventListener("animationend", () => el.remove());
+    view.scrollDOM.appendChild(el);
+  }
+}
+
+function typing(enabled: () => boolean) {
+  let last = 0;
+  return EditorView.updateListener.of((u) => {
+    if (!u.docChanged || !enabled() || !u.transactions.some((tr) => tr.isUserEvent("input.type"))) return;
+    const now = performance.now();
+    if (now - last < 40) return;
+    last = now;
+    spark(u.view, u.state.selection.main.head);
+  });
+}
+
+/** Textos del panel de búsqueda (⌘F) en español. */
+const PHRASES = {
+  Find: "Buscar",
+  Replace: "Reemplazar",
+  next: "siguiente",
+  previous: "anterior",
+  all: "todas",
+  "match case": "mayúsculas",
+  regexp: "regex",
+  "by word": "palabra completa",
+  replace: "reemplazar",
+  "replace all": "reemplazar todas",
+  close: "cerrar",
+  "current match": "coincidencia actual",
+  "on line": "en la línea",
+};
+
+/** Lo que el tema base de CodeMirror pinta con más especificidad que `style.css`. */
+const theme = EditorView.theme(
+  {
+    "&": { height: "100%", background: "transparent", color: "var(--fg)" },
+    "&.cm-focused": { outline: "none" },
+    ".cm-scroller": { fontFamily: "inherit", lineHeight: "1.6", padding: "2px 18px 14px" },
+    ".cm-content": { fontSize: "calc(15px * var(--note-zoom, 1))", caretColor: "var(--accent)" },
+    ".cm-cursor, .cm-dropCursor": { borderLeft: "2px solid var(--accent)" },
+    "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground": { background: "var(--text-selection)" },
+    ".cm-line": { padding: "0 4px" },
+    ".cm-placeholder": { color: "var(--muted)" },
+    ".cm-searchMatch": { background: "var(--match)" },
+    ".cm-searchMatch-selected": { background: "var(--match-selected)" },
+    ".cm-matchingBracket, &.cm-focused .cm-matchingBracket": { background: "var(--chip)", outline: "1px solid var(--line)" },
+    ".cm-panels": { background: "var(--acrylic)", color: "var(--fg)", backdropFilter: "blur(30px) saturate(1.8)" },
+    ".cm-panels-top": { borderBottom: "1px solid var(--line)" },
+    ".cm-search": { fontSize: "12px", padding: "6px 10px" },
+    ".cm-search label": { color: "var(--muted)" },
+    ".cm-textfield": { background: "var(--chip)", border: "1px solid var(--line)", borderRadius: "6px", color: "var(--fg)" },
+    ".cm-button": { backgroundImage: "none", background: "var(--chip)", border: "1px solid var(--line)", borderRadius: "6px", color: "var(--fg)" },
+    ".cm-panel.cm-search [name=close]": { color: "var(--muted)" },
+  },
+  { dark: true },
+);
+
+export function extensions(hooks: Hooks, effects: () => boolean): Extension[] {
+  return [
+    theme,
+    history(),
+    drawSelection(),
+    indentOnInput(),
+    bracketMatching(),
+    EditorView.lineWrapping,
+    EditorState.phrases.of(PHRASES),
+    placeholder("Escribe en markdown…"),
+    markdown({ base: markdownLanguage, codeLanguages: languages }),
+    syntaxHighlighting(style),
+    search({ top: true }),
+    blocks(hooks),
+    typing(effects),
+    keymap.of([
+      { key: "Ctrl-Mod-ArrowUp", run: moveLineUp },
+      { key: "Ctrl-Mod-ArrowDown", run: moveLineDown },
+      indentWithTab,
+      ...searchKeymap,
+      ...historyKeymap,
+      ...defaultKeymap,
+    ]),
+    EditorView.updateListener.of((u) => u.docChanged && hooks.onChange(u.state.doc.toString())),
+  ];
+}

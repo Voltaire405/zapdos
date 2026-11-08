@@ -1,7 +1,7 @@
 // Teclado del launcher: `pnpm test` (node --test, sin dependencias).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { COMMAND_ACTIONS, CREATE_ROW, menuItems, menuTyped, EXPORT_ROW, IMPORT_ROW, SETTINGS_ROW, hints, initial, onKey, opened, typed, type Row } from "./keys.ts";
+import { COMMAND_ACTIONS, CREATE_ROW, menuItems, menuTyped, EXPORT_ROW, IMPORT_ROW, NOTES_ROW, SETTINGS_ROW, hints, initial, onKey, opened, typed, type Row } from "./keys.ts";
 
 const row = (id: string, args: Row["arguments"] = [], sources: string[] = []): Row => ({
   id,
@@ -130,6 +130,12 @@ test("Enter sobre la fila «Importar comandos» importa en vez de ejecutar", () 
   const withImport = [...rows, row(IMPORT_ROW)];
   const s = { ...initial, selected: 3 };
   assert.deepEqual(onKey(s, withImport, key("Enter")).effect, { type: "import" });
+});
+
+test("Enter sobre la fila «Zapdos Notes» abre Notes en vez de ejecutar", () => {
+  const s = { ...initial, selected: 3 };
+  assert.deepEqual(onKey(s, [...rows, row(NOTES_ROW)], key("Enter")).effect, { type: "notes" });
+  assert.equal(hints(s, [...rows, row(NOTES_ROW)])[0].label, "Abrir Notes");
 });
 
 test("Enter sobre la fila «Ajustes» abre Ajustes en vez de ejecutar", () => {

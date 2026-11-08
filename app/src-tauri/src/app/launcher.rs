@@ -25,6 +25,9 @@ use zapdos_platform::macos::ports;
 /// La fila fija «Ajustes»: Enter la abre como ⌘, (`SETTINGS_ROW` en `keys.ts`).
 const SETTINGS_ROW: &str = "zapdos:ajustes";
 const SETTINGS_TITLE: &str = "Ajustes";
+/// La fila fija «Zapdos Notes»: abre la ventana de notas (`NOTES_ROW` en `keys.ts`).
+const NOTES_ROW: &str = "zapdos:notas";
+const NOTES_TITLE: &str = "Zapdos Notes";
 /// La fila fija «Crear comando»: abre el editor vacío (`CREATE_ROW` en `keys.ts`).
 const CREATE_ROW: &str = "zapdos:crear";
 const CREATE_TITLE: &str = "Crear comando";
@@ -199,6 +202,10 @@ fn pick_and_run(
         }
         return;
     }
+    if id == NOTES_ROW {
+        hide(app);
+        return super::notes::toggle(app);
+    }
     if id == IMPORT_ROW {
         hide(app);
         return super::import::run(app, None);
@@ -263,11 +270,13 @@ impl Picker {
     fn rows(&self, query: &str) -> Vec<Row> {
         let commands = &self.config.commands;
         // Las filas fijas, en este orden, tras los comandos.
+        let notes = self.config.notes.hotkey.as_deref().map(symbols);
         let fixed = [
+            (NOTES_ROW, NOTES_TITLE, notes),
             (CREATE_ROW, CREATE_TITLE, None),
             (IMPORT_ROW, IMPORT_TITLE, None),
             (EXPORT_ROW, EXPORT_TITLE, None),
-            (SETTINGS_ROW, SETTINGS_TITLE, Some("⌘,")),
+            (SETTINGS_ROW, SETTINGS_TITLE, Some("⌘,".to_string())),
         ];
         rank(commands, query, &self.recents)
             .into_iter()
@@ -290,7 +299,7 @@ impl Picker {
                     .map(|(id, title, hotkey)| Row {
                         id: id.into(),
                         title: title.into(),
-                        hotkey: hotkey.map(Into::into),
+                        hotkey,
                         provider: String::new(),
                         model: String::new(),
                         arguments: vec![],

@@ -287,6 +287,15 @@ pub unsafe fn float_over_fullscreen(ns_window: *mut std::ffi::c_void) {
     );
 }
 
+/// Muestra la ventana al frente de su nivel sin hacerla clave: el teclado sigue donde estaba.
+///
+/// # Safety
+/// `ns_window` debe ser un `NSWindow` vivo y la llamada debe hacerse en el hilo principal.
+pub unsafe fn order_front(ns_window: *mut std::ffi::c_void) {
+    use objc2_app_kit::NSWindow;
+    unsafe { &*ns_window.cast::<NSWindow>() }.orderFrontRegardless();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

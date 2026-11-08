@@ -24,6 +24,7 @@ mod app {
     mod export;
     mod import;
     mod launcher;
+    mod notes;
     mod recorder;
     mod settings;
     mod status_icon;
@@ -111,7 +112,18 @@ mod app {
                 recorder::hotkeys,
                 recorder::save_hotkey,
                 recorder::record,
-                recorder::open_keyboard_settings
+                recorder::open_keyboard_settings,
+                notes::notes_open,
+                notes::notes_create,
+                notes::notes_save,
+                notes::notes_list,
+                notes::notes_trash,
+                notes::notes_pin,
+                notes::notes_delete,
+                notes::notes_delete_all,
+                notes::notes_restore,
+                notes::notes_copy,
+                notes::notes_settings
             ])
             .setup(|app| {
                 app.set_activation_policy(tauri::ActivationPolicy::Accessory);
@@ -127,13 +139,15 @@ mod app {
                 // Clic fuera: se oculta sin cancelar; el resultado queda pendiente (ADR-0001).
                 let blurred = window.clone();
                 window.on_window_event(move |e| {
-                    if let WindowEvent::Focused(false) = e
-                        && blurred.is_visible().unwrap_or(false)
-                    {
-                        eprintln!("zapdos: ventana oculta al perder el foco");
-                        let _ = blurred.hide();
-                        // El grabador del editor no recibe siempre el blur del DOM.
-                        recorder::release(blurred.app_handle());
+                    if let WindowEvent::Focused(false) = e {
+                        if blurred.is_visible().unwrap_or(false) {
+                            eprintln!("zapdos: ventana oculta al perder el foco");
+                            let _ = blurred.hide();
+                            // El grabador del editor no recibe siempre el blur del DOM.
+                            recorder::release(blurred.app_handle());
+                        }
+                        // Ya no es la clave: Notes puede volver sin recibir el ⌘V del pegado.
+                        notes::unpark(blurred.app_handle());
                     }
                 });
                 status_icon::install(app.handle())?;
@@ -342,6 +356,15 @@ mod app {
     fn register_commands(app: &AppHandle, config: Arc<Config>) {
         GATE.reset();
         launcher::register(app, config.clone());
+        if let Some(hotkey) = &config.notes.hotkey {
+            match hotkey.parse::<Shortcut>() {
+                Ok(s) => match on_press(app, s, notes::toggle) {
+                    Ok(()) => eprintln!("zapdos: atajo {hotkey} → notes"),
+                    Err(e) => eprintln!("zapdos: no se pudo registrar `{hotkey}` de Notes: {e}"),
+                },
+                Err(e) => eprintln!("zapdos: atajo `{hotkey}` de Notes no válido: {e}"),
+            }
+        }
         for (i, command) in config.commands.iter().enumerate() {
             let Some(hotkey) = &command.hotkey else {
                 continue;
@@ -650,6 +673,7 @@ mod app {
             // Un panel a la vez: al ocultarse la main, AppKit daría la ventana clave a Ajustes
             // y el ⌘C o ⌘V simulado iría a Ajustes en vez de al destino.
             settings::hide_settings(window.app_handle());
+            notes::park(window.app_handle());
             place_in_upper_third(window);
         }
         let _ = window.show();

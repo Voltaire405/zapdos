@@ -72,3 +72,20 @@ test("--fg sobre la opción resaltada del acrílico cumple AA", () => {
 test("el contraste se mide de verdad: blanco sobre blanco no pasa", () => {
   assert.ok(contrast(white, white) < 1.01);
 });
+
+// Zapdos Notes: enlaces y sintaxis sobre el fondo del bloque de código (peor caso: escritorio
+// blanco); el texto normal de las notas ya es --fg sobre el panel.
+const code = over(parse(token("code-bg")), panel);
+for (const fg of ["link", "syn-keyword", "syn-string", "syn-number", "syn-comment", "syn-type", "syn-function", "syn-property", "muted"]) {
+  test(`--${fg} sobre un bloque de código de Notes cumple AA`, () => {
+    const c = contrast(parse(token(fg)), code);
+    assert.ok(c >= 4.5, `${c.toFixed(2)}:1`);
+  });
+}
+test("--fg sobre la selección y las coincidencias de Notes cumple AA", () => {
+  for (const bg of ["text-selection", "match-selected"]) {
+    // Sobre el panel (texto normal), que es más claro que el bloque de código.
+    const c = contrast(parse(token("fg")), over(parse(token(bg)), panel));
+    assert.ok(c >= 4.5, `${bg}: ${c.toFixed(2)}:1`);
+  }
+});

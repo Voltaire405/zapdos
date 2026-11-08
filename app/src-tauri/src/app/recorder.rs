@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 use tauri_plugin_opener::OpenerExt;
-use zapdos_core::config::{Config, ConfigHandle, set_hotkey};
+use zapdos_core::config::{Config, ConfigHandle, set_hotkey, set_notes_hotkey};
 
 /// El grabador tiene el foco: los atajos globales están desregistrados para que la
 /// combinación llegue al WebView (y la recarga no los vuelve a registrar).
@@ -21,6 +21,7 @@ static STARTED: AtomicBool = AtomicBool::new(false);
 /// Solo en depuración: JSON de `com.apple.symbolichotkeys` en vez del real (e2e).
 const SYMBOLIC_ENV: &str = "ZAPDOS_SYMBOLIC_HOTKEYS";
 const LAUNCHER: &str = "launcher";
+const NOTES: &str = "notes";
 
 pub fn recording() -> bool {
     RECORDING.load(Ordering::Relaxed)
@@ -55,18 +56,19 @@ pub struct Applied {
     message: String,
 }
 
-/// El launcher y cada comando, con su atajo actual.
+/// El launcher, Zapdos Notes y cada comando, con su atajo actual.
 fn entries(config: &Config) -> Vec<Entry> {
     let launcher = Entry::new(
         LAUNCHER.into(),
         "Launcher".into(),
         Some(config.launcher.effective_hotkey().to_string()),
     );
+    let notes = Entry::new(NOTES.into(), "Zapdos Notes".into(), config.notes.hotkey.clone());
     let commands = config
         .commands
         .iter()
         .map(|c| Entry::new(c.id.get_ref().clone(), c.title.clone(), c.hotkey.clone()));
-    std::iter::once(launcher).chain(commands).collect()
+    [launcher, notes].into_iter().chain(commands).collect()
 }
 
 /// Los atajos del sistema (Spotlight, fuente de entrada), leídos la primera vez y tras
@@ -119,8 +121,9 @@ pub fn apply(app: &AppHandle, target: &str, hotkey: &str) -> Applied {
     let Some(config) = current_config(app) else {
         return result("rejected", "No hay una configuración válida".into());
     };
-    let command = (target != LAUNCHER).then_some(target);
+    let command = (target != LAUNCHER && target != NOTES).then_some(target);
     let current = match command {
+        None if target == NOTES => config.notes.hotkey.clone(),
         None => Some(config.launcher.effective_hotkey().to_string()),
         Some(id) => match config.command(id) {
             Some(c) => c.hotkey.clone(),
@@ -137,7 +140,10 @@ pub fn apply(app: &AppHandle, target: &str, hotkey: &str) -> Applied {
     // ni vuelve a registrar. Los atajos se rearman ya sin el lock.
     let written = app
         .state::<ConfigHandle>()
-        .edit(|src| set_hotkey(src, command, hotkey));
+        .edit(|src| match target {
+            NOTES => set_notes_hotkey(src, hotkey),
+            _ => set_hotkey(src, command, hotkey),
+        });
     let config = match written {
         Ok(config) => config,
         Err(e) => return result("rejected", format!("No se pudo guardar commands.toml: {e}")),
