@@ -20,11 +20,14 @@ const usesStyle = (uses: string[]) => {
 /** Búsqueda de comandos. `onOpen` avisa a la raíz; `onLaunch` pasa a la vista de resultado,
  * `onChat` (Tab) al chat con `text` de borrador y `onEdit`, al editor de comandos (`null`: uno nuevo; `from`: una copia de ese comando). */
 export function Launcher({
+  active,
   onOpen,
   onLaunch,
   onChat,
   onEdit,
 }: {
+  /** El launcher es la vista visible: el foco debe estar siempre en uno de sus campos. */
+  active: boolean;
   onOpen: () => void;
   onLaunch: (review: boolean) => void;
   onChat: (text: string) => void;
@@ -38,6 +41,7 @@ export function Launcher({
   const radios = useRef<(HTMLInputElement | null)[]>([]);
   const menuInput = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
+  const root = useRef<HTMLElement>(null);
   // Solo el teclado arrastra la lista: con el ratón, la fila ya está a la vista.
   const follow = useRef(false);
 
@@ -52,17 +56,21 @@ export function Launcher({
   }, [onOpen]);
   // Tras el render: viniendo de la vista de resultado, el campo aún estaba oculto y no
   // podía recibir el foco. Tab y Enter mueven el foco entre la búsqueda y los argumentos.
+  const target = () =>
+    state.menu !== null
+      ? menuInput.current
+      : state.radio
+        ? radios.current[state.source]
+        : state.field === null
+          ? input.current
+          : fields.current[state.field];
+  const targetRef = useRef(target);
+  targetRef.current = target;
+  // `active`: al volver al launcher (Esc desde el editor o el chat) el foco seguía en la vista
+  // que se ocultó, o en `body`, y el teclado no llegaba a nada.
   useEffect(() => {
-    const target =
-      state.menu !== null
-        ? menuInput.current
-        : state.radio
-          ? radios.current[state.source]
-          : state.field === null
-            ? input.current
-            : fields.current[state.field];
-    target?.focus();
-  }, [opens, state.field, state.radio, state.source, state.menu !== null]);
+    if (active) target()?.focus();
+  }, [active, opens, state.field, state.radio, state.source, state.menu !== null]);
 
   // ↑/↓ llevan la fila resaltada a la vista; `scroll-padding` la deja fuera del degradado.
   useEffect(() => {
@@ -120,6 +128,24 @@ export function Launcher({
     }
   };
 
+  // Red de seguridad: si con el launcher visible el foco cae fuera de él (clic en un hueco, la
+  // ventana recupera el foco), la tecla lo devuelve al campo que toca y se atiende igual.
+  useEffect(() => {
+    if (!active) return;
+    const refocus = () => {
+      if (!root.current?.contains(document.activeElement)) targetRef.current()?.focus();
+    };
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (root.current?.contains(document.activeElement)) return;
+      targetRef.current()?.focus();
+      // Una letra ya entra en el campo recién enfocado; las teclas de control las lleva `keyDown`.
+      if (e.key.length > 1 || e.metaKey || e.ctrlKey) keyDownRef.current(e as unknown as KeyboardEvent);
+    };
+    window.addEventListener("focus", refocus);
+    window.addEventListener("keydown", onKey, true);
+    return () => (window.removeEventListener("focus", refocus), window.removeEventListener("keydown", onKey, true));
+  }, [active]);
+
   // Solo en depuración (e2e): `zapdos --launcher-key=<tecla>` entra por el mismo camino que el
   // teclado, porque las teclas de System Events no llegan al campo del panel.
   const keyDownRef = useRef(keyDown);
@@ -137,7 +163,8 @@ export function Launcher({
   const args = rows[state.selected]?.arguments ?? [];
   const sources = rows[state.selected]?.sources ?? [];
   return (
-    <main>
+    // Un clic en un hueco (sin campo ni botón) no quita el foco al campo.
+    <main ref={root} onMouseDown={(e) => !(e.target as HTMLElement).closest("input, button, label") && e.preventDefault()}>
       <div className="query">
         {/* El rayo de la app, en un solo color. */}
         <span className="app-icon" aria-hidden="true" />

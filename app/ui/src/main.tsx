@@ -60,7 +60,7 @@ function Root() {
   return (
     <>
       <div hidden={view !== "launcher"}>
-        <Launcher onOpen={onOpen} onLaunch={onLaunch} onChat={onChat} onEdit={onEdit} />
+        <Launcher active={view === "launcher"} onOpen={onOpen} onLaunch={onLaunch} onChat={onChat} onEdit={onEdit} />
       </div>
       {view === "editor" && <Editor key={editing.n} id={editing.id} from={editing.from} onBack={onBack} />}
       <div hidden={view !== "result"}>
