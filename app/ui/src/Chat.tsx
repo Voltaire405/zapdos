@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 // Sin HTML crudo: el resultado del LLM no puede inyectar marcado en un WebView con IPC.
 import Markdown from "react-markdown";
+import { Glyph } from "./Glyph";
 import { Popup } from "./Popup";
 import { EMPTY, configure, effortLabel, options, type ChatState, type Option, type PopupKind } from "./chatState";
 
@@ -227,7 +228,18 @@ export function Chat({ active, review, draft }: { active: boolean; review: boole
             value={value}
             onChange={(e) => setValue(e.target.value)}
           />
-          {hint && (
+          {/* Enviar es un botón dentro del campo; clic = Enter, por el mismo camino del teclado. */}
+          {hint === "Enviar" ? (
+            <button
+              type="button"
+              className="round chat-send"
+              aria-label="Enviar"
+              title="Enviar ↵"
+              onMouseDown={(e) => (e.preventDefault(), window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" })))}
+            >
+              <Glyph name="arrow-up" />
+            </button>
+          ) : hint && (
             <span className="chat-hint">
               {hint} <kbd>↵</kbd>
             </span>

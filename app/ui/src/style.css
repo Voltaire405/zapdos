@@ -17,6 +17,22 @@
   /* Dorado del rayo del logo. */
   --accent: #f4bc35;
   --selected: rgb(244 188 53 / 0.18);
+  /* Botones redondos del chat en alto relieve: cara con luz arriba, filo claro y sombra. */
+  --relief-top: rgb(255 255 255 / 0.16);
+  --relief-bottom: rgb(255 255 255 / 0.05);
+  --relief-edge: rgb(255 255 255 / 0.14);
+  --relief-shine: rgb(255 255 255 / 0.2);
+  --relief-shadow: rgb(0 0 0 / 0.35);
+  /* La cara del campo del chat en relieve: más tenue que la de los botones, para que el
+     placeholder (--muted) siga en AA sobre ella y el resplandor. */
+  --relief-face: rgb(255 255 255 / 0.03);
+  /* Borde del campo del chat al enfocarlo: el dorado, atenuado. */
+  --accent-soft: rgb(244 188 53 / 0.45);
+  /* Interior del campo del chat: un toque synthwave (rosa neón → violeta → cian) que entra desde
+     el 30 % del campo; tenue, y --fg y --muted siguen en AA (theme.test.ts). */
+  --synth-pink: rgb(255 42 109 / 0.1);
+  --synth-violet: rgb(140 40 220 / 0.1);
+  --synth-cyan: rgb(5 217 232 / 0.05);
   --error: #ff6961;
   /* Menús emergentes (acrílico claro) y su opción resaltada. */
   --acrylic: rgb(84 84 90 / 0.6);
@@ -869,31 +885,78 @@ pre {
   gap: 8px;
   padding: 8px 10px 10px;
 }
+/* Del alto del campo del chat, en alto relieve como los de Raycast. */
 .round {
-  width: 34px;
-  height: 34px;
+  width: 40px;
+  height: 40px;
   border-radius: 50%;
-  font-size: 17px;
-  background: var(--chip);
-  color: var(--muted);
+  font-size: 20px;
+  color: var(--fg);
+  background: linear-gradient(to bottom, var(--relief-top), var(--relief-bottom));
+  border: 1px solid var(--relief-edge);
+  box-shadow:
+    inset 0 1px 0 var(--relief-shine),
+    0 1px 2px var(--relief-shadow),
+    0 3px 8px var(--relief-shadow);
 }
 .round:hover:not(:disabled) {
-  color: var(--fg);
+  border-color: var(--relief-edge);
+  background: linear-gradient(to bottom, var(--relief-shine), var(--relief-top));
+}
+.round:active:not(:disabled) {
+  box-shadow: inset 0 1px 3px var(--relief-shadow);
 }
 .chat-input {
   flex: 1;
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 34px;
-  padding: 0 14px;
+  height: 40px;
+  padding: 0 16px;
   box-sizing: border-box;
-  border-radius: 17px;
-  background: var(--chip);
-  border: 1px solid var(--line);
+  border-radius: 20px;
+  font-size: 15px;
+  /* El mismo alto relieve que los botones redondos; el botón de enviar va dentro, a la derecha. */
+  padding-right: 4px;
+  background: linear-gradient(to bottom, var(--relief-face), transparent);
+  border: 1px solid var(--relief-edge);
+  box-shadow:
+    inset 0 1px 0 var(--relief-shine),
+    0 1px 2px var(--relief-shadow),
+    0 3px 8px var(--relief-shadow);
+  /* El resplandor de ::before queda dentro del campo, como luz tras el acrílico. */
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+/* Resplandor synthwave desenfocado que entra desde el 30 % del campo. */
+.chat-input::before {
+  content: "";
+  position: absolute;
+  inset: 0 -10px 0 30%;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(100deg, var(--synth-pink), var(--synth-violet) 50%, var(--synth-cyan));
+  filter: blur(10px);
+}
+/* La vista del chat, con el mismo resplandor: manchas de neón difusas tras el acrílico. */
+main.chat {
+  background:
+    radial-gradient(ellipse 45% 55% at 38% 0%, var(--synth-violet), transparent),
+    radial-gradient(ellipse 35% 45% at 18% 8%, var(--synth-pink), transparent),
+    radial-gradient(ellipse 40% 50% at 85% 100%, var(--synth-cyan), transparent);
+}
+.chat-input .chat-send {
+  width: 30px;
+  height: 30px;
+}
+.chat-send .glyph {
+  width: 18px;
+  height: 18px;
+  stroke-width: 2.2;
 }
 .chat-input:focus-within {
-  border-color: var(--accent);
+  border-color: var(--accent-soft);
 }
 .chat-input input {
   flex: 1;
