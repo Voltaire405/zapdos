@@ -15,11 +15,11 @@ export type Draft = {
 /** Un modelo del registro con los esfuerzos que admite. */
 export type ModelInfo = { id: string; name: string; efforts: string[] };
 
-/** El menú `{` del prompt; Argument pide antes un nombre. */
+/** El menú `{` del prompt; Argumento pide antes un nombre. */
 export const MARKERS = [
-  { label: "Selected Text", marker: "{selection}" },
-  { label: "Clipboard Text", marker: "{clipboard}" },
-  { label: "Argument", marker: null },
+  { label: "Selección", marker: "{selection}" },
+  { label: "Portapapeles", marker: "{clipboard}" },
+  { label: "Argumento", marker: null },
 ] as const;
 
 export const EFFORTS: Record<string, string> = { low: "Bajo", medium: "Medio", high: "Alto" };
