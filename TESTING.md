@@ -30,77 +30,55 @@ Comportamientos conocidos:
 
 ## Fase 1 — spike con un comando de `commands.toml` (ticket 06)
 
-El spike recibe la ruta de `commands.toml` y, opcionalmente, el id del comando (por defecto, el primero). Sin argumentos sigue en el modo de la Fase 0 (mayúsculas), que es el que usa `gate-fase0.sh`. Los proveedores con `requires_key = true` leen su key del llavero (ticket 07, ver abajo).
+El spike recibe la ruta de `commands.toml` y, opcionalmente, el id del comando (por defecto, el primero). Sin argumentos sigue en el modo de la Fase 0 (mayúsculas), que es el que usa `gate-fase0.sh`. Lee la key de Anthropic del llavero (ticket 07, ver abajo).
 
-Ejemplo para Ollama local (`ollama pull llama3.2`):
+Esquema de `commands.toml` (ADR-0003 y ADR-0004). Los modelos salen del registro de modelos (`claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`), todos servidos por Anthropic:
 
 ```toml
+default_model = "claude-haiku-5-5"   # opcional; sin él, Haiku 5.5
+
 [launcher]
 hotkey = "Alt+Space"
 
 [tray]
 visible = true
 
-[[provider]]
-id = "ollama"
-kind = "openai_compat"
-base_url = "http://localhost:11434/v1"
-requires_key = false
-
 [[command]]
 id = "corregir"
 title = "Corregir ortografía"
-input = ["selection", "clipboard"]   # {{input}} = la primera fuente no vacía
+model = "claude-sonnet-5-5"   # opcional; sin él, el modelo predeterminado
+effort = "low"                # opcional: low, medium o high; sin él no se envía
 output = "paste"
-provider = "ollama"
-model = "llama3.2"
-temperature = 0.2
-system = "Corrige la ortografía y la gramática. Responde solo con el texto corregido."
-prompt = "{{input}}"
+prompt = """Corrige la ortografía y la gramática. Responde solo con el texto corregido.
+
+{selection}"""
 ```
+
+El prompt usa marcadores: `{selection}` (la selección del destino), `{clipboard}` (el texto del clipboard) y `{argument}` (lo que se escribe en el launcher). Al ejecutar el comando por su atajo solo se lee lo que piden sus marcadores; si uno queda vacío, avisa («No hay texto seleccionado» / «El clipboard no tiene texto») y no se llama al proveedor. Un prompt sin marcadores se envía tal cual. La sintaxis v1 (`[[provider]]`, `input`, `provider`, `temperature`, `system`, `{{input}}`) da un error con su línea que dice qué cambiar. Nunca se envía `temperature`: los modelos del registro la rechazan.
 
 ```sh
 cargo build && codesign --force --sign "Zapdos Dev" target/debug/zapdos-spike
 target/debug/zapdos-spike commands.toml corregir
 ```
 
-Selecciona texto en TextEdit y pulsa ⌃⌥U: los deltas salen en la terminal y, al terminar, la respuesta reemplaza la selección y el clipboard se restaura. La línea del log añade `fuente=` y `llm_ms=`. Sin selección ni texto en el clipboard el resultado es `NoInput` y no se llama al LLM. Un error de configuración se informa con su línea y el spike sale con código 2.
+Selecciona texto en TextEdit y pulsa ⌃⌥U: los deltas salen en la terminal y, al terminar, la respuesta reemplaza la selección y el clipboard se restaura. La línea del log añade `marcadores=` y `llm_ms=`. Con un marcador vacío el resultado es `Empty(<marcador>)` y no se llama al LLM. Un error de configuración se informa con su línea y el spike sale con código 2.
 
-Verificación automática sin Ollama: `cargo test -p zapdos-core` incluye una Invocación de extremo a extremo contra un servidor OpenAI-compatible falso en `127.0.0.1` (fixtures SSE en `crates/zapdos-core/fixtures/`).
-
-Manual (requiere Ollama): la Invocación real en TextEdit.
+Verificación automática sin red: `cargo test -p zapdos-core` incluye una Invocación de extremo a extremo contra un servidor Anthropic falso en `127.0.0.1` (fixtures SSE en `crates/zapdos-core/fixtures/`), con y sin `effort`. El adapter compatible con OpenAI sigue en el código, sin uso (ADR-0004).
 
 ## Fase 1 — Anthropic y keys en el llavero (ticket 07)
 
-Las keys viven en el llavero de macOS como generic password, service `zapdos`, account `<provider.id>`:
+Las keys viven en el llavero de macOS como generic password, service `zapdos`, account `anthropic`:
 
 ```sh
 target/debug/zapdos-spike key anthropic   # pide la key sin eco y la guarda
 # equivalente: security add-generic-password -U -s zapdos -a anthropic -w
 ```
 
-Proveedor Anthropic en `commands.toml` (`base_url` incluye `/v1`, como en `openai_compat`):
-
-```toml
-[[provider]]
-id = "anthropic"
-kind = "anthropic"
-base_url = "https://api.anthropic.com/v1"
-
-[[command]]
-id = "corregir"
-title = "Corregir ortografía"
-provider = "anthropic"
-model = "claude-haiku-5-5"
-system = "Corrige la ortografía y la gramática. Responde solo con el texto corregido."
-prompt = "{{input}}"
-```
-
-Si el proveedor requiere key y no está en el llavero, el spike sale con código 2 y un mensaje que indica cómo guardarla, sin llamar a la red.
+Si la key no está en el llavero, el spike sale con código 2 y un mensaje que indica cómo guardarla, sin llamar a la red.
 
 La primera lectura de la key por un binario nuevo (cada `cargo build` lo cambia) abre el diálogo del llavero de macOS: pulsa «Permitir siempre». Mientras el diálogo esté abierto, la llamada queda bloqueada.
 
-Prueba real (manual, gasta tokens, nunca en CI): una petición corta a Anthropic (`claude-haiku-5-5`) y otra a OpenAI (`gpt-4o-mini`) a través de los adapters, con las keys del llavero:
+Prueba real (manual, gasta tokens, nunca en CI): una petición corta a Anthropic (`claude-haiku-5-5`, `effort = "low"`) a través del adapter, con la key del llavero:
 
 ```sh
 cargo test -p zapdos-core --test e2e_real -- --ignored
@@ -113,7 +91,7 @@ Fixtures: `crates/zapdos-core/fixtures/anthropic.sse` es un stream real grabado 
 Con el spike en modo comando (`target/debug/zapdos-spike commands.toml <id>`):
 
 - **Cancelar:** pulsa ⌃⌥U otra vez mientras salen los deltas. El log muestra `cancelando…` y `resultado=Cancelled`; no se pega nada y el clipboard queda como estaba. La Invocación corre en un hilo aparte para que el atajo siga llegando. El stream se corta al recibir el siguiente trozo (como mucho, el timeout de inactividad).
-- **Errores:** el resultado es `LlmFailed("…")` con un mensaje corto y el código: `key inválida (401)`, `rate limit (429)`, `proveedor caído (5xx)`, `tiempo agotado`, `sin conexión` u `HTTP <código>` en otro caso. Un evento de error dentro del stream muestra solo su `type` (`error del proveedor: api_error`). El cuerpo de la respuesta nunca llega al mensaje ni al log: el 401 de OpenAI repite parte de la key. Para ver `sin conexión`, para Ollama y pulsa ⌃⌥U.
+- **Errores:** el resultado es `LlmFailed("…")` con un mensaje corto y el código: `key inválida (401)`, `rate limit (429)`, `proveedor caído (5xx)`, `tiempo agotado`, `sin conexión` u `HTTP <código>` en otro caso. Un evento de error dentro del stream muestra solo su `type` (`error del proveedor: api_error`). El cuerpo de la respuesta nunca llega al mensaje ni al log: el 401 de OpenAI repite parte de la key. Para ver `sin conexión`, desconecta la red y pulsa ⌃⌥U.
 - **Post-proceso:** el resultado se pega sin espacios sobrantes. Con `strip_code_fence = true` en el comando, se quita un bloque ```` ``` ```` que envuelva toda la respuesta.
 
 Timeouts: 10 s de conexión y 60 s de inactividad del stream (`llm::Timeouts`, configurables en Ajustes y en `llm::connect`). En reqwest blocking, el `timeout` del cliente vale para cada lectura, así que actúa como timeout de inactividad, no total.
@@ -194,13 +172,13 @@ Caché de estrategia: cubierta con fakes (`cargo test -p zapdos-core estrategia`
 
 ## Fase 2 — Ajustes: keys, tiempos y permiso (ticket 13)
 
-Ajustes se abre con ⌘, en el launcher o con «Ajustes…» en el menú del icono. Secciones: permiso de Accesibilidad, proveedores (guardar y probar la key), atajos (ticket 14), `commands.toml` con «Abrir en editor» y tiempos (restauración del clipboard, timeout de conexión y de inactividad). Los tiempos se guardan en `settings.json`, junto a `commands.toml`, y se aplican desde la siguiente Invocación, sin reiniciar. «Probar» hace `GET {base_url}/models` con la key del llavero (no gasta tokens) y muestra el mismo error corto que una Invocación.
+Ajustes se abre con ⌘, en el launcher o con «Ajustes…» en el menú del icono. Secciones: permiso de Accesibilidad, proveedores (guardar y probar la key), atajos (ticket 14), `commands.toml` con «Abrir en editor» y tiempos (restauración del clipboard, timeout de conexión y de inactividad). Los tiempos se guardan en `settings.json`, junto a `commands.toml`, y se aplican desde la siguiente Invocación, sin reiniciar. «Probar» hace `GET /v1/models` de Anthropic con la key del llavero (no gasta tokens) y muestra el mismo error corto que una Invocación.
 
 El WebView manda la key para guardarla, pero solo recibe si existe (`has_key`), y saber si existe no lee el valor, así que no abre el diálogo del llavero.
 
 Lo comprueba `./scripts/e2e-icono.sh`, que funciona desde el shell del agente:
 
-- **Key:** guarda una key FALSA con `zapdos --settings=save_key:e2e-fake:<key>` y comprueba que queda en el llavero. Los payloads que pide el WebView (`ajustes payload=…` en el log de depuración) pasan de `has_key:false` a `has_key:true` y ni ellos ni los logs contienen la key. La entrada se borra al terminar.
+- **Key:** con `ZAPDOS_KEY_ACCOUNT=e2e-fake` (la key real nunca se lee ni se pisa) y `ZAPDOS_ANTHROPIC_URL` apuntando a un servidor local, guarda una key FALSA con `zapdos --settings=save_key:e2e-fake:<key>` y comprueba que queda en el llavero. Los payloads que pide el WebView (`ajustes payload=…` en el log de depuración) pasan de `has_key:false` a `has_key:true` y ni ellos ni los logs contienen la key. La entrada se borra al terminar.
 - **Probar:** la prueba contra un servidor local devuelve `key inválida (401)`, y el servidor recibió la key del llavero.
 - **Tiempos:** con un idle de 1 s guardado en caliente, la misma prueba da `tiempo agotado` en ~1 s.
 - **Permiso:** en depuración, `ZAPDOS_AX_FILE` sustituye a `AXIsProcessTrusted` (`1` concedido, `0` revocado). Con `0`, el icono pasa a `attention` en ≤ 5 s (sondeo cada 2 s), y al arrancar con `0` se abre Ajustes en la sección Permisos. El botón abre *Privacidad y seguridad → Accesibilidad*.
