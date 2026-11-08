@@ -17,7 +17,7 @@ use zapdos_core::config::{Config, Marker};
 use zapdos_core::in_flight::Ticket;
 use zapdos_core::invocation::{FOCUS_POLL, FOCUS_TIMEOUT};
 use zapdos_core::invocation::{Launch, Outcome};
-use zapdos_core::launcher::{Recents, RowState, rank, row_state, uses};
+use zapdos_core::launcher::{Recents, RowState, matches, rank, row_state, uses};
 use zapdos_platform::macos::ports;
 
 /// El launcher abierto: lo que necesita la búsqueda y el canal por el que llega la elección
@@ -34,6 +34,8 @@ struct Picker {
 #[derive(Clone, Serialize)]
 pub struct Row {
     id: String,
+    /// `command`, o una fila fija (`create`: «Crear comando»).
+    kind: &'static str,
     title: String,
     /// Atajo con los símbolos de macOS (`⌃⌥U`).
     hotkey: Option<String>,
@@ -113,6 +115,10 @@ fn pick_and_run(app: &AppHandle, config: Arc<Config>, ticket: Ticket, pressed: I
         choice: choice_tx,
     };
     let rows = picker.rows("");
+    if cfg!(debug_assertions) {
+        let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+        eprintln!("zapdos: launcher filas={}", ids.join(","));
+    }
     *app.state::<Picking>().0.lock().unwrap() = Some(picker);
     let _ = window.emit("launcher://open", rows);
     present(&window);
@@ -189,12 +195,24 @@ fn recents_path(app: &AppHandle) -> Option<PathBuf> {
 impl Picker {
     fn rows(&self, query: &str) -> Vec<Row> {
         let commands = &self.config.commands;
+        let fixed = (matches(CREATE, query)).then(|| Row {
+            id: "create".into(),
+            kind: "create",
+            title: CREATE.into(),
+            hotkey: None,
+            provider: String::new(),
+            model: String::new(),
+            state: RowState::Ready,
+            argument: false,
+            uses: String::new(),
+        });
         rank(commands, query, &self.recents)
             .into_iter()
             .map(|i| {
                 let c = &commands[i];
                 Row {
                     id: c.id.get_ref().clone(),
+                    kind: "command",
                     title: c.title.clone(),
                     hotkey: c.hotkey.as_deref().map(symbols),
                     provider: c.registry_model().provider.to_string(),
@@ -204,8 +222,27 @@ impl Picker {
                     uses: uses(c),
                 }
             })
+            .chain(fixed)
             .collect()
     }
+}
+
+/// La fila fija que abre el editor de comandos vacío.
+const CREATE: &str = "Crear comando";
+
+/// El editor de comandos ocupa la ventana: el launcher deja de elegir, sin ocultarla, para
+/// que la Invocación deje de estar en vuelo y los atajos de comando sigan funcionando.
+#[tauri::command]
+pub fn leave_launcher(state: tauri::State<Picking>) {
+    if let Some(p) = state.0.lock().unwrap().take() {
+        let _ = p.choice.send(None);
+    }
+}
+
+/// Vuelta del editor sin guardar: el launcher con la configuración vigente.
+#[tauri::command]
+pub fn open_launcher(app: AppHandle) {
+    open(&app);
 }
 
 #[tauri::command]

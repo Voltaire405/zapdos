@@ -1,10 +1,19 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { initial, onKey, typed, type Row, type State } from "./keys";
+import { COMMAND_ACTIONS, initial, onKey, typed, type Row, type State } from "./keys";
 
-/** Búsqueda de comandos. `onOpen` avisa a la raíz; `onLaunch` pasa a la vista de resultado. */
-export function Launcher({ onOpen, onLaunch }: { onOpen: () => void; onLaunch: (review: boolean) => void }) {
+/** Búsqueda de comandos. `onOpen` avisa a la raíz; `onLaunch` pasa a la vista de resultado y
+ * `onEdit`, al editor de comandos (`null`: uno nuevo). */
+export function Launcher({
+  onOpen,
+  onLaunch,
+  onEdit,
+}: {
+  onOpen: () => void;
+  onLaunch: (review: boolean) => void;
+  onEdit: (id: string | null) => void;
+}) {
   const [rows, setRows] = useState<Row[]>([]);
   const [state, setState] = useState<State>(initial);
   const [opens, setOpens] = useState(0);
@@ -41,6 +50,8 @@ export function Launcher({ onOpen, onLaunch }: { onOpen: () => void; onLaunch: (
       invoke("close_launcher");
     } else if (fx?.type === "settings") {
       invoke("open_settings");
+    } else if (fx?.type === "edit") {
+      onEdit(fx.id);
     }
   };
 
@@ -69,13 +80,24 @@ export function Launcher({ onOpen, onLaunch }: { onOpen: () => void; onLaunch: (
             <span className="icon">{r.title.charAt(0).toUpperCase()}</span>
             <span className="title">{r.title}</span>
             {r.hotkey && <kbd>{r.hotkey}</kbd>}
-            <span className="meta">
-              {r.provider}/{r.model}
-            </span>
+            {r.kind === "command" && (
+              <span className="meta">
+                {r.provider}/{r.model}
+              </span>
+            )}
           </li>
         ))}
       </ul>
-      <footer>↵ Ejecutar ⌘↵ Sin acción ⇥ Argumento ⌘, Ajustes Esc Cerrar</footer>
+      {state.menu !== null && (
+        <ul className="menu" role="listbox">
+          {COMMAND_ACTIONS.map((a, i) => (
+            <li key={a.id} role="option" aria-selected={i === state.menu}>
+              {a.label}
+            </li>
+          ))}
+        </ul>
+      )}
+      <footer>↵ Ejecutar ⌘↵ Sin acción ⇥ Argumento ⌘K Acciones ⌘, Ajustes Esc Cerrar</footer>
     </main>
   );
 }

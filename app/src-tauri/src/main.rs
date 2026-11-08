@@ -19,6 +19,7 @@ mod app {
         }};
     }
 
+    mod editor;
     mod launcher;
     mod recorder;
     mod settings;
@@ -80,6 +81,11 @@ mod app {
                 launcher::search,
                 launcher::launch,
                 launcher::close_launcher,
+                launcher::leave_launcher,
+                launcher::open_launcher,
+                editor::editor_state,
+                editor::save_command,
+                recorder::check_hotkey,
                 settings::open_settings,
                 settings::settings_state,
                 settings::save_key,
@@ -113,6 +119,8 @@ mod app {
                     {
                         eprintln!("zapdos: ventana oculta al perder el foco");
                         let _ = blurred.hide();
+                        // El grabador del editor no recibe siempre el blur del DOM.
+                        recorder::release(blurred.app_handle());
                     }
                 });
                 status_icon::install(app.handle())?;
@@ -133,6 +141,7 @@ mod app {
     /// - `--settings=<orden>` conduce Ajustes (ver `settings::debug`).
     /// - `--hotkey=<launcher|id>:<atajo>` guarda un atajo como el grabador.
     /// - `--launcher=<id|close>` elige esa fila del launcher abierto, o lo cierra (como Esc).
+    /// - `--editor=<new|id>:<json>` guarda un comando como ⌘Enter en el editor.
     fn debug_argv(app: &AppHandle, argv: &[String]) -> bool {
         if !cfg!(debug_assertions) {
             return false;
@@ -148,6 +157,8 @@ mod app {
         } else if let Some((target, hotkey)) = flag("--hotkey=").and_then(|h| h.split_once(':')) {
             let (app, target, hotkey) = (app.clone(), target.to_string(), hotkey.to_string());
             std::thread::spawn(move || recorder::apply(&app, &target, &hotkey));
+        } else if let Some(order) = flag("--editor=") {
+            editor::debug(app, order);
         } else if let Some(id) = flag("--launcher=") {
             match id {
                 "close" => launcher::close_launcher(app.clone(), app.state()),

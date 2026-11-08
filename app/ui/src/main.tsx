@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 // Sin HTML crudo: el resultado del LLM no puede inyectar marcado en un WebView con IPC.
 import Markdown from "react-markdown";
+import { Editor } from "./Editor";
 import { Launcher } from "./Launcher";
 import { Settings } from "./Settings";
 import "./style.css";
@@ -121,9 +122,11 @@ function ResultView({ active, review }: { active: boolean; review: boolean }) {
   );
 }
 
-/// Una ventana, dos vistas: el launcher y la vista de resultado.
+/// Una ventana, tres vistas: el launcher, el editor de comandos y la vista de resultado.
 function Root() {
-  const [view, setView] = useState<"launcher" | "result">("result");
+  const [view, setView] = useState<"launcher" | "editor" | "result">("result");
+  // El comando del editor (`null`: nuevo) y cuántas veces se abrió, para montarlo de cero.
+  const [editing, setEditing] = useState<{ id: string | null; n: number }>({ id: null, n: 0 });
   const [review, setReview] = useState(false);
   const launched = useRef(false);
   const onOpen = useCallback(() => setView("launcher"), []);
@@ -140,6 +143,16 @@ function Root() {
   useEffect(() => {
     if (view === "result") (document.activeElement as HTMLElement | null)?.blur();
   }, [view]);
+  // El launcher deja de elegir; guardar o volver lo reabren con la configuración nueva.
+  const onEdit = useCallback((id: string | null) => {
+    invoke("leave_launcher");
+    setEditing((e) => ({ id, n: e.n + 1 }));
+    setView("editor");
+  }, []);
+  const onBack = useCallback(() => {
+    setView("launcher");
+    invoke("open_launcher");
+  }, []);
   const onLaunch = useCallback((r: boolean) => {
     launched.current = true;
     setReview(r);
@@ -148,8 +161,9 @@ function Root() {
   return (
     <>
       <div hidden={view !== "launcher"}>
-        <Launcher onOpen={onOpen} onLaunch={onLaunch} />
+        <Launcher onOpen={onOpen} onLaunch={onLaunch} onEdit={onEdit} />
       </div>
+      {view === "editor" && <Editor key={editing.n} id={editing.id} onBack={onBack} />}
       <div hidden={view !== "result"}>
         <ResultView active={view === "result"} review={view === "result" && review} />
       </div>
