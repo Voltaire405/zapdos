@@ -1,0 +1,278 @@
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { Recorder } from "./HotkeyRecorder";
+import {
+  EFFORTS,
+  MARKERS,
+  argumentMarker,
+  effortsOf,
+  insert,
+  missing,
+  withModel,
+  type Draft,
+  type ModelInfo,
+} from "./draft";
+
+/** Lo que envía Rust (`editor::View`). */
+type View = { draft: Draft; hotkey_label: string | null; models: ModelInfo[]; default_model: ModelInfo };
+type Applied = { status: string; message: string };
+/** El menú `{` del prompt: `typed` si lo abrió la tecla (Esc deja la llave escrita). */
+type MarkerMenu = { index: number; start: number; end: number; typed: boolean; naming: string | null };
+
+/** Opciones en botones y no `<select>`: el desplegable nativo podría quitarle el foco al panel. */
+function Choice<T>({ options, value, onChange }: { options: [T, string][]; value: T; onChange: (v: T) => void }) {
+  return (
+    <div className="choice" role="radiogroup">
+      {options.map(([v, label]) => (
+        <button key={label} type="button" role="radio" aria-checked={v === value} onClick={() => onChange(v)}>
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Editor de comandos: `id` null crea uno nuevo (`from`: una copia de ese comando). ⌘Enter
+ * guarda (Rust vuelve al launcher); Esc o ← vuelven, con confirmación si hay cambios. */
+export function Editor({ id, from, onBack }: { id: string | null; from?: string; onBack: () => void }) {
+  const [view, setView] = useState<View>();
+  const [draft, setDraft] = useState<Draft>();
+  const [label, setLabel] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const [hotkeyMsg, setHotkeyMsg] = useState("");
+  const [tried, setTried] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const [menu, setMenu] = useState<MarkerMenu | null>(null);
+  const prompt = useRef<HTMLTextAreaElement>(null);
+  const title = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    invoke<View>("editor_state", { id, from })
+      .then((v) => (setView(v), setDraft(v.draft), setLabel(v.hotkey_label)))
+      .catch((e) => setError(String(e)));
+  }, [id, from]);
+  useEffect(() => title.current?.focus(), [view]);
+  // Con cambios sin guardar, Rust ignora los atajos de comando: no descartan el borrador.
+  const dirty = !!view && JSON.stringify(draft) !== JSON.stringify(view.draft);
+  useEffect(() => void invoke("editor_dirty", { dirty }), [dirty]);
+  // Solo en depuración (e2e): `--editor-key=<tecla>` y `--editor-set=<json>` entran como
+  // el teclado y los campos, porque System Events no escribe en el panel.
+  const keyDownRef = useRef<(e: KeyboardEvent) => void>(() => {});
+  useEffect(() => {
+    if (!import.meta.env.DEV && import.meta.env.TAURI_ENV_DEBUG !== "true") return;
+    const unlisten = [
+      listen<string>("debug://editor-key", ({ payload }) => {
+        const meta = payload.startsWith("Meta+");
+        const key = meta ? payload.slice(5) : payload;
+        keyDownRef.current({ key, metaKey: meta, ctrlKey: false, defaultPrevented: false, preventDefault: () => {} } as KeyboardEvent);
+      }),
+      listen<string>("debug://editor-set", ({ payload }) => setDraft((d) => d && { ...d, ...JSON.parse(payload) })),
+    ];
+    return () => unlisten.forEach((p) => p.then((f) => f()));
+  }, []);
+
+  if (!view || !draft) return <main className="editor">{error && <p className="error">{error}</p>}</main>;
+
+  const set = (patch: Partial<Draft>) => setDraft({ ...draft, ...patch });
+  const invalid = tried ? missing(draft) : [];
+  const back = () => (dirty ? setConfirm(true) : onBack());
+
+  const save = async () => {
+    setTried(true);
+    if (missing(draft).length) return;
+    try {
+      await invoke("save_command", { id, from, draft });
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+
+  const openMenu = (typed: boolean) => {
+    const t = prompt.current!;
+    setMenu({ index: 0, start: t.selectionStart, end: t.selectionEnd, typed, naming: null });
+  };
+  const closeMenu = (m: MarkerMenu, snippet: string | null) => {
+    setMenu(null);
+    const text = snippet ?? (m.typed ? "{" : "");
+    const r = insert(draft.prompt, m.start, m.end, text);
+    set({ prompt: r.text });
+    requestAnimationFrame(() => (prompt.current?.focus(), prompt.current?.setSelectionRange(r.caret, r.caret)));
+  };
+  const choose = (m: MarkerMenu, index: number) => {
+    const marker = MARKERS[index].marker;
+    if (marker) closeMenu(m, marker);
+    else setMenu({ ...m, index, naming: "" });
+  };
+
+  const promptKey = (e: KeyboardEvent) => {
+    if (menu && menu.naming === null) {
+      const n = MARKERS.length;
+      if (e.key === "ArrowDown") setMenu({ ...menu, index: (menu.index + 1) % n });
+      else if (e.key === "ArrowUp") setMenu({ ...menu, index: (menu.index + n - 1) % n });
+      else if (e.key === "Enter" && !e.metaKey) choose(menu, menu.index);
+      else if (e.key === "Escape") closeMenu(menu, null);
+      else return;
+      e.preventDefault();
+    } else if (e.key === "{" && !e.metaKey && !e.ctrlKey) {
+      e.preventDefault();
+      openMenu(true);
+    }
+  };
+  const nameKey = (e: KeyboardEvent) => {
+    if (!menu || menu.naming === null) return;
+    if (e.key === "Enter" && !e.metaKey) {
+      e.preventDefault();
+      const marker = argumentMarker(menu.naming);
+      if (marker) closeMenu(menu, marker);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      closeMenu(menu, null);
+    }
+  };
+
+  const keyDown = (e: KeyboardEvent) => {
+    if (e.defaultPrevented) return;
+    if (confirm) {
+      if (e.key === "Escape") (e.preventDefault(), setConfirm(false));
+      return;
+    }
+    if (e.key === "Enter" && e.metaKey) {
+      e.preventDefault();
+      save();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      if (menu) closeMenu(menu, null);
+      else back();
+    }
+  };
+  keyDownRef.current = keyDown;
+
+  const onHotkey = async (hotkey: string) => {
+    const r = await invoke<Applied>("check_hotkey", { target: id ?? "", hotkey });
+    if (r.status === "ok") {
+      setDraft((d) => d && { ...d, hotkey });
+      setLabel(r.message);
+      setHotkeyMsg("");
+    } else setHotkeyMsg(r.message);
+  };
+
+  const efforts = effortsOf(draft.model, view.models, view.default_model.id);
+  return (
+    <main className="editor" onKeyDown={keyDown}>
+      <header>
+        <button type="button" className="back" aria-label="Volver al launcher" onClick={back}>
+          ←
+        </button>{" "}
+        {id ? "Editar comando" : from ? "Duplicar comando" : "Crear comando"}
+      </header>
+      <section className="form">
+        <label>
+          Nombre
+          <input
+            ref={title}
+            className={invalid.includes("title") ? "invalid" : ""}
+            value={draft.title}
+            spellCheck={false}
+            onChange={(e) => set({ title: e.target.value })}
+          />
+        </label>
+        <label className="prompt">
+          <span>
+            Prompt{" "}
+            <button type="button" title="Insertar marcador" onClick={() => openMenu(false)}>
+              {"{ }"}
+            </button>
+          </span>
+          <textarea
+            ref={prompt}
+            className={invalid.includes("prompt") ? "invalid" : ""}
+            rows={5}
+            value={draft.prompt}
+            onChange={(e) => set({ prompt: e.target.value })}
+            onKeyDown={promptKey}
+          />
+        </label>
+        {menu && (
+          <ul className="menu markers" role="listbox">
+            {MARKERS.map((m, i) => (
+              <li key={m.label} role="option" aria-selected={i === menu.index} onMouseDown={(e) => (e.preventDefault(), choose(menu, i))}>
+                {m.label}
+              </li>
+            ))}
+            {menu.naming !== null && (
+              <li>
+                <input
+                  autoFocus
+                  placeholder="Nombre del argumento"
+                  value={menu.naming}
+                  onChange={(e) => setMenu({ ...menu, naming: e.target.value })}
+                  onKeyDown={nameKey}
+                />
+              </li>
+            )}
+          </ul>
+        )}
+        <div className="field">
+          Modelo
+          <Choice
+            options={[
+              [null, `Predeterminado (${view.default_model.name})`] as [string | null, string],
+              ...view.models.map((m) => [m.id, m.name] as [string | null, string]),
+            ]}
+            value={draft.model}
+            onChange={(model) => setDraft(withModel(draft, model, view.models, view.default_model.id))}
+          />
+        </div>
+        <div className="field">
+          Esfuerzo
+          <Choice
+            options={[
+              [null, "Predeterminado"] as [string | null, string],
+              ...efforts.map((e) => [e, EFFORTS[e] ?? e] as [string | null, string]),
+            ]}
+            value={draft.effort}
+            onChange={(effort) => set({ effort })}
+          />
+        </div>
+        <div className="field">
+          Acción primaria
+          <Choice
+            options={[
+              ["paste", "Pegar"],
+              ["copy", "Copiar"],
+            ] as [Draft["output"], string][]}
+            value={draft.output}
+            onChange={(output) => set({ output })}
+          />
+        </div>
+        <div className="field">
+          Atajo
+          <span>
+            <Recorder label={label} onHotkey={onHotkey} />{" "}
+            {draft.hotkey && (
+              <button type="button" onClick={() => (set({ hotkey: null }), setLabel(null))}>
+                Quitar
+              </button>
+            )}
+          </span>
+        </div>
+        {hotkeyMsg && <p className="error">{hotkeyMsg}</p>}
+        {invalid.length > 0 && <p className="error">Falta el nombre o el prompt.</p>}
+        {error && <p className="error">{error}</p>}
+      </section>
+      {confirm && (
+        <div className="confirm" role="alertdialog">
+          <p>¿Descartar los cambios sin guardar?</p>
+          <button type="button" autoFocus onClick={onBack}>
+            Descartar
+          </button>{" "}
+          <button type="button" onClick={() => setConfirm(false)}>
+            Seguir editando
+          </button>
+        </div>
+      )}
+      <footer>⌘↵ Guardar   {"{"} Marcador   Esc Volver</footer>
+    </main>
+  );
+}

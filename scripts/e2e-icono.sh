@@ -4,8 +4,10 @@
 # en depuración; la segunda instancia lo reenvía a la primera). Cada cambio del icono deja en
 # el log una línea `icono estado=… visible=… tooltip=«…» menu=…` que es lo que se comprueba.
 #
-# Ajustes (ticket 13): `zapdos --settings=<orden>` guarda una key FALSA (account e2e-fake,
-# se borra al salir), la prueba contra un servidor local y simula revocar el permiso.
+# Ajustes (tickets 13 y 04): `zapdos --settings=<orden>` guarda keys FALSAS (account e2e-fake
+# por ZAPDOS_KEY_ACCOUNT, se borra al salir) que se comprueban contra un servidor local
+# (ZAPDOS_ANTHROPIC_URL), cambia el modelo predeterminado y simula revocar el permiso. La key
+# real nunca se lee ni se pisa y nunca se llama a la API real.
 #
 # Uso: ./scripts/e2e-icono.sh        (SKIP_BUILD=1 reutiliza el .app ya compilado)
 set -euo pipefail
@@ -26,13 +28,14 @@ system_hotkeys() { # spotlight(0|1) fuente_de_entrada(true|false)
 }
 system_hotkeys 0 false
 
-# Un servidor que acepta y no responde: el stream queda en vuelo hasta cerrarlo.
-STALL_PORT=8799
+# La API de Anthropic simulada en local: primero un servidor que acepta y no responde (el
+# stream queda en vuelo hasta cerrarlo) y después el servidor falso de Ajustes.
 FAKE_PORT=8798
 # Permiso de Accesibilidad simulado (solo depuración): «1» concedido, «0» revocado.
 AX="$PWD/$OUT/ax"; echo 1 > "$AX"
 KEYS="$PWD/$OUT/keys"
-launch() { open --env "ZAPDOS_CONFIG=$TOML" --env "ZAPDOS_TEST_KEYS_DIR=$KEYS" --env "ZAPDOS_AX_FILE=$AX" --env "ZAPDOS_SYMBOLIC_HOTKEYS=$SYM" --stdout "$LOG" --stderr "$LOG" "$APP"; }
+FAKE_ACCOUNT=e2e-fake
+launch() { open --env "ZAPDOS_CONFIG=$TOML" --env "ZAPDOS_TEST_KEYS_DIR=$KEYS" --env "ZAPDOS_KEY_ACCOUNT=$FAKE_ACCOUNT" --env "ZAPDOS_ANTHROPIC_URL=http://127.0.0.1:$FAKE_PORT/v1" --env "ZAPDOS_AX_FILE=$AX" --env "ZAPDOS_SYMBOLIC_HOTKEYS=$SYM" --stdout "$LOG" --stderr "$LOG" "$APP"; }
 valid() { # visible
   cat > "$TOML" <<EOF
 [launcher]
@@ -41,31 +44,11 @@ hotkey = "Alt+Space"
 [tray]
 visible = $1
 
-[[provider]]
-id = "local"
-kind = "openai_compat"
-base_url = "http://127.0.0.1:$STALL_PORT/v1"
-requires_key = false
-
-# Ajustes (ticket 13): key FALSA guardada por la app y probada contra un servidor local.
-[[provider]]
-id = "e2e-fake"
-kind = "anthropic"
-base_url = "http://127.0.0.1:$FAKE_PORT/v1"
-
-[[provider]]
-id = "e2e-sec"
-kind = "anthropic"
-base_url = "http://127.0.0.1:$FAKE_PORT/v1"
-
 [[command]]
 id = "mayus"
 title = "Mayúsculas"
 hotkey = "Ctrl+Alt+U"
-input = ["selection", "clipboard"]
-provider = "local"
-model = "x"
-prompt = "{{input}}"
+prompt = "{clipboard}"
 EOF
 }
 broken() { printf '[launcher]\nhotkey = "Alt+Space"\nvisible = sí\n' > "$TOML"; }   # línea 3
@@ -105,11 +88,9 @@ row "Un dibujo por estado" "$([[ $n == 4 ]] && echo ✅ || echo ❌)" "$n dibujo
 
 say "Arranque"
 stop_spike; stop_app; : > "$LOG"
-FAKE_ACCOUNT=e2e-fake
-SEC_ACCOUNT=e2e-sec
-forget_key() { local a; for a in "$FAKE_ACCOUNT" "$SEC_ACCOUNT"; do security delete-generic-password -s zapdos -a "$a" >/dev/null 2>&1 || true; done; }
-cleanup() { stop_app; forget_test_keys "$KEYS"; forget_key; [[ -n "${fake:-}" ]] && kill "$fake" 2>/dev/null; rm -f "$OUT/settings.json"; }
-forget_key; rm -f "$OUT/settings.json"; make_test_keys "$KEYS"
+forget_key() { security delete-generic-password -s zapdos -a "$FAKE_ACCOUNT" >/dev/null 2>&1 || true; }
+cleanup() { stop_app; rm -rf "$KEYS"; forget_key; [[ -n "${fake:-}" ]] && kill "$fake" 2>/dev/null; rm -f "$OUT/settings.json"; }
+forget_key; rm -f "$OUT/settings.json"; rm -rf "$KEYS"; (umask 077; mkdir -p "$KEYS")
 trap cleanup EXIT
 valid true
 t0=$(perl -MTime::HiRes=time -e 'printf "%d", time*1000')
@@ -152,11 +133,16 @@ valid true; click reload
 say "Comando desde el menú (entrada del clipboard; el proveedor no responde)"
 clip_saved=$(pbpaste 2>/dev/null || true)
 printf 'hola' | pbcopy
-nc -l "$STALL_PORT" >/dev/null 2>&1 & stall=$!
-sleep 0.3
+# Key FALSA de prueba para la Invocación; se quita antes de Ajustes.
+(umask 077; echo "sk-ant-e2e-stall" > "$KEYS/$FAKE_ACCOUNT")
+nc -l "$FAKE_PORT" >/dev/null 2>&1 & stall=$!
+# Sin conectar: el servidor acepta una sola conexión.
+listening() { lsof -nP -iTCP:"$FAKE_PORT" -sTCP:LISTEN >/dev/null 2>&1; }
+wait_until 2 listening || true
 expect "Running" recent:mayus 'Cancelar: Mayúsculas'
 click cancel
 kill "$stall" 2>/dev/null || true; wait "$stall" 2>/dev/null || true
+rm -f "$KEYS/$FAKE_ACCOUNT"
 printf '%s' "$clip_saved" | pbcopy
 for ((i = 0; i < 100; i++)); do [[ "$(last_icono)" == *estado=idle* ]] && break; sleep 0.1; done
 line=$(last_icono)
@@ -181,15 +167,18 @@ wait_log() { # desde, patrón, décimas
   printf '%s' "$line"
 }
 lines() { wc -l < "$LOG" | tr -d ' '; }
-# Servidor falso: tarda 2 s y responde 401; apunta la x-api-key recibida.
+# Servidor falso de GET /v1/models: 401 si la key lleva «BAD», 200 si no; tarda 2 s si lleva
+# «SLOW». Apunta la x-api-key recibida.
 cat > "$OUT/fake.py" <<'PY'
 import http.server, sys, time
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        open(sys.argv[2], "w").write(self.headers.get("x-api-key", ""))
-        time.sleep(2)
+        key = self.headers.get("x-api-key", "")
+        open(sys.argv[2], "w").write(key)
+        if "SLOW" in key:
+            time.sleep(2)
         try:
-            self.send_response(401); self.end_headers(); self.wfile.write(b'{"error":"x"}')
+            self.send_response(401 if "BAD" in key else 200); self.end_headers(); self.wfile.write(b'{"error":"' + key.encode() + b'"}')
         except OSError:
             pass
     def log_message(self, *a): pass
@@ -197,33 +186,97 @@ http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_foreve
 PY
 python3 "$OUT/fake.py" "$FAKE_PORT" "$OUT/received-key" & fake=$!
 FAKE="sk-ant-e2e-FAKE-$RANDOM$RANDOM"
-# Una key guardada con `security` (como las reales): saber que existe no debe abrir el
-# diálogo del llavero ni bloquear Ajustes.
-security add-generic-password -U -s zapdos -a "$SEC_ACCOUNT" -w "FAKE-sec-$RANDOM" >/dev/null
+in_keychain() { security find-generic-password -s zapdos -a "$FAKE_ACCOUNT" >/dev/null 2>&1 && echo sí || echo no; }
+# Guarda `key` como el botón Guardar y espera su línea `guardar key …`.
+save() { # key
+  local n; n=$(lines); settings "save_key:$1"
+  wait_log "$n" "guardar key $FAKE_ACCOUNT:" 100
+}
 
 n=$(lines); click settings
 line=$(wait_log "$n" 'ajustes payload=' 100)
-[[ "$line" == *'"id":"e2e-fake"'*'"has_key":false'* ]] && row "Ajustes… desde el menú" "✅" "sin key: has_key=false" || row "Ajustes… desde el menú" "❌" "${line:-sin payload}"
-[[ "$line" == *'"id":"e2e-sec"'*'"has_key":true'* ]] && row "Key de \`security\` sin diálogo" "✅" "has_key=true" || row "Key de \`security\` sin diálogo" "❌" "${line:-sin payload}"
-n=$(lines); settings "save_key:$FAKE_ACCOUNT:$FAKE"
-line=$(wait_log "$n" "key guardada para $FAKE_ACCOUNT")
-security find-generic-password -s zapdos -a "$FAKE_ACCOUNT" >/dev/null 2>&1 && in_kc=sí || in_kc=no
-row "Key en el llavero" "$([[ -n "$line" && $in_kc == sí ]] && echo ✅ || echo ❌)" "service zapdos, account $FAKE_ACCOUNT: $in_kc"
-n=$(lines); settings open:proveedores
+[[ "$line" == *'"account":"e2e-fake","has_key":false'* ]] && row "Ajustes… desde el menú" "✅" "sin key: has_key=false" || row "Ajustes… desde el menú" "❌" "${line:-sin payload}"
+# Una key guardada con `security` (como las reales): saber que existe no debe abrir el
+# diálogo del llavero ni bloquear Ajustes. Se borra antes de que la app guarde la suya.
+security add-generic-password -U -s zapdos -a "$FAKE_ACCOUNT" -w "FAKE-sec-$RANDOM" >/dev/null
+n=$(lines); settings open:ia
 line=$(wait_log "$n" 'ajustes payload=' 50)
-[[ "$line" == *'"id":"e2e-fake"'*'"has_key":true'* ]] && row "El WebView sabe que hay key" "✅" "has_key=true" || row "El WebView sabe que hay key" "❌" "${line:-sin payload}"
-n=$(lines); settings "test_key:$FAKE_ACCOUNT"
-line=$(wait_log "$n" "probar $FAKE_ACCOUNT:" 100)
-[[ "$line" == *"key inválida (401)"* && "$(cat "$OUT/received-key" 2>/dev/null)" == "$FAKE" ]] \
-  && row "Probar: error mapeado" "✅" "${line#zapdos: } con la key del llavero" || row "Probar: error mapeado" "❌" "${line:-sin respuesta}"
-n=$(lines); settings "timings:300:10:1"; t0=$(perl -MTime::HiRes=time -e 'printf "%d", time*1000')
-settings "test_key:$FAKE_ACCOUNT"
-line=$(wait_log "$n" "probar $FAKE_ACCOUNT:" 50)
+[[ "$line" == *'"account":"e2e-fake","has_key":true'* ]] && row "Key de \`security\` sin diálogo" "✅" "has_key=true" || row "Key de \`security\` sin diálogo" "❌" "${line:-sin payload}"
+forget_key
+line=$(save "$FAKE-BAD")
+[[ "$line" == *"Key inválida (401)"* && "$(cat "$OUT/received-key" 2>/dev/null)" == "$FAKE-BAD" && $(in_keychain) == no ]] \
+  && row "Key inválida: no se guarda" "✅" "${line#zapdos: }" || row "Key inválida: no se guarda" "❌" "${line:-sin respuesta}; llavero: $(in_keychain)"
+line=$(save "$FAKE")
+[[ "$line" == *"Key válida"* && $(in_keychain) == sí ]] \
+  && row "Key válida: al llavero" "✅" "service zapdos, account $FAKE_ACCOUNT" || row "Key válida: al llavero" "❌" "${line:-sin respuesta}; llavero: $(in_keychain)"
+n=$(lines); settings open:ia
+line=$(wait_log "$n" 'ajustes payload=' 50)
+[[ "$line" == *'"has_key":true'* ]] && row "El WebView sabe que hay key" "✅" "has_key=true" || row "El WebView sabe que hay key" "❌" "${line:-sin payload}"
+settings "timings:300:10:1"; t0=$(perl -MTime::HiRes=time -e 'printf "%d", time*1000')
+line=$(save "$FAKE-SLOW")
 ms=$(( $(perl -MTime::HiRes=time -e 'printf "%d", time*1000') - t0 ))
-[[ "$line" == *"tiempo agotado"* ]] && row "Timeout editado sin reiniciar" "✅" "idle 1 s → tiempo agotado en ${ms} ms" || row "Timeout editado sin reiniciar" "❌" "${line:-sin respuesta}"
+[[ "$line" == *"No se pudo comprobar (tiempo agotado)"* ]] && row "Timeout editado sin reiniciar" "✅" "idle 1 s → sin comprobar en ${ms} ms" || row "Timeout editado sin reiniciar" "❌" "${line:-sin respuesta}"
 settings "timings:300:10:60"
-leaks=$(cat "$LOG" ~/Library/Logs/com.voltaire405.zapdos/zapdos.log 2>/dev/null | grep -c -F -- "$FAKE" || true)
-row "La key nunca sale" "$( ((leaks == 0)) && echo ✅ || echo ❌)" "$leaks apariciones en payloads al WebView y logs"
+kill "$fake" 2>/dev/null; wait "$fake" 2>/dev/null || true; fake=""
+line=$(save "$FAKE-OFF")
+[[ "$line" == *"No se pudo comprobar (sin red)"* && $(in_keychain) == sí ]] \
+  && row "Sin red: se guarda igual" "✅" "${line#zapdos: }" || row "Sin red: se guarda igual" "❌" "${line:-sin respuesta}; llavero: $(in_keychain)"
+n=$(lines); settings delete_key
+line=$(wait_log "$n" "key borrada de $FAKE_ACCOUNT")
+pay=""; [[ -n "$line" ]] && { n=$(lines); settings open:ia; pay=$(wait_log "$n" '"has_key":false' 50); }
+[[ -n "$pay" && $(in_keychain) == no ]] && row "Borrar la key" "✅" "fuera del llavero; has_key=false" || row "Borrar la key" "❌" "${line:-sin respuesta}; llavero: $(in_keychain)"
+
+say "Comando sin key: aviso y Enter abre Ajustes en IA"
+printf 'hola' | pbcopy
+settings close
+osa 'tell application "Finder" to activate' >/dev/null; wait_front com.apple.finder 5 || true
+n=$(lines); click recent:mayus
+line=$(wait_log "$n" 'resultado=LlmFailed("Configura tu key de Anthropic")' 50)
+key_line=$(wait_log "$n" 'ventana key=true' 30)
+[[ -n "$line" && -n "$key_line" ]] && row "Sin key: aviso en la vista" "✅" "Configura tu key de Anthropic" || row "Sin key: aviso en la vista" "❌" "${line:-$(tail -2 "$LOG" | tr '\n' ' ')}"
+n=$(lines); key 36
+line=$(wait_log "$n" 'ajustes abiertos sección=ia' 50)
+row "Enter abre Ajustes en IA" "$([[ -n "$line" ]] && echo ✅ || echo ❌)" "${line:-$(tail -1 "$LOG")}"
+printf '%s' "$clip_saved" | pbcopy
+
+say "IA: modelo predeterminado"
+loads=$(count 'configuración cargada')
+sed -i '' '1s/^/default_model = "claude-haiku-5-5"  # mío\n/' "$TOML"
+click reload; wait_count 'configuración cargada' $((loads + 1)) 5 || true
+before=$(cat "$TOML")
+n=$(lines); settings default_model:claude-opus-5-5
+line=$(wait_log "$n" 'modelo predeterminado claude-opus-5-5')
+[[ -n "$line" && "$(cat "$TOML")" == "${before/claude-haiku-5-5/claude-opus-5-5}" ]] \
+  && row "Modelo: solo cambia el valor" "✅" 'default_model = "claude-opus-5-5"  # mío' || row "Modelo: solo cambia el valor" "❌" "$(diff <(printf '%s' "$before") "$TOML" | tr '\n' ' ')"
+n=$(lines); settings open:ia
+pay=$(wait_log "$n" '"default_model":"claude-opus-5-5"' 50)
+row "Ajustes muestra el modelo" "$([[ -n "$pay" ]] && echo ✅ || echo ❌)" "${pay:+default_model=claude-opus-5-5}"
+sha=$(shasum "$TOML"); n=$(lines); settings default_model:gpt-4o-mini
+line=$(wait_log "$n" 'no está en el registro')
+[[ -n "$line" && "$(shasum "$TOML")" == "$sha" ]] && row "Modelo fuera del registro" "✅" "rechazado sin escribir" || row "Modelo fuera del registro" "❌" "${line:-sin error}"
+leaks=$(cat "$LOG" ~/Library/Logs/com.voltaire405.zapdos/zapdos.log "$TOML" "$OUT/settings.json" 2>/dev/null | grep -c -F -- "$FAKE" || true)
+row "La key nunca sale" "$( ((leaks == 0)) && echo ✅ || echo ❌)" "$leaks apariciones en payloads al WebView, logs y toml"
+
+say "Ajustes desde el launcher: ⌘, y la fila «Ajustes»"
+settings close
+osa 'tell application "Finder" to activate' >/dev/null; wait_front com.apple.finder 5 || true
+n=$(lines); click launcher; wait_log "$n" 'launcher visible_ms' 50 >/dev/null; wait_log "$n" 'ventana key=true' 30 >/dev/null
+# Las teclas de System Events no llegan al campo del launcher: `--launcher-key` las entrega
+# al mismo manejador.
+lkey() { "$APP/Contents/MacOS/zapdos" "--launcher-key=$1" >/dev/null 2>&1 || true; }
+n=$(lines); lkey "Meta+,"
+line=$(wait_log "$n" 'ajustes abiertos' 50)
+row "⌘, abre Ajustes" "$([[ -n "$line" ]] && echo ✅ || echo ❌)" "${line:-$(tail -1 "$LOG")}"
+settings close
+osa 'tell application "Finder" to activate' >/dev/null; wait_front com.apple.finder 5 || true
+n=$(lines); click launcher; wait_log "$n" 'launcher visible_ms' 50 >/dev/null; wait_log "$n" 'ventana key=true' 30 >/dev/null
+# Con la búsqueda vacía, «Ajustes» es la última fila: ↓ se para en ella aunque haya más
+# filas fijas («Importar comandos»…).
+# Las teclas del panel no salen en el log: una pausa corta entre ellas.
+n=$(lines); for _ in 1 2 3 4 5 6; do lkey ArrowDown; sleep 0.1; done; sleep 0.1; lkey Enter
+line=$(wait_log "$n" 'ajustes abiertos' 50)
+row "Fila «Ajustes» abre Ajustes" "$([[ -n "$line" ]] && echo ✅ || echo ❌)" "${line:-$(tail -1 "$LOG")}"
+settings close
 
 n=$(lines); echo 0 > "$AX"; t0=$(perl -MTime::HiRes=time -e 'printf "%d", time*1000')
 line=$(wait_log "$n" 'estado=attention visible=true tooltip=«Zapdos · Falta el permiso de Accesibilidad»' 60)
@@ -274,10 +327,11 @@ pay=$(wait_log "$n" '"trusted":false' 50)
 echo 1 > "$AX"; wait_log "$n" 'permiso de Accesibilidad concedido' 60 >/dev/null
 
 say "Grabador de atajos (zapdos --hotkey=<destino>:<atajo>)"
+loads=$(count 'configuración cargada')
 valid true
 # Comentarios del usuario que la escritura debe conservar.
 sed -i '' -e '1s/^/# mis atajos\n/' -e 's/^hotkey = "Ctrl+Alt+U"$/hotkey = "Ctrl+Alt+U"  # mío/' "$TOML"
-click reload; sleep 0.5
+click reload; wait_count 'configuración cargada' $((loads + 1)) 5 || true
 # Guarda un atajo y espera su línea `atajo <destino> = <atajo>: <estado> …`.
 hk() { # nombre, destino:atajo, estado esperado
   local before; before=$(count '^zapdos: atajo .* = ')
@@ -290,6 +344,12 @@ hk() { # nombre, destino:atajo, estado esperado
   row "$1" "$([[ "$line" == *": $3 "* ]] && echo ✅ || echo ❌)" "${line:-sin respuesta}"
 }
 before=$(cat "$TOML")
+osa 'tell application "Finder" to activate' >/dev/null; wait_front com.apple.finder 5 || true
+# Control: antes del cambio, ⌥Space abre el launcher (y lo cierra).
+n=$(lines); key 49 "option down"
+line=$(wait_log "$n" 'launcher visible_ms' 30)
+key 49 "option down"; wait_log "$n" 'ventana oculta' 30 >/dev/null
+row "⌥Space abre el launcher" "$([[ -n "$line" ]] && echo ✅ || echo ❌)" "${line:-$(tail -1 "$LOG")}"
 hk "Launcher → ⌃⌥J" launcher:Ctrl+Alt+J ok
 expected=$(printf '%s' "$before" | sed 's/^hotkey = "Alt+Space"$/hotkey = "Ctrl+Alt+J"/')
 [[ "$(cat "$TOML")" == "$expected" ]] && row "TOML: solo cambia el valor" "✅" "comentarios intactos" \
@@ -298,6 +358,14 @@ sleep 2.5   # el watcher sondea cada segundo: no debe registrar otra vez
 n=$(count 'atajo Ctrl+Alt+J → launcher')
 row "Registrado una vez" "$([[ $n == 1 ]] && echo ✅ || echo ❌)" "$n registros tras 2,5 s"
 [[ "$(last_icono)" == *"⌃⌥J abre el launcher"* ]] && row "Tooltip al instante" "✅" "⌃⌥J" || row "Tooltip al instante" "❌" "$(last_icono)"
+# El atajo nuevo abre el launcher (y lo cierra: toggle); el anterior ya no responde.
+n=$(lines); key 38 "control down, option down"
+line=$(wait_log "$n" 'launcher visible_ms' 30)
+key 38 "control down, option down"; wait_log "$n" 'ventana oculta' 30 >/dev/null
+row "⌃⌥J abre el launcher" "$([[ -n "$line" ]] && echo ✅ || echo ❌)" "${line:-$(tail -1 "$LOG")}"
+n=$(lines); key 49 "option down"; sleep 1.5   # negativa: que no se abra
+line=$(wait_log "$n" 'launcher visible_ms' 1)
+row "⌥Space ya no responde" "$([[ -z "$line" ]] && echo ✅ || echo ❌)" "${line:-sin launcher en 1,5 s}"
 sha=$(shasum "$TOML")
 hk "Sin modificador" launcher:K rejected
 hk "Reservado ⌘Q" launcher:Cmd+Q rejected

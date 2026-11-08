@@ -1,83 +1,173 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { initial, onKey, typed, type Row, type State } from "./keys";
+import { COMMAND_ACTIONS, EXPORT_ROW, IMPORT_ROW, initial, onKey, opened, typed, type Row, type State } from "./keys";
 
-type Opened = { source: string; preview: string; rows: Row[] };
-
-/** Búsqueda de comandos. `onOpen` avisa a la raíz; `onLaunch` pasa a la vista de resultado. */
-export function Launcher({ onOpen, onLaunch }: { onOpen: () => void; onLaunch: (review: boolean) => void }) {
-  const [opened, setOpened] = useState<Opened>({ source: "", preview: "", rows: [] });
+/** Búsqueda de comandos. `onOpen` avisa a la raíz; `onLaunch` pasa a la vista de resultado y
+ * `onEdit`, al editor de comandos (`null`: uno nuevo; `from`: una copia de ese comando). */
+export function Launcher({
+  onOpen,
+  onLaunch,
+  onEdit,
+}: {
+  onOpen: () => void;
+  onLaunch: (review: boolean) => void;
+  onEdit: (id: string | null, from?: string) => void;
+}) {
   const [rows, setRows] = useState<Row[]>([]);
   const [state, setState] = useState<State>(initial);
+  const [opens, setOpens] = useState(0);
   const input = useRef<HTMLInputElement>(null);
+  const fields = useRef<(HTMLInputElement | null)[]>([]);
 
   useEffect(() => {
-    const unlisten = listen<Opened>("launcher://open", (e) => {
-      setOpened(e.payload);
+    const unlisten = listen<{ rows: Row[]; highlight: string | null }>("launcher://open", (e) => {
       setRows(e.payload.rows);
-      setState(initial);
+      setState(opened(e.payload.rows, e.payload.highlight));
       onOpen();
-      input.current?.focus();
+      setOpens((n) => n + 1);
     });
     return () => void unlisten.then((f) => f());
   }, [onOpen]);
+  // Tras el render: viniendo de la vista de resultado, el campo aún estaba oculto y no
+  // podía recibir el foco. Tab y Enter mueven el foco entre la búsqueda y los argumentos.
+  useEffect(() => {
+    (state.field === null ? input.current : fields.current[state.field])?.focus();
+  }, [opens, state.field]);
 
   const change = (s: State) => {
     if (s.query !== state.query) invoke<Row[]>("search", { query: s.query }).then(setRows);
     setState(s);
   };
 
+  const key = (k: string) => keyDownRef.current({ key: k, metaKey: false, ctrlKey: false, preventDefault: () => {} } as KeyboardEvent);
   const keyDown = (e: KeyboardEvent) => {
-    const r = onKey(state, rows, { key: e.key, meta: e.metaKey, ctrl: e.ctrlKey });
+    const r = onKey(state, rows, { key: e.key, meta: e.metaKey, ctrl: e.ctrlKey, shift: e.shiftKey });
     if (!r.handled) return;
     e.preventDefault();
+    // Sin esto el mismo Enter llega al `keydown` de `window` de la vista de resultado, ya
+    // activa y aún en `done` por el resultado anterior: encolaba un Primary que pegaba solo.
+    e.stopPropagation?.();
     change(r.state);
     const fx = r.effect;
     if (fx?.type === "launch") {
       onLaunch(fx.review);
-      invoke("launch", { id: fx.id, argument: fx.argument });
+      invoke("launch", { id: fx.id, arguments: fx.arguments });
     } else if (fx?.type === "close") {
       invoke("close_launcher");
     } else if (fx?.type === "settings") {
       invoke("open_settings");
+    } else if (fx?.type === "edit") {
+      onEdit(fx.id);
+    } else if (fx?.type === "duplicate") {
+      onEdit(null, fx.id);
+    } else if (fx?.type === "delete") {
+      // Rust borra, rearma los atajos y devuelve las filas sin el comando.
+      invoke<Row[]>("delete_command", { id: fx.id, query: r.state.query }).then((rows) => {
+        setRows(rows);
+        setState({ ...r.state, selected: Math.min(r.state.selected, Math.max(rows.length - 1, 0)) });
+      });
+    } else if (fx?.type === "import") {
+      // Rust cierra el launcher y abre el panel de abrir archivo; no hay vista de resultado.
+      invoke("launch", { id: IMPORT_ROW, arguments: {} });
+    } else if (fx?.type === "export") {
+      // Igual que importar, con el panel de guardar; `command` = el comando de ⌘K.
+      invoke("launch", { id: EXPORT_ROW, arguments: fx.id ? { command: fx.id } : {} });
     }
   };
 
-  const arg = rows.find((r) => r.id === state.argumentFor);
+  // Solo en depuración (e2e): `zapdos --launcher-key=<tecla>` entra por el mismo camino que el
+  // teclado, porque las teclas de System Events no llegan al campo del panel.
+  const keyDownRef = useRef(keyDown);
+  keyDownRef.current = keyDown;
+  useEffect(() => {
+    if (!import.meta.env.DEV && import.meta.env.TAURI_ENV_DEBUG !== "true") return;
+    const unlisten = listen<string>("debug://launcher-key", ({ payload }) => {
+      const meta = payload.startsWith("Meta+");
+      const key = meta ? payload.slice(5) : payload;
+      keyDownRef.current({ key, metaKey: meta, ctrlKey: false, preventDefault: () => {} } as KeyboardEvent);
+    });
+    return () => void unlisten.then((f) => f());
+  }, []);
+
+  const args = rows[state.selected]?.arguments ?? [];
   return (
     <main>
-      <input
-        ref={input}
-        className="search"
-        autoFocus
-        spellCheck={false}
-        placeholder={arg ? `Argumento para «${arg.title}»` : "Buscar comandos…"}
-        value={arg ? state.argument : state.query}
-        onChange={(e) => change(typed(state, e.target.value))}
-        onKeyDown={keyDown}
-      />
-      <div className="context">
-        <strong>{opened.source}</strong> {opened.preview}
+      <div className="query">
+        <input
+          ref={input}
+          className="search"
+          autoFocus
+          spellCheck={false}
+          placeholder="Buscar comandos…"
+          value={state.query}
+          onChange={(e) => change(typed({ ...state, field: null }, e.target.value))}
+          onFocus={() => state.field !== null && setState({ ...state, field: null })}
+          onKeyDown={keyDown}
+        />
+        {/* Los argumentos del comando resaltado: Tab salta entre ellos y Enter ejecuta. */}
+        {args.map((a, i) => (
+          <input
+            key={`${rows[state.selected].id}:${a.name}`}
+            ref={(el) => void (fields.current[i] = el)}
+            className={state.marked.includes(i) ? "argument marked" : "argument"}
+            aria-invalid={state.marked.includes(i)}
+            spellCheck={false}
+            placeholder={a.default ? `${a.name} (${a.default})` : a.name}
+            value={state.values[i] ?? ""}
+            onChange={(e) => change(typed({ ...state, field: i }, e.target.value))}
+            onFocus={() => state.field !== i && setState({ ...state, field: i })}
+            onKeyDown={keyDown}
+          />
+        ))}
       </div>
+      {/* Qué leerá el comando resaltado: abrir no lee nada. */}
+      <div className="context">{rows[state.selected]?.uses}</div>
       <ul className="rows">
         {rows.map((r, i) => (
           <li
             key={r.id}
-            className={(i === state.selected ? "selected " : "") + (r.state === "disabled" ? "disabled" : "")}
+            className={i === state.selected ? "selected" : ""}
             onMouseMove={() => i !== state.selected && setState({ ...state, selected: i })}
+            // Clic = resaltar y Enter; sin robar el foco al campo de búsqueda.
+            onMouseDown={(e) => {
+              e.preventDefault();
+              setState({ ...state, selected: i });
+              setTimeout(() => key("Enter"));
+            }}
           >
             <span className="icon">{r.title.charAt(0).toUpperCase()}</span>
             <span className="title">{r.title}</span>
-            {r.state === "disabled" && <span className="meta">requiere selección</span>}
             {r.hotkey && <kbd>{r.hotkey}</kbd>}
-            <span className="meta">
-              {r.provider}/{r.model}
-            </span>
+            {r.model && (
+              <span className="meta">
+                {r.provider}/{r.model}
+              </span>
+            )}
           </li>
         ))}
       </ul>
-      <footer>↵ Ejecutar ⌘↵ Sin acción ⇥ Argumento ⌘, Ajustes Esc Cerrar</footer>
+      {state.menu !== null && (
+        <ul className="menu" role="listbox">
+          {COMMAND_ACTIONS.map((a, i) => (
+            <li key={a.id} role="option" aria-selected={i === state.menu}>
+              {a.label}
+            </li>
+          ))}
+        </ul>
+      )}
+      {state.confirm !== null && (
+        <div className="launcher-confirm" role="alertdialog">
+          <p>¿Eliminar «{rows.find((r) => r.id === state.confirm)?.title}»? No se puede deshacer.</p>
+          <button type="button" onMouseDown={(e) => (e.preventDefault(), key("Enter"))}>
+            Eliminar
+          </button>{" "}
+          <button type="button" onMouseDown={(e) => (e.preventDefault(), key("Escape"))}>
+            Cancelar
+          </button>
+        </div>
+      )}
+      <footer>↵ Ejecutar ⌘↵ Sin acción ⇥ Argumentos ⌘K Acciones ⌘, Ajustes Esc Cerrar</footer>
     </main>
   );
 }

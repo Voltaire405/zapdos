@@ -127,40 +127,12 @@ pub fn apply(app: &AppHandle, target: &str, hotkey: &str) -> Applied {
             None => return result("rejected", format!("El comando `{id}` no existe")),
         },
     };
-    let same = |a: &str, b: &str| matches!((a.parse::<Shortcut>(), b.parse::<Shortcut>()), (Ok(a), Ok(b)) if a.id() == b.id());
     if current.as_deref().is_some_and(|c| same(c, hotkey)) {
         return result("unchanged", format!("{} sin cambios", symbols(hotkey)));
     }
-    let others: Vec<(String, String)> = entries(&config)
-        .into_iter()
-        .filter(|e| e.target != target)
-        .filter_map(|e| Some((e.title, e.hotkey?)))
-        .collect();
-    refresh_system();
-    let shortcut = match check(hotkey, &others, &system()) {
-        Verdict::Valid(s) => s,
-        Verdict::Spotlight => return result("spotlight", "Spotlight usa ⌘Space".into()),
-        Verdict::Rejected {
-            reason,
-            conflict: c,
-        } => {
-            if c {
-                conflict(app, hotkey);
-            }
-            return result("rejected", reason);
-        }
-    };
-    // ponytail: macOS acepta un atajo que ya tiene otra app (RegisterEventHotKey no falla),
-    // así que esto solo atrapa los fallos que sí informa; los conocidos van por `system()`.
-    let shortcuts = app.global_shortcut();
-    if shortcuts.register(shortcut).is_err() {
-        conflict(app, hotkey);
-        return result(
-            "rejected",
-            format!("{} en uso por otra aplicación", symbols(hotkey)),
-        );
+    if let Err((status, message)) = validate(app, &config, target, hotkey) {
+        return result(status, message);
     }
-    let _ = shortcuts.unregister(shortcut);
     // `edit` escribe y recarga bajo el lock del sondeo: el watcher no ve el archivo a medias
     // ni vuelve a registrar. Los atajos se rearman ya sin el lock.
     let written = app
@@ -175,6 +147,88 @@ pub fn apply(app: &AppHandle, target: &str, hotkey: &str) -> Applied {
         applied(app, &config);
     }
     result("ok", format!("{} guardado", symbols(hotkey)))
+}
+
+fn same(a: &str, b: &str) -> bool {
+    matches!((a.parse::<Shortcut>(), b.parse::<Shortcut>()), (Ok(a), Ok(b)) if a.id() == b.id())
+}
+
+/// Si `hotkey` vale para `target` (`launcher`, el id de un comando o `""` si es nuevo): no
+/// choca con otro atajo de Zapdos ni con el sistema y macOS lo deja registrar.
+fn validate(
+    app: &AppHandle,
+    config: &Config,
+    target: &str,
+    hotkey: &str,
+) -> Result<(), (&'static str, String)> {
+    let others: Vec<(String, String)> = entries(config)
+        .into_iter()
+        .filter(|e| e.target != target)
+        .filter_map(|e| Some((e.title, e.hotkey?)))
+        .collect();
+    refresh_system();
+    let shortcut = match check(hotkey, &others, &system()) {
+        Verdict::Valid(s) => s,
+        Verdict::Spotlight => return Err(("spotlight", "Spotlight usa ⌘Space".into())),
+        Verdict::Rejected {
+            reason,
+            conflict: c,
+        } => {
+            if c {
+                conflict(app, hotkey);
+            }
+            return Err(("rejected", reason));
+        }
+    };
+    // ponytail: macOS acepta un atajo que ya tiene otra app (RegisterEventHotKey no falla),
+    // así que esto solo atrapa los fallos que sí informa; los conocidos van por `system()`.
+    let shortcuts = app.global_shortcut();
+    if shortcuts.register(shortcut).is_err() {
+        conflict(app, hotkey);
+        return Err((
+            "rejected",
+            format!("{} en uso por otra aplicación", symbols(hotkey)),
+        ));
+    }
+    let _ = shortcuts.unregister(shortcut);
+    Ok(())
+}
+
+/// El editor de comandos: el atajo de un comando (`target` vacío si es nuevo) antes de
+/// guardarlo. El mismo que ya tiene vale sin comprobarlo.
+pub fn validate_command(
+    app: &AppHandle,
+    config: &Config,
+    target: &str,
+    hotkey: &str,
+) -> Result<(), String> {
+    let current = config.command(target).and_then(|c| c.hotkey.as_deref());
+    if current.is_some_and(|c| same(c, hotkey)) {
+        return Ok(());
+    }
+    validate(app, config, target, hotkey).map_err(|(_, message)| message)
+}
+
+/// El grabador del editor: comprueba el atajo sin guardarlo. Con `ok`, `message` es el
+/// atajo con los símbolos de macOS, para mostrarlo.
+#[tauri::command]
+pub async fn check_hotkey(app: AppHandle, target: String, hotkey: String) -> Applied {
+    let Some(config) = current_config(&app) else {
+        return Applied {
+            status: "rejected",
+            message: "No hay una configuración válida".into(),
+        };
+    };
+    match validate_command(&app, &config, &target, &hotkey) {
+        Ok(()) => Applied {
+            status: "ok",
+            message: symbols(&hotkey),
+        },
+        Err(message) => Applied {
+            status: "rejected",
+            message,
+        },
+    }
 }
 
 /// Tras registrar los atajos de `config`: avisa en el icono del primero que choca con el

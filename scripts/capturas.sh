@@ -15,7 +15,9 @@ APP="$PWD/target/debug/bundle/macos/Zapdos.app"
 OUT=target/capturas; mkdir -p "$OUT"
 LOG="$PWD/$OUT/app.log"
 TOML="$PWD/$OUT/commands.toml"
-PORT=18787 STALL_PORT=18788
+PORT=18787
+# Key FALSA para el servidor local (la real nunca se lee: account propia, sin llavero).
+KEYS="$PWD/$OUT/keys"; (umask 077; mkdir -p "$KEYS"; echo "sk-ant-capturas" > "$KEYS/e2e-capturas")
 z() { "$APP/Contents/MacOS/zapdos" "$@" >/dev/null 2>&1 || true; }
 
 screencapture -x "$OUT/.permiso.png" 2>/dev/null \
@@ -35,68 +37,53 @@ valid() {
 [launcher]
 hotkey = "Alt+Space"
 
-[[provider]]
-id = "local"
-kind = "openai_compat"
-base_url = "http://127.0.0.1:$PORT/v1"
-requires_key = false
-
-[[provider]]
-id = "lento"
-kind = "openai_compat"
-base_url = "http://127.0.0.1:$STALL_PORT/v1"
-requires_key = false
-
 [[command]]
 id = "resumir"
 title = "Resumir"
 hotkey = "Ctrl+Alt+R"
-input = ["clipboard"]
-provider = "local"
-model = "demo"
-prompt = "{{input}}"
+prompt = "Resume: {clipboard}"
 
 [[command]]
 id = "traducir"
 title = "Traducir al inglés"
-input = ["clipboard"]
-provider = "local"
-model = "demo"
-prompt = "{{input}}"
+prompt = "Traduce: {clipboard}"
 
+# El servidor falso no responde a los prompts con LENTO: el stream queda en vuelo.
 [[command]]
 id = "lento"
 title = "Comando lento"
-input = ["clipboard"]
-provider = "lento"
-model = "demo"
-prompt = "{{input}}"
+prompt = "LENTO {clipboard}"
 EOF
 }
 
-# Proveedor OpenAI-compatible falso: responde siempre el mismo Markdown en streaming.
+# API de Anthropic falsa: responde siempre el mismo Markdown en streaming (Messages API),
+# salvo a los prompts con LENTO, que deja sin respuesta.
 python3 - "$PORT" <<'EOF' & fake=$!
-import json, sys
-from http.server import BaseHTTPRequestHandler, HTTPServer
+import json, sys, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 TEXT = "## Resumen\n\nZapdos **transforma la selección** con un atajo:\n\n- Lee el texto\n- Llama al modelo\n- Pega el resultado\n"
 class H(BaseHTTPRequestHandler):
     def do_POST(self):
-        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        if b"LENTO" in body:
+            time.sleep(60); return
         self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
         for w in TEXT.split(" "):
-            self.wfile.write(b"data: " + json.dumps({"choices": [{"delta": {"content": w + " "}}]}).encode() + b"\n\n")
-        self.wfile.write(b"data: [DONE]\n\n")
+            delta = {"type": "content_block_delta", "delta": {"type": "text_delta", "text": w + " "}}
+            self.wfile.write(b"data: " + json.dumps(delta).encode() + b"\n\n")
+        self.wfile.write(b'data: {"type": "message_stop"}\n\n')
     def log_message(self, *a): pass
-HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
+ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
 EOF
 disown "$fake"
 clip_saved=$(pbpaste 2>/dev/null || true)
-cleanup() { stop_app; kill "$fake" ${stall:-} 2>/dev/null || true; printf '%s' "$clip_saved" | pbcopy; }
+cleanup() { stop_app; kill "$fake" 2>/dev/null || true; rm -rf "$KEYS"; printf '%s' "$clip_saved" | pbcopy; }
 trap cleanup EXIT
 
 say "Arrancando Zapdos"
 stop_app; : > "$LOG"; valid
-open --env "ZAPDOS_CONFIG=$TOML" --stdout "$LOG" --stderr "$LOG" "$APP"
+open --env "ZAPDOS_CONFIG=$TOML" --env "ZAPDOS_TEST_KEYS_DIR=$KEYS" --env "ZAPDOS_KEY_ACCOUNT=e2e-capturas" \
+  --env "ZAPDOS_ANTHROPIC_URL=http://127.0.0.1:$PORT/v1" --stdout "$LOG" --stderr "$LOG" "$APP"
 wait_until 15 grep -q "zapdos: residente" "$LOG" || { cat "$LOG"; exit 1; }
 wait_until 10 grep -q "configuración cargada" "$LOG" || { cat "$LOG"; exit 1; }   # hilo del watcher
 
@@ -153,7 +140,6 @@ icon() { # nombre
   screencapture -x -R"$((x - 8)),0,$((w + 16)),$((h + 6))" "$OUT/icono-$1.png" && echo "  $OUT/icono-$1.png"
 }
 icon idle
-nc -l "$STALL_PORT" >/dev/null 2>&1 & stall=$!; disown "$stall"
 sleep 0.3; z --icono=recent:lento; icon running; z --icono=cancel
 z --icono=pause; icon paused; z --icono=pause
 printf '[launcher]\nhotkey = "Alt+Space"\nvisible = sí\n' > "$TOML"; z --icono=reload; icon attention

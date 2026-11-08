@@ -1,7 +1,7 @@
 //! Spike: ⌃⌥U transforma la selección y la pega en su sitio.
 //!
 //! - `zapdos-spike`: Fase 0, pasa la selección a mayúsculas.
-//! - `zapdos-spike key <provider.id>`: guarda la API key en el llavero.
+//! - `zapdos-spike key anthropic`: guarda la API key en el llavero.
 //! - `zapdos-spike <commands.toml> [id]`: ejecuta el comando `id` (o el primero) con su LLM
 //!   y muestra los deltas en stderr. Pulsar ⌃⌥U otra vez durante el stream lo cancela.
 
@@ -13,7 +13,7 @@ fn main() {
     use std::sync::atomic::{AtomicBool, Ordering};
     use zapdos_core::config::Config;
     use zapdos_core::invocation::RESTORE_DELAY;
-    use zapdos_core::llm::{Timeouts, connect};
+    use zapdos_core::llm::{Timeouts, anthropic, connect};
     use zapdos_core::ports::Permissions;
     use zapdos_platform::macos::{MacOs, run_event_loop};
 
@@ -38,18 +38,15 @@ fn main() {
             fail(format!("no hay comando `{}`", id.unwrap_or_default()))
         };
         let command = config.commands.swap_remove(i);
-        let provider = config
-            .provider(command.provider.get_ref())
-            .expect("validado al cargar");
-        let id = provider.id.get_ref();
-        let key = zapdos_platform::keychain::read_key(provider).unwrap_or_else(|e| fail(e));
-        let llm = connect(provider, key, Timeouts::default())
+        let id = command.registry_model().provider;
+        let key = zapdos_platform::keychain::read_key(id).unwrap_or_else(|e| fail(e));
+        let base_url = anthropic::base_url();
+        let llm = connect(&base_url, key, Timeouts::default())
             .unwrap_or_else(|e| fail(format!("{e}; guárdala con `zapdos-spike key {id}`")));
         eprintln!(
-            "zapdos-spike: comando `{}` con {} en {}",
+            "zapdos-spike: comando `{}` con {} en {base_url}",
             command.id.get_ref(),
-            command.model,
-            provider.base_url()
+            command.registry_model().id,
         );
         (command, llm)
     });
@@ -141,19 +138,19 @@ fn invoke(
             report
         }
     };
-    if report.outcome == Outcome::NoInput {
-        eprintln!("zapdos-spike: No hay texto seleccionado");
+    if let Outcome::Empty(marker) = &report.outcome {
+        eprintln!("zapdos-spike: {}", marker.empty_message());
     }
     eprintln!("zapdos-spike: {report}");
 }
 
-/// `zapdos-spike key <provider.id>`: lee la key de stdin sin eco y la guarda en el llavero
-/// (service `zapdos`, account `<provider.id>`). La key nunca se imprime.
+/// `zapdos-spike key anthropic`: lee la key de stdin sin eco y la guarda en el llavero
+/// (service `zapdos`, account `anthropic`). La key nunca se imprime.
 #[cfg(target_os = "macos")]
 fn save_key(id: Option<String>) -> ! {
     use std::process::{Command, exit};
     let Some(id) = id else {
-        eprintln!("uso: zapdos-spike key <provider.id>");
+        eprintln!("uso: zapdos-spike key anthropic");
         exit(2)
     };
     eprint!("API key de `{id}` (no se muestra): ");
@@ -191,7 +188,8 @@ fn run_uppercase(
     p: &zapdos_core::invocation::Ports,
     restore_delay: std::time::Duration,
 ) -> zapdos_core::invocation::Report {
-    match zapdos_core::invocation::Launch::begin(p) {
+    use zapdos_core::config::Marker;
+    match zapdos_core::invocation::Launch::begin(p, &[Marker::Selection]) {
         Ok(launch) => launch.replace_selection(|s| s.to_uppercase(), restore_delay),
         Err(report) => *report,
     }

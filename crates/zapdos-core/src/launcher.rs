@@ -1,6 +1,6 @@
 //! Launcher: búsqueda difusa de comandos y uso reciente.
 
-use crate::config::{Command, Inputs, Source};
+use crate::config::{Command, Marker};
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -53,50 +53,29 @@ pub fn rank(commands: &[Command], query: &str, recents: &Recents) -> Vec<usize> 
     scored.into_iter().map(|(_, i)| i).collect()
 }
 
-/// Si una fila del launcher se puede ejecutar con lo capturado.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RowState {
-    /// Alguna fuente del comando tiene texto.
-    Ready,
-    /// Sin texto, pero el comando acepta un argumento: Enter o Tab abren el campo.
-    NeedsArgument,
-    /// Sin texto y sin argumento posible («requiere selección»).
-    Disabled,
+/// Si una fila fija del launcher («Ajustes»…) aparece para `query`, con el fuzzy de `rank`.
+pub fn fixed_row_matches(title: &str, query: &str) -> bool {
+    score(&fold(title), &fold(query.trim())).is_some()
 }
 
-pub fn row_state(command: &Command, inputs: &Inputs) -> RowState {
-    if command.resolve(inputs).is_some() {
-        RowState::Ready
-    } else if command.input.contains(&Source::Argument) {
-        RowState::NeedsArgument
-    } else {
-        RowState::Disabled
+/// La franja del launcher: qué leerá el comando al ejecutarlo («Usa: selección»); vacía
+/// si solo usa el argumento o nada.
+pub fn uses(command: &Command) -> String {
+    let read: Vec<&str> = (command.markers().into_iter())
+        .filter_map(|m| match m {
+            Marker::Selection => Some("selección"),
+            Marker::Clipboard => Some("clipboard"),
+            Marker::Argument(_) => None,
+        })
+        .collect();
+    match read.is_empty() {
+        true => String::new(),
+        false => format!("Usa: {}", read.join(", ")),
     }
-}
-
-/// Caracteres de la vista previa de la franja de contexto (más «…» si se corta).
-pub const PREVIEW_CHARS: usize = 120;
-
-/// La franja de contexto: origen del texto capturado y su vista previa.
-pub fn context(inputs: &Inputs, app: &str) -> (String, String) {
-    fn nonempty(s: &Option<String>) -> Option<&str> {
-        s.as_deref().map(str::trim).filter(|s| !s.is_empty())
-    }
-    let (label, text) = match (nonempty(&inputs.selection), nonempty(&inputs.clipboard)) {
-        (Some(s), _) => (format!("Selección · {app}"), s),
-        (None, Some(c)) => ("Clipboard".to_string(), c),
-        (None, None) => return ("Sin texto".to_string(), String::new()),
-    };
-    let mut preview: String = text.chars().take(PREVIEW_CHARS).collect();
-    if text.chars().nth(PREVIEW_CHARS).is_some() {
-        preview.push('…');
-    }
-    (label, preview)
 }
 
 /// Minúsculas y sin tildes, para comparar como escribe el usuario.
-fn fold(s: &str) -> String {
+pub(crate) fn fold(s: &str) -> String {
     s.to_lowercase()
         .chars()
         .map(|c| match c {
@@ -129,16 +108,14 @@ fn score(text: &str, query: &str) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{Config, Inputs};
+    use crate::config::Config;
 
     fn config(commands: &[(&str, &str, &str)]) -> Config {
-        let mut src = String::from(
-            "[[provider]]\nid = \"p\"\nkind = \"openai_compat\"\nbase_url = \"http://x\"\n",
-        );
+        let mut src = String::new();
         for (id, title, keywords) in commands {
             src += &format!(
-                "[[command]]\nid = \"{id}\"\ntitle = \"{title}\"\nprovider = \"p\"\n\
-                 model = \"m\"\nprompt = \"{{{{input}}}}\"\nkeywords = [{keywords}]\n"
+                "[[command]]\nid = \"{id}\"\ntitle = \"{title}\"\n\
+                 prompt = \"{{selection}}\"\nkeywords = [{keywords}]\n"
             );
         }
         Config::parse(&src).unwrap()
@@ -178,6 +155,14 @@ mod tests {
     }
 
     #[test]
+    fn una_fila_fija_se_busca_con_el_mismo_fuzzy_que_los_comandos() {
+        assert!(fixed_row_matches("Ajustes", ""));
+        assert!(fixed_row_matches("Ajustes", "aju"));
+        assert!(fixed_row_matches("Ajustes", "AJS"));
+        assert!(!fixed_row_matches("Ajustes", "traducir"));
+    }
+
+    #[test]
     fn con_la_busqueda_vacia_los_recientes_van_primero_y_desempatan_las_coincidencias() {
         let c = config(&[
             ("fix", "Corregir", ""),
@@ -205,64 +190,23 @@ mod tests {
         );
     }
 
-    fn with_input(input: &str) -> Config {
+    fn with_prompt(prompt: &str) -> Config {
         Config::parse(&format!(
-            "[[provider]]\nid = \"p\"\nkind = \"openai_compat\"\nbase_url = \"http://x\"\n\
-             [[command]]\nid = \"c\"\ntitle = \"C\"\nprovider = \"p\"\nmodel = \"m\"\n\
-             prompt = \"{{{{input}}}}\"\ninput = {input}\n"
+            "[[command]]\nid = \"c\"\ntitle = \"C\"\nprompt = \"{prompt}\"\n"
         ))
         .unwrap()
     }
 
     #[test]
-    fn sin_texto_los_comandos_de_seleccion_se_deshabilitan_y_los_de_argumento_lo_piden() {
-        let none = Inputs::default();
-        let selected = Inputs {
-            selection: Some("hola".into()),
-            ..Inputs::default()
-        };
-        let only_selection = with_input(r#"["selection"]"#);
-        let only_argument = with_input(r#"["argument"]"#);
-        let either = with_input(r#"["selection", "argument"]"#);
-        let state = |c: &Config, i| row_state(&c.commands[0], i);
-        assert_eq!(state(&only_selection, &none), RowState::Disabled);
-        assert_eq!(state(&only_selection, &selected), RowState::Ready);
-        assert_eq!(state(&only_argument, &selected), RowState::NeedsArgument);
-        assert_eq!(state(&either, &none), RowState::NeedsArgument);
-        assert_eq!(state(&either, &selected), RowState::Ready);
-    }
-
-    #[test]
-    fn la_franja_dice_de_donde_sale_el_texto() {
-        let both = Inputs {
-            selection: Some("  la selección\n".into()),
-            clipboard: Some("copiado".into()),
-            argument: None,
-        };
-        let clip = Inputs {
-            selection: Some(String::new()),
-            clipboard: Some("copiado".into()),
-            argument: None,
-        };
+    fn la_franja_dice_que_leera_el_comando() {
+        let uses = |prompt| uses(&with_prompt(prompt).commands[0]);
+        assert_eq!(uses("Corrige: {selection}"), "Usa: selección");
+        assert_eq!(uses("Resume: {clipboard}"), "Usa: clipboard");
         assert_eq!(
-            context(&both, "TextEdit"),
-            (
-                "Selección · TextEdit".to_string(),
-                "la selección".to_string()
-            )
+            uses("{clipboard} {selection} {argument}"),
+            "Usa: clipboard, selección"
         );
-        assert_eq!(
-            context(&clip, "TextEdit"),
-            ("Clipboard".to_string(), "copiado".to_string())
-        );
-        assert_eq!(
-            context(&Inputs::default(), "TextEdit"),
-            ("Sin texto".to_string(), String::new())
-        );
-        let long = Inputs {
-            selection: Some("x".repeat(500)),
-            ..Inputs::default()
-        };
-        assert_eq!(context(&long, "A").1.chars().count(), PREVIEW_CHARS + 1);
+        assert_eq!(uses("Di {argument}"), "");
+        assert_eq!(uses("Di hola"), "");
     }
 }

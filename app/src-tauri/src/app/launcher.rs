@@ -1,22 +1,39 @@
-//! Launcher (ticket 10): su atajo captura el destino, muestra la búsqueda y el comando
-//! elegido sigue en la misma ventana como vista de resultado.
+//! Launcher (tickets 10 y 02): su atajo solo consulta el destino y muestra la búsqueda; el
+//! comando elegido lee lo que piden sus marcadores y sigue en la misma ventana como vista
+//! de resultado.
 
 use super::{
-    WindowUi, config_path, current_config, hide, llm_for, notify, on_press, present, reopen,
-    report, spawn_invocation,
+    config_path, current_config, hide, notify, on_press, present, reopen, report, run_launch,
+    spawn_invocation,
 };
 use crate::hotkey::symbols;
 use serde::Serialize;
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::Shortcut;
-use zapdos_core::config::{Config, Inputs, Source};
+use zapdos_core::config::{Argument, Config};
 use zapdos_core::in_flight::Ticket;
+use zapdos_core::invocation::{FOCUS_POLL, FOCUS_TIMEOUT};
 use zapdos_core::invocation::{Launch, Outcome};
-use zapdos_core::launcher::{Recents, RowState, context, rank, row_state};
-use zapdos_platform::macos::{app_name, ports};
+use zapdos_core::launcher::{Recents, fixed_row_matches, rank, uses};
+use zapdos_platform::macos::ports;
+
+/// La fila fija «Ajustes»: Enter la abre como ⌘, (`SETTINGS_ROW` en `keys.ts`).
+const SETTINGS_ROW: &str = "zapdos:ajustes";
+const SETTINGS_TITLE: &str = "Ajustes";
+/// La fila fija «Crear comando»: abre el editor vacío (`CREATE_ROW` en `keys.ts`).
+const CREATE_ROW: &str = "zapdos:crear";
+const CREATE_TITLE: &str = "Crear comando";
+/// La fila fija «Importar comandos»: el panel de abrir archivo (`app::import`).
+const IMPORT_ROW: &str = "zapdos:importar";
+const IMPORT_TITLE: &str = "Importar comandos";
+/// La fila fija «Exportar comandos»: el panel de guardar (`app::export`).
+const EXPORT_ROW: &str = "zapdos:exportar";
+const EXPORT_TITLE: &str = "Exportar comandos";
 
 /// El launcher abierto: lo que necesita la búsqueda y el canal por el que llega la elección
 /// (`None` = cerrar sin ejecutar).
@@ -25,9 +42,16 @@ pub struct Picking(Mutex<Option<Picker>>);
 
 struct Picker {
     config: Arc<Config>,
-    inputs: Inputs,
     recents: Recents,
-    choice: mpsc::Sender<Option<(String, Option<String>)>>,
+    choice: mpsc::Sender<Option<(String, HashMap<String, String>)>>,
+}
+
+/// Lo que recibe la vista al abrirse: las filas y, si lo abrió el atajo de un comando con
+/// argumentos, ese comando resaltado con el foco en su primer campo.
+#[derive(Clone, Serialize)]
+struct Opened {
+    rows: Vec<Row>,
+    highlight: Option<String>,
 }
 
 #[derive(Clone, Serialize)]
@@ -38,16 +62,10 @@ pub struct Row {
     hotkey: Option<String>,
     provider: String,
     model: String,
-    state: RowState,
-    /// Acepta argumento: Tab abre el campo.
-    argument: bool,
-}
-
-#[derive(Clone, Serialize)]
-struct Opened {
-    source: String,
-    preview: String,
-    rows: Vec<Row>,
+    /// Los campos que aparecen junto a la búsqueda al resaltarlo.
+    arguments: Vec<Argument>,
+    /// Qué leerá al ejecutarse («Usa: selección»); vacío si nada.
+    uses: String,
 }
 
 /// Registra el atajo de `[launcher]` (`hotkey_macos` manda sobre `hotkey`).
@@ -74,28 +92,60 @@ pub fn toggle(app: &AppHandle, config: Arc<Config>, pressed: Instant) {
         close_launcher(app.clone(), app.state());
         return hide(app);
     }
-    if !reopen(app) {
-        start(app, config, pressed);
+    if reopen(app) {
+        return;
     }
+    // El editor sigue montado aunque el panel se ocultara: se vuelve a él con su borrador.
+    if EDITING.load(Ordering::Relaxed) {
+        return present(&window);
+    }
+    start(app, config, pressed, None);
+}
+
+/// El editor de comandos ocupa la ventana (desde `leave_launcher` hasta la siguiente
+/// Invocación, que también es la que reabre el launcher al guardar o volver).
+pub static EDITING: AtomicBool = AtomicBool::new(false);
+
+/// El editor tiene cambios sin guardar: los atajos de comando se ignoran (no lo sustituyen
+/// por la vista de resultado) mientras `EDITING` siga en pie.
+pub static UNSAVED: AtomicBool = AtomicBool::new(false);
+
+/// El editor avisa cada vez que su borrador pasa a tener (o deja de tener) cambios.
+#[tauri::command]
+pub fn editor_dirty(dirty: bool) {
+    UNSAVED.store(dirty, Ordering::Relaxed);
 }
 
 /// Abre el launcher (Esc sobre un resultado pendiente reabierto).
 pub fn open(app: &AppHandle) {
     if let Some(config) = current_config(app) {
-        start(app, config, Instant::now());
+        start(app, config, Instant::now(), None);
     }
 }
 
 /// Mientras se elige, la Invocación cuenta como en vuelo: los atajos de comando se ignoran.
-fn start(app: &AppHandle, config: Arc<Config>, pressed: Instant) {
+/// `highlight`: el comando que se resalta al abrir (su atajo, si pide argumentos).
+pub fn start(
+    app: &AppHandle,
+    config: Arc<Config>,
+    pressed: Instant,
+    highlight: Option<String>,
+) -> bool {
     spawn_invocation(app, move |app, ticket| {
-        pick_and_run(app, config, ticket, pressed)
-    });
+        pick_and_run(app, config, ticket, pressed, highlight)
+    })
 }
 
-fn pick_and_run(app: &AppHandle, config: Arc<Config>, ticket: Ticket, pressed: Instant) {
+fn pick_and_run(
+    app: &AppHandle,
+    config: Arc<Config>,
+    ticket: Ticket,
+    pressed: Instant,
+    highlight: Option<String>,
+) {
     let ports = ports();
-    let launch = match Launch::begin(&ports) {
+    // Solo el destino y las protecciones: ni selección, ni clipboard, ni ⌘C al abrir.
+    let launch = match Launch::begin(&ports, &[]) {
         Ok(launch) => launch,
         Err(r) => {
             eprintln!("zapdos: launcher sin destino: {r}");
@@ -109,37 +159,36 @@ fn pick_and_run(app: &AppHandle, config: Arc<Config>, ticket: Ticket, pressed: I
     let recents = recents_path(app)
         .and_then(|p| std::fs::read_to_string(p).ok())
         .map_or_else(Recents::default, |s| Recents::parse(&s));
-    let destination = launch.destination();
-    let name = app_name(destination)
-        .or_else(|| destination.bundle_id.clone())
-        .unwrap_or_default();
-    let (source, preview) = context(&launch.inputs, &name);
     let (choice_tx, choice) = mpsc::channel();
     let picker = Picker {
         config: config.clone(),
-        inputs: launch.inputs.clone(),
         recents: recents.clone(),
         choice: choice_tx,
     };
     let rows = picker.rows("");
+    log_rows(&rows);
     *app.state::<Picking>().0.lock().unwrap() = Some(picker);
-    let _ = window.emit(
-        "launcher://open",
-        Opened {
-            source,
-            preview,
-            rows,
-        },
-    );
+    let highlighted = highlight
+        .as_deref()
+        .map_or(String::new(), |id| format!(" resaltado={id}"));
+    let _ = window.emit("launcher://open", Opened { rows, highlight });
     present(&window);
     eprintln!(
-        "zapdos: launcher visible_ms={:.1}",
+        "zapdos: launcher visible_ms={:.1}{highlighted}",
         pressed.elapsed().as_secs_f64() * 1e3
     );
-    // Cerrar sin elegir suelta `launch`: el guard restaura el clipboard.
-    let Ok(Some((id, argument))) = choice.recv() else {
+    // Cerrar sin elegir suelta `launch`, que no leyó nada.
+    let Ok(Some((id, arguments))) = choice.recv() else {
         return;
     };
+    if id == IMPORT_ROW {
+        hide(app);
+        return super::import::run(app, None);
+    }
+    if id == EXPORT_ROW {
+        hide(app);
+        return super::export::run(app, arguments.get("command").cloned(), None);
+    }
     let Some(command) = config.command(&id) else {
         return;
     };
@@ -151,29 +200,38 @@ fn pick_and_run(app: &AppHandle, config: Arc<Config>, ticket: Ticket, pressed: I
         recents.record(&id, now);
         let _ = std::fs::write(path, recents.to_json());
     }
-    // Con la ventana ya visible: si el llavero pregunta, el destino sigue capturado.
-    let llm = match llm_for(app, command, &config) {
-        Ok(llm) => llm,
+    // Antes de leer la key: el diálogo del llavero nunca recibe el ⌘C simulado.
+    let launch = match launch.read(command, &mut || yield_keyboard(&window)) {
+        Ok(launch) => launch,
+        Err(r) => {
+            hide(app);
+            return report(app, &window, &command.title, &r);
+        }
+    };
+    super::status_icon::update(app, |m| m.push_recent(&id, &command.title));
+    let r = match run_launch(app, &window, command, launch, arguments, ticket) {
+        Ok(r) => r,
         Err(e) => {
-            eprintln!("zapdos: {e}");
             hide(app);
             return notify(app, &e);
         }
     };
-    let mut ui = WindowUi {
-        app: app.clone(),
-        window: window.clone(),
-        title: command.title.clone(),
-        streaming: ticket.streaming,
-        actions: ticket.actions,
-    };
-    super::status_icon::update(app, |m| m.push_recent(&id, &command.title));
-    let delay = super::settings::get(app).restore_delay();
-    let r = launch.run(command, argument, &*llm, &ticket.cancel, delay, &mut ui);
-    if r.outcome == Outcome::NoInput {
-        hide(app); // la vista de resultado nunca llegó a abrirse
+    report(app, &window, &command.title, &r);
+}
+
+/// Antes de la copia simulada: oculta el panel y espera (hasta `FOCUS_TIMEOUT`) a que
+/// ninguna ventana de Zapdos sea la clave, para que el ⌘C llegue al destino. `false` si no.
+fn yield_keyboard(window: &tauri::WebviewWindow) -> bool {
+    hide(window.app_handle());
+    let t = Instant::now();
+    let windows = || window.app_handle().webview_windows().into_values();
+    while windows().any(|w| w.is_focused().unwrap_or(false)) {
+        if t.elapsed() >= FOCUS_TIMEOUT {
+            return false;
+        }
+        std::thread::sleep(FOCUS_POLL);
     }
-    report(app, &window, &r);
+    true
 }
 
 /// `recents.json` junto a `commands.toml` (en macOS, la misma carpeta que los datos).
@@ -184,6 +242,13 @@ fn recents_path(app: &AppHandle) -> Option<PathBuf> {
 impl Picker {
     fn rows(&self, query: &str) -> Vec<Row> {
         let commands = &self.config.commands;
+        // Las filas fijas, en este orden, tras los comandos.
+        let fixed = [
+            (CREATE_ROW, CREATE_TITLE, None),
+            (IMPORT_ROW, IMPORT_TITLE, None),
+            (EXPORT_ROW, EXPORT_TITLE, None),
+            (SETTINGS_ROW, SETTINGS_TITLE, Some("⌘,")),
+        ];
         rank(commands, query, &self.recents)
             .into_iter()
             .map(|i| {
@@ -192,14 +257,44 @@ impl Picker {
                     id: c.id.get_ref().clone(),
                     title: c.title.clone(),
                     hotkey: c.hotkey.as_deref().map(symbols),
-                    provider: c.provider.get_ref().clone(),
-                    model: c.model.clone(),
-                    state: row_state(c, &self.inputs),
-                    argument: c.input.contains(&Source::Argument),
+                    provider: c.registry_model().provider.to_string(),
+                    model: c.registry_model().id.to_string(),
+                    arguments: c.arguments(),
+                    uses: uses(c),
                 }
             })
+            .chain(
+                (fixed.into_iter())
+                    .filter(|(_, title, _)| fixed_row_matches(title, query))
+                    .map(|(id, title, hotkey)| Row {
+                        id: id.into(),
+                        title: title.into(),
+                        hotkey: hotkey.map(Into::into),
+                        provider: String::new(),
+                        model: String::new(),
+                        arguments: vec![],
+                        uses: String::new(),
+                    }),
+            )
             .collect()
     }
+}
+
+/// El editor de comandos ocupa la ventana: el launcher deja de elegir, sin ocultarla, para
+/// que la Invocación deje de estar en vuelo y los atajos de comando sigan funcionando.
+#[tauri::command]
+pub fn leave_launcher(state: tauri::State<Picking>) {
+    EDITING.store(true, Ordering::Relaxed);
+    UNSAVED.store(false, Ordering::Relaxed);
+    if let Some(p) = state.0.lock().unwrap().take() {
+        let _ = p.choice.send(None);
+    }
+}
+
+/// Vuelta del editor sin guardar: el launcher con la configuración vigente.
+#[tauri::command]
+pub fn open_launcher(app: AppHandle) {
+    open(&app);
 }
 
 #[tauri::command]
@@ -212,13 +307,48 @@ pub fn search(state: tauri::State<Picking>, query: String) -> Vec<Row> {
         .map_or_else(Vec::new, |p| p.rows(&query))
 }
 
-/// Enter (o ⌘Enter: la vista no ofrece la acción primaria) sobre una fila.
+/// Enter (o ⌘Enter: la vista no ofrece la acción primaria) sobre una fila, con lo escrito
+/// en sus campos de argumento (por nombre).
 #[tauri::command]
-pub fn launch(state: tauri::State<Picking>, id: String, argument: Option<String>) {
+pub fn launch(state: tauri::State<Picking>, id: String, arguments: HashMap<String, String>) {
     if let Some(p) = state.0.lock().unwrap().take() {
-        let _ = p
-            .choice
-            .send(Some((id, argument.filter(|a| !a.is_empty()))));
+        let _ = p.choice.send(Some((id, arguments)));
+    }
+}
+
+/// ⌘K → Eliminar, ya confirmado: borra el comando del toml (su atajo se suelta al rearmar) y
+/// devuelve las filas de `query` sin él; el launcher sigue abierto. `async`: rearmar los
+/// atajos necesita el hilo principal libre.
+#[tauri::command]
+pub async fn delete_command(app: AppHandle, id: String, query: String) -> Result<Vec<Row>, String> {
+    let written = super::edit_config(&app, |src| zapdos_core::config::delete_command(src, &id));
+    let config = match written {
+        Ok(written) => written.or_else(|| current_config(&app)),
+        Err(e) => {
+            eprintln!("zapdos: comando sin eliminar: {e}");
+            notify(&app, &format!("No se pudo eliminar el comando: {e}"));
+            return Err(e);
+        }
+    };
+    eprintln!("zapdos: comando eliminado id={id}");
+    let state = app.state::<Picking>();
+    let mut picking = state.0.lock().unwrap();
+    let Some(picker) = picking.as_mut() else {
+        return Ok(vec![]);
+    };
+    if let Some(config) = config {
+        picker.config = config;
+    }
+    let rows = picker.rows(&query);
+    log_rows(&rows);
+    Ok(rows)
+}
+
+/// Solo en depuración (e2e): las filas que muestra el launcher, al abrirse y al eliminar.
+fn log_rows(rows: &[Row]) {
+    if cfg!(debug_assertions) {
+        let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+        eprintln!("zapdos: launcher filas={}", ids.join(","));
     }
 }
 

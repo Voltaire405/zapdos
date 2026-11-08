@@ -49,7 +49,7 @@ open --env ZAPDOS_CONFIG=$PWD/commands.toml target/debug/bundle/macos/Zapdos.app
 Permisos, una sola vez:
 
 - **Accesibilidad:** System Settings → Privacy & Security → Accessibility → activa «Zapdos». `codesign` puede preguntar si usa la clave: elige **Always Allow**.
-- **Llavero:** las keys de los proveedores viven en él (service `zapdos`, account `<provider.id>`) y se guardan desde Ajustes. Cada compilación cambia el cdhash del binario, así que la primera lectura de cada key vuelve a mostrar el diálogo: elige **Always Allow**.
+- **Llavero:** la key de Anthropic vive en él (service `zapdos`, account `anthropic`) y se guarda desde Ajustes. Cada compilación cambia el cdhash del binario, así que la primera lectura de cada key vuelve a mostrar el diálogo: elige **Always Allow**.
 
 ## Limitaciones
 

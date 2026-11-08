@@ -30,77 +30,55 @@ Comportamientos conocidos:
 
 ## Fase 1 — spike con un comando de `commands.toml` (ticket 06)
 
-El spike recibe la ruta de `commands.toml` y, opcionalmente, el id del comando (por defecto, el primero). Sin argumentos sigue en el modo de la Fase 0 (mayúsculas), que es el que usa `gate-fase0.sh`. Los proveedores con `requires_key = true` leen su key del llavero (ticket 07, ver abajo).
+El spike recibe la ruta de `commands.toml` y, opcionalmente, el id del comando (por defecto, el primero). Sin argumentos sigue en el modo de la Fase 0 (mayúsculas), que es el que usa `gate-fase0.sh`. Lee la key de Anthropic del llavero (ticket 07, ver abajo).
 
-Ejemplo para Ollama local (`ollama pull llama3.2`):
+Esquema de `commands.toml` (ADR-0003 y ADR-0004). Los modelos salen del registro de modelos (`claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`), todos servidos por Anthropic:
 
 ```toml
+default_model = "claude-haiku-5-5"   # opcional; sin él, Haiku 5.5
+
 [launcher]
 hotkey = "Alt+Space"
 
 [tray]
 visible = true
 
-[[provider]]
-id = "ollama"
-kind = "openai_compat"
-base_url = "http://localhost:11434/v1"
-requires_key = false
-
 [[command]]
 id = "corregir"
 title = "Corregir ortografía"
-input = ["selection", "clipboard"]   # {{input}} = la primera fuente no vacía
+model = "claude-sonnet-5-5"   # opcional; sin él, el modelo predeterminado
+effort = "low"                # opcional: low, medium o high; sin él no se envía
 output = "paste"
-provider = "ollama"
-model = "llama3.2"
-temperature = 0.2
-system = "Corrige la ortografía y la gramática. Responde solo con el texto corregido."
-prompt = "{{input}}"
+prompt = """Corrige la ortografía y la gramática. Responde solo con el texto corregido.
+
+{selection}"""
 ```
+
+El prompt usa marcadores: `{selection}` (la selección del destino), `{clipboard}` (el texto del clipboard) y `{argument name="…"}` (lo que se escribe en el campo con ese nombre del launcher; admite `default="…"` como en Raycast; `{argument}` sin nombre se llama «argumento»). Un argumento vacío sin `default` impide ejecutar. Un comando con argumentos lanzado por su atajo abre el launcher con él resaltado y el foco en su primer campo. Otros marcadores entre llaves (`{snippet}`, `{browser-tab}`) quedan como texto literal. Al ejecutar el comando por su atajo solo se lee lo que piden sus marcadores; si uno queda vacío, avisa («No hay texto seleccionado» / «El clipboard no tiene texto») y no se llama al proveedor. Un prompt sin marcadores se envía tal cual. La sintaxis v1 (`[[provider]]`, `input`, `provider`, `temperature`, `system`, `{{input}}`) da un error con su línea que dice qué cambiar. Nunca se envía `temperature`: los modelos del registro la rechazan.
 
 ```sh
 cargo build && codesign --force --sign "Zapdos Dev" target/debug/zapdos-spike
 target/debug/zapdos-spike commands.toml corregir
 ```
 
-Selecciona texto en TextEdit y pulsa ⌃⌥U: los deltas salen en la terminal y, al terminar, la respuesta reemplaza la selección y el clipboard se restaura. La línea del log añade `fuente=` y `llm_ms=`. Sin selección ni texto en el clipboard el resultado es `NoInput` y no se llama al LLM. Un error de configuración se informa con su línea y el spike sale con código 2.
+Selecciona texto en TextEdit y pulsa ⌃⌥U: los deltas salen en la terminal y, al terminar, la respuesta reemplaza la selección y el clipboard se restaura. La línea del log añade `marcadores=` y `llm_ms=`. Con un marcador vacío el resultado es `Empty(<marcador>)` y no se llama al LLM. Un error de configuración se informa con su línea y el spike sale con código 2.
 
-Verificación automática sin Ollama: `cargo test -p zapdos-core` incluye una Invocación de extremo a extremo contra un servidor OpenAI-compatible falso en `127.0.0.1` (fixtures SSE en `crates/zapdos-core/fixtures/`).
-
-Manual (requiere Ollama): la Invocación real en TextEdit.
+Verificación automática sin red: `cargo test -p zapdos-core` incluye una Invocación de extremo a extremo contra un servidor Anthropic falso en `127.0.0.1` (fixtures SSE en `crates/zapdos-core/fixtures/`), con y sin `effort`. El adapter compatible con OpenAI sigue en el código, sin uso (ADR-0004).
 
 ## Fase 1 — Anthropic y keys en el llavero (ticket 07)
 
-Las keys viven en el llavero de macOS como generic password, service `zapdos`, account `<provider.id>`:
+Las keys viven en el llavero de macOS como generic password, service `zapdos`, account `anthropic`:
 
 ```sh
 target/debug/zapdos-spike key anthropic   # pide la key sin eco y la guarda
 # equivalente: security add-generic-password -U -s zapdos -a anthropic -w
 ```
 
-Proveedor Anthropic en `commands.toml` (`base_url` incluye `/v1`, como en `openai_compat`):
-
-```toml
-[[provider]]
-id = "anthropic"
-kind = "anthropic"
-base_url = "https://api.anthropic.com/v1"
-
-[[command]]
-id = "corregir"
-title = "Corregir ortografía"
-provider = "anthropic"
-model = "claude-haiku-5-5"
-system = "Corrige la ortografía y la gramática. Responde solo con el texto corregido."
-prompt = "{{input}}"
-```
-
-Si el proveedor requiere key y no está en el llavero, el spike sale con código 2 y un mensaje que indica cómo guardarla, sin llamar a la red.
+Si la key no está en el llavero, el spike sale con código 2 y un mensaje que indica cómo guardarla, sin llamar a la red.
 
 La primera lectura de la key por un binario nuevo (cada `cargo build` lo cambia) abre el diálogo del llavero de macOS: pulsa «Permitir siempre». Mientras el diálogo esté abierto, la llamada queda bloqueada.
 
-Prueba real (manual, gasta tokens, nunca en CI): una petición corta a Anthropic (`claude-haiku-5-5`) y otra a OpenAI (`gpt-4o-mini`) a través de los adapters, con las keys del llavero:
+Prueba real (manual, gasta tokens, nunca en CI): una petición corta a Anthropic (`claude-haiku-5-5`, `effort = "low"`) a través del adapter, con la key del llavero:
 
 ```sh
 cargo test -p zapdos-core --test e2e_real -- --ignored
@@ -113,7 +91,7 @@ Fixtures: `crates/zapdos-core/fixtures/anthropic.sse` es un stream real grabado 
 Con el spike en modo comando (`target/debug/zapdos-spike commands.toml <id>`):
 
 - **Cancelar:** pulsa ⌃⌥U otra vez mientras salen los deltas. El log muestra `cancelando…` y `resultado=Cancelled`; no se pega nada y el clipboard queda como estaba. La Invocación corre en un hilo aparte para que el atajo siga llegando. El stream se corta al recibir el siguiente trozo (como mucho, el timeout de inactividad).
-- **Errores:** el resultado es `LlmFailed("…")` con un mensaje corto y el código: `key inválida (401)`, `rate limit (429)`, `proveedor caído (5xx)`, `tiempo agotado`, `sin conexión` u `HTTP <código>` en otro caso. Un evento de error dentro del stream muestra solo su `type` (`error del proveedor: api_error`). El cuerpo de la respuesta nunca llega al mensaje ni al log: el 401 de OpenAI repite parte de la key. Para ver `sin conexión`, para Ollama y pulsa ⌃⌥U.
+- **Errores:** el resultado es `LlmFailed("…")` con un mensaje corto y el código: `key inválida (401)`, `rate limit (429)`, `proveedor caído (5xx)`, `tiempo agotado`, `sin conexión` u `HTTP <código>` en otro caso. Un evento de error dentro del stream muestra solo su `type` (`error del proveedor: api_error`). El cuerpo de la respuesta nunca llega al mensaje ni al log: el 401 de OpenAI repite parte de la key. Para ver `sin conexión`, desconecta la red y pulsa ⌃⌥U.
 - **Post-proceso:** el resultado se pega sin espacios sobrantes. Con `strip_code_fence = true` en el comando, se quita un bloque ```` ``` ```` que envuelva toda la respuesta.
 
 Timeouts: 10 s de conexión y 60 s de inactividad del stream (`llm::Timeouts`, configurables en Ajustes y en `llm::connect`). En reqwest blocking, el `timeout` del cliente vale para cada lectura, así que actúa como timeout de inactividad, no total.
@@ -142,12 +120,23 @@ open --env ZAPDOS_CONFIG=$PWD/commands.toml --stdout /tmp/zapdos.log --stderr /t
 E2E automático contra Anthropic (`claude-haiku-5-5`, sin `temperature`), conduciendo TextEdit:
 
 ```sh
-./scripts/e2e-fase2.sh
+./scripts/e2e-fase2.sh                     # todos los grupos
+./scripts/e2e-fase2.sh importar exportar   # solo esos grupos
 ```
+
+Grupos (se ejecutan en el orden del script, y cada uno funciona solo; un nombre desconocido aborta): `panel`, `arranque`, `pegar` (atajo de comando y vista de resultado), `launcher`, `argumentos`, `importar`, `exportar`, `editor` (crear, editar, duplicar, eliminar) y `recarga`. `panel` y `recarga` no necesitan key ni Accesibilidad; `--panel` y `--recarga` siguen valiendo. El script sale con código distinto de 0 si alguna fila tiene ❌.
 
 Comprueba: activación Accessory (sin Dock ni ⌘Tab), instancia única, atajo → vista de resultado con foco → Return pega y el clipboard queda idéntico, `output = "copy"` → Return copia sin tocar el documento, y Esc durante el stream no pega nada y deja el clipboard idéntico. Ticket 11: ⌘K → Copy Response copia sin tocar el documento; clic fuera durante el stream oculta la ventana, un atajo de comando en vuelo se ignora y el atajo del launcher reabre el resultado, que Return pega en Script Editor (la app activa al reabrir, con Automatización concedida); un comando con un resultado pendiente lo descarta. Resumen en `target/e2e2/resultado.md` y log de la app en `target/e2e2/app.log`.
 
-«Con foco» significa que el panel es la ventana clave (ticket 17): la app al frente sigue siendo la de origen, y el script lo lee de la línea de depuración `zapdos: ventana key=true app_activa=false` del log. Sin teclas ni key (sirve desde una shell de agente): `./scripts/e2e-fase2.sh --panel` abre y cierra el launcher con el hook `--icono=launcher` y comprueba `key=true`, que no se oculta por pérdida de foco y que TextEdit sigue al frente; después abre Ajustes (`--icono=settings`) y comprueba `zapdos: ajustes key=true`; la cierra como Esc/⌘W (`--settings=close`, que solo la oculta) y al reabrirla sigue siendo clave sin crear otra ventana.
+«Con foco» significa que el panel es la ventana clave (ticket 17): la app al frente sigue siendo la de origen, y el script lo lee de la línea de depuración `zapdos: ventana key=true app_activa=false` del log. Sin teclas ni key (sirve desde una shell de agente): `./scripts/e2e-fase2.sh panel` abre y cierra el launcher con el hook `--icono=launcher` y comprueba `key=true`, que no se oculta por pérdida de foco y que TextEdit sigue al frente; después abre Ajustes (`--icono=settings`) y comprueba `zapdos: ajustes key=true`; la cierra como Esc/⌘W (`--settings=close`, que solo la oculta) y al reabrirla sigue siendo clave sin crear otra ventana.
+
+Latencia de apertura del launcher (ticket 02), aparte porque abre el launcher 20 veces:
+
+```sh
+./scripts/e2e-latencia.sh            # SKIP_BUILD=1 reutiliza el .app compilado
+```
+
+Con TextEdit al frente, ⌃⌥K 20 veces: p95 de `launcher visible_ms` < 200 ms con la ventana visible y clave en las 20, y la misma tecla la cierra (toggle). Abrir el launcher no lee nada del destino, así que basta una app (p95 medidos el 2026-11-08: 5,7/5,2/5,8 ms con TextEdit/Chrome/VS Code). Córrelo al tocar la apertura del launcher o el panel. Resumen en `target/e2e-latencia/resultado.md`.
 
 Pasos manuales, una sola vez:
 
@@ -180,36 +169,38 @@ Manual (sin script):
 - Salir con un stream en vuelo deja el clipboard intacto: lanza `largo` de `e2e-fase2.sh`, pulsa Salir durante el stream y compara el clipboard.
 - «Acerca de» y «Abrir commands.toml».
 
-No corras este e2e a la vez que otro (`e2e-fase2.sh`): comparten bundle id, instancia única y `pkill -x zapdos`.
+No corras este e2e a la vez que otro (`e2e-fase2.sh`, `e2e-latencia.sh`): comparten bundle id, instancia única y `pkill -x zapdos`. Con varios agentes, cada e2e va bajo `/usr/bin/lockf -k /private/tmp/zapdos-e2e.lock`.
 
 ## Fase 3 — endurecimiento: caché de estrategia, recarga en caliente y logs (ticket 15)
 
 ```sh
-./scripts/e2e-fase2.sh --recarga   # sin key, Accesibilidad ni teclas
+./scripts/e2e-fase2.sh recarga   # sin key, Accesibilidad ni teclas
 ```
 
 Con la app en marcha, añade un `[[command]]` con atajo a `commands.toml` (aparece `atajo … → nuevo` y `configuración cargada` en ≤ 1 s), lo rompe (`commands.toml, línea N: …; se mantiene la configuración anterior`, evento `config://invalid` para el icono) y lo restaura. Después comprueba que el log rotativo `~/Library/Logs/com.voltaire405.zapdos/zapdos.log` existe y no contiene keys ni los textos del e2e. El e2e completo (`./scripts/e2e-fase2.sh`) también lo ejecuta, tras pegar y copiar, así que ahí se busca además el texto real capturado. El log rota a `zapdos.log.1` al pasar de 1 MiB (test en `zapdos-core`).
 
 Caché de estrategia: cubierta con fakes (`cargo test -p zapdos-core estrategia`). Manual: selecciona texto en VS Code y lanza un comando dos veces; la segunda línea `app=com.microsoft.VSCode` no tiene etapa `ax:` y termina en `cache=copia_simulada`, con `captura_ms` menor.
 
-## Fase 2 — Ajustes: keys, tiempos y permiso (ticket 13)
+## Fase 2 — Ajustes: IA, tiempos y permiso (tickets 13 y 04)
 
-Ajustes se abre con ⌘, en el launcher o con «Ajustes…» en el menú del icono. Secciones: permiso de Accesibilidad, proveedores (guardar y probar la key), atajos (ticket 14), `commands.toml` con «Abrir en editor» y tiempos (restauración del clipboard, timeout de conexión y de inactividad). Los tiempos se guardan en `settings.json`, junto a `commands.toml`, y se aplican desde la siguiente Invocación, sin reiniciar. «Probar» hace `GET {base_url}/models` con la key del llavero (no gasta tokens) y muestra el mismo error corto que una Invocación.
+Ajustes se abre con ⌘, en el launcher, con su fila «Ajustes» o con «Ajustes…» en el menú del icono. Secciones: permiso de Accesibilidad, IA (key de Anthropic y modelo predeterminado), atajos (ticket 14), `commands.toml` con «Abrir en editor» y tiempos (restauración del clipboard, timeout de conexión y de inactividad). Los tiempos se guardan en `settings.json`, junto a `commands.toml`, y se aplican desde la siguiente Invocación, sin reiniciar. «Guardar» comprueba la key con `GET /v1/models` (no gasta tokens): «Key válida» la guarda, «Key inválida (401)» no, y «No se pudo comprobar (…)» (sin red, timeout, 5xx) la guarda igual. El modelo predeterminado se escribe en `default_model` de `commands.toml` conservando comentarios. Un comando sin key muestra «Configura tu key de Anthropic» y Enter abre Ajustes en IA.
 
 El WebView manda la key para guardarla, pero solo recibe si existe (`has_key`), y saber si existe no lee el valor, así que no abre el diálogo del llavero.
 
 Lo comprueba `./scripts/e2e-icono.sh`, que funciona desde el shell del agente:
 
-- **Key:** guarda una key FALSA con `zapdos --settings=save_key:e2e-fake:<key>` y comprueba que queda en el llavero. Los payloads que pide el WebView (`ajustes payload=…` en el log de depuración) pasan de `has_key:false` a `has_key:true` y ni ellos ni los logs contienen la key. La entrada se borra al terminar.
-- **Probar:** la prueba contra un servidor local devuelve `key inválida (401)`, y el servidor recibió la key del llavero.
-- **Tiempos:** con un idle de 1 s guardado en caliente, la misma prueba da `tiempo agotado` en ~1 s.
+- **Key:** con `ZAPDOS_KEY_ACCOUNT=e2e-fake` (la key real nunca se lee ni se pisa) y `ZAPDOS_ANTHROPIC_URL` apuntando a un servidor local, guarda keys FALSAS con `zapdos --settings=save_key:<key>`: la inválida (401) no llega al llavero, la válida sí, y sin servidor se guarda igual («sin red»). `--settings=delete_key` la borra. Los payloads que pide el WebView (`ajustes payload=…` en el log de depuración) pasan de `has_key:false` a `has_key:true` y ni ellos, ni los logs, ni el toml contienen la key. La entrada se borra al terminar.
+- **Tiempos:** con un idle de 1 s guardado en caliente, guardar una key contra un servidor lento da «No se pudo comprobar (tiempo agotado)» en ~1 s.
+- **Modelo:** `--settings=default_model:<id>` cambia solo el valor de `default_model` (conserva su comentario) y rechaza un id fuera del registro sin escribir.
+- **Sin key:** un comando sin key muestra el aviso en la vista de resultado y Return (System Events) abre Ajustes en `sección=ia`.
+- **Launcher:** ⌘, y ↓ + Return sobre la fila «Ajustes» abren Ajustes; tras cambiar el atajo del launcher a ⌃⌥J, ⌃⌥J lo abre y ⌥Space ya no.
 - **Permiso:** en depuración, `ZAPDOS_AX_FILE` sustituye a `AXIsProcessTrusted` (`1` concedido, `0` revocado). Con `0`, el icono pasa a `attention` en ≤ 5 s (sondeo cada 2 s), y al arrancar con `0` se abre Ajustes en la sección Permisos. El botón abre *Privacidad y seguridad → Accesibilidad*.
 
 Manual (sin script):
 
 - Revocar de verdad el permiso de Zapdos en Ajustes del Sistema con la app abierta: el icono pasa a `attention` en ≤ 5 s.
-- «Probar» con las keys reales: la primera lectura de una key guardada con `security` abre el diálogo del llavero.
-- ⌘, desde el launcher.
+- Pegar la key real con ⌘V en IA y guardarla: «Key válida».
+- ⌘, y ↓/Return sobre la fila «Ajustes» con el teclado real (el e2e usa `--launcher-key`).
 - Un retardo de restauración editado se nota en la siguiente Invocación.
 
 ## Fase 2 — grabador de atajos (ticket 14)
@@ -237,6 +228,22 @@ open --env ZAPDOS_CONFIG=$PWD/target/e2e2/commands.toml target/debug/bundle/maco
 1. En TextEdit, escribe `hola zapdos` y selecciónalo.
 2. ⌃⌥K → escribe `may` → Return (ejecuta «Mayúsculas») → Return (pega). Esperado: `HOLA ZAPDOS`.
 3. ⌃⌥K → escribe `eco` → Tab → escribe un argumento → Return → Return. Esperado: el argumento procesado en TextEdit.
-4. Comprueba que `recents.json` (en el directorio de datos de la app) lista los comandos usados.
+4. Argumentos en línea (ticket 03), con un documento vacío en TextEdit:
+   - ⌃⌥K → escribe `dos`. Esperado: junto a la búsqueda aparecen los campos `primera` y `segunda`.
+   - Tab salta a `primera`, Tab a `segunda` y Tab vuelve a la búsqueda; ⇧Tab retrocede.
+   - Con `primera` vacío, Return no ejecuta: el campo se marca en rojo y recibe el foco.
+   - Escribe `hola` y `zapdos` → Return → Return. Esperado: `HOLA ZAPDOS`.
+   - ⌃⌥D (atajo de «dos»). Esperado: el launcher abre con «Dos argumentos» resaltado y el cursor en `primera`; escribir llega a ese campo.
+5. Comprueba que `recents.json` (en el directorio de datos de la app) lista los comandos usados.
 
 Verificado a mano el 2026-11-07 (paso 2).
+
+### Editor de comandos con el teclado real (manual, ticket 05 → 09)
+
+`e2e-fase2.sh` guarda comandos por el gancho de depuración `zapdos --editor=<new|id>:<json>` (el mismo camino que ⌘Enter) y comprueba crear, ejecutar, editar con su atajo sin reiniciar y que, con el toml inválido, guardar falla con la línea sin tocar el archivo. Lo que solo se puede probar con el teclado real:
+
+1. ⌃⌥K → «Crear comando» → Return: se abre el editor vacío con el foco en Nombre.
+2. Escribe un nombre y, en el prompt, `{`: aparece el menú Selected Text / Clipboard Text / Argument. ↓↑ y Return insertan `{selection}` o `{clipboard}`; Argument pide un nombre e inserta `{argument name="…"}`; Esc deja la llave escrita. El botón `{ }` abre el mismo menú.
+3. Modelo, esfuerzo (solo los que admite el modelo), Pegar/Copiar y el atajo con el grabador (un atajo en uso avisa y no se guarda). Abrir las opciones no oculta el panel.
+4. ⌘Enter sin nombre o sin prompt marca el campo y no guarda; con ambos, vuelve al launcher con el comando.
+5. ⌘K sobre un comando → Editar → cambia algo → Esc: pide confirmar; «Seguir editando» vuelve al editor y «Descartar», al launcher.

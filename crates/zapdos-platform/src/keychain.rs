@@ -3,7 +3,6 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use zapdos_core::config::Provider;
 
 /// Llavero: service `zapdos`, account = id del proveedor.
 pub const SERVICE: &str = "zapdos";
@@ -11,15 +10,20 @@ pub const SERVICE: &str = "zapdos";
 /// Los e2e la usan porque cada compilación cambia el cdhash y el llavero volvería a pedir
 /// la contraseña.
 const TEST_KEYS_ENV: &str = "ZAPDOS_TEST_KEYS_DIR";
+/// Solo en depuración: otra account para la key, para que los e2e de Ajustes nunca pisen
+/// la key real.
+const ACCOUNT_ENV: &str = "ZAPDOS_KEY_ACCOUNT";
 
-/// La key del proveedor si la requiere (`None` si no hay). Solo «no existe» cuenta como
-/// falta de key; otro error (diálogo denegado…) se devuelve. Leerla puede abrir el diálogo
-/// del llavero. Si el proveedor no tiene key de prueba, se sigue con el llavero.
-pub fn read_key(p: &Provider) -> Result<Option<String>, String> {
-    let id = p.id.get_ref();
-    if !p.requires_key {
-        return Ok(None);
-    }
+/// La account del llavero del proveedor `id` (el gancho de depuración la sustituye).
+pub fn account(id: &str) -> String {
+    zapdos_core::debug_env(ACCOUNT_ENV).unwrap_or_else(|| id.to_string())
+}
+
+/// La key del proveedor `id` (`None` si no hay). Solo «no existe» cuenta como falta de
+/// key; otro error (diálogo denegado…) se devuelve. Leerla puede abrir el diálogo del
+/// llavero. Si el proveedor no tiene key de prueba, se sigue con el llavero.
+pub fn read_key(id: &str) -> Result<Option<String>, String> {
+    let id = &account(id);
     if let Some(dir) = zapdos_core::debug_env(TEST_KEYS_ENV)
         && let Some(key) = key_from_test_dir(Path::new(&dir), id)
     {
@@ -34,9 +38,17 @@ pub fn read_key(p: &Provider) -> Result<Option<String>, String> {
 
 /// Guarda (o sustituye) la key del proveedor `id`.
 pub fn save_key(id: &str, key: &str) -> Result<(), String> {
-    keyring::Entry::new(SERVICE, id)
+    keyring::Entry::new(SERVICE, &account(id))
         .and_then(|e| e.set_password(key))
         .map_err(|e| format!("no se pudo guardar en el llavero: {e}"))
+}
+
+/// Borra la key del proveedor `id`; si no había, no es un error.
+pub fn delete_key(id: &str) -> Result<(), String> {
+    match keyring::Entry::new(SERVICE, &account(id)).and_then(|e| e.delete_credential()) {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(e) => Err(format!("no se pudo borrar del llavero: {e}")),
+    }
 }
 
 /// Si hay key en el llavero, sin leer su valor: la búsqueda solo carga atributos, así no
@@ -45,7 +57,8 @@ pub fn has_key(id: &str) -> bool {
     if keyring::Entry::store_status().is_err() {
         return false;
     }
-    let spec = HashMap::from([("service", SERVICE), ("user", id)]);
+    let id = account(id);
+    let spec = HashMap::from([("service", SERVICE), ("user", id.as_str())]);
     keyring_core::Entry::search(&spec).is_ok_and(|found| !found.is_empty())
 }
 

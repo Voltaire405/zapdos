@@ -19,12 +19,16 @@ mod app {
         }};
     }
 
+    mod editor;
+    mod export;
+    mod import;
     mod launcher;
     mod recorder;
     mod settings;
     mod status_icon;
 
     use crate::hotkey::PressGate;
+    use std::collections::HashMap;
     use std::path::PathBuf;
     use std::sync::OnceLock;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -36,7 +40,7 @@ mod app {
     use zapdos_core::config::{Command, Config, ConfigHandle};
     use zapdos_core::in_flight::{InFlight, Ticket};
     use zapdos_core::invocation::{Action, FOCUS_POLL, FOCUS_TIMEOUT, Launch, Outcome, Report, Ui};
-    use zapdos_core::llm::{LlmProvider, connect};
+    use zapdos_core::llm::{ChatRequest, LlmProvider, NO_KEY, anthropic, connect};
     use zapdos_core::log::{MAX_LOG_BYTES, RotatingLog};
     use zapdos_core::ports::{Destination, FocusTracker};
     use zapdos_platform::macos::{MacOs, float_over_fullscreen, into_panel, ports};
@@ -80,10 +84,18 @@ mod app {
                 launcher::search,
                 launcher::launch,
                 launcher::close_launcher,
+                launcher::leave_launcher,
+                launcher::open_launcher,
+                launcher::editor_dirty,
+                launcher::delete_command,
+                editor::editor_state,
+                editor::save_command,
+                recorder::check_hotkey,
                 settings::open_settings,
                 settings::settings_state,
                 settings::save_key,
-                settings::test_key,
+                settings::delete_key,
+                settings::save_default_model,
                 settings::save_settings,
                 settings::open_config,
                 settings::open_accessibility,
@@ -113,6 +125,8 @@ mod app {
                     {
                         eprintln!("zapdos: ventana oculta al perder el foco");
                         let _ = blurred.hide();
+                        // El grabador del editor no recibe siempre el blur del DOM.
+                        recorder::release(blurred.app_handle());
                     }
                 });
                 status_icon::install(app.handle())?;
@@ -132,6 +146,17 @@ mod app {
     /// - `--icono=<id>` pulsa ese ítem del menú del icono de estado.
     /// - `--settings=<orden>` conduce Ajustes (ver `settings::debug`).
     /// - `--hotkey=<launcher|id>:<atajo>` guarda un atajo como el grabador.
+    /// - `--launcher=<id|close>` elige esa fila del launcher abierto, o lo cierra (como Esc);
+    ///   cada `--arg=<nombre>=<valor>` rellena un campo de argumento.
+    /// - `--editor=<new|id>:<json>` guarda un comando como ⌘Enter en el editor.
+    /// - `--importar=<ruta>` importa ese JSON de Raycast sin panel ni diálogos; cada conflicto
+    ///   se resuelve con `--conflicto=<reemplazar|ambos|omitir>` (por defecto, omitir).
+    /// - `--exportar=<ruta>` exporta todos los comandos a esa ruta sin panel ni alertas;
+    ///   con `--comando=<id>`, solo ese.
+    /// - `--launcher-key=<tecla>` (`Enter`, `ArrowDown`, `Meta+,`…) llega al launcher como
+    ///   del teclado: las teclas de System Events no alcanzan su campo.
+    /// - `--editor-key=<tecla>` (`Meta+Enter`, `Escape`) llega igual al editor abierto, y
+    ///   `--editor-set=<json>` cambia campos de su borrador como si se escribieran.
     fn debug_argv(app: &AppHandle, argv: &[String]) -> bool {
         if !cfg!(debug_assertions) {
             return false;
@@ -147,6 +172,37 @@ mod app {
         } else if let Some((target, hotkey)) = flag("--hotkey=").and_then(|h| h.split_once(':')) {
             let (app, target, hotkey) = (app.clone(), target.to_string(), hotkey.to_string());
             std::thread::spawn(move || recorder::apply(&app, &target, &hotkey));
+        } else if let Some(order) = flag("--editor=") {
+            editor::debug(app, order);
+        } else if let Some(path) = flag("--importar=") {
+            use zapdos_core::config::raycast::Decision;
+            let decision = match flag("--conflicto=") {
+                Some("reemplazar") => Decision::Replace,
+                Some("ambos") => Decision::KeepBoth,
+                _ => Decision::Skip,
+            };
+            let path = path.into();
+            import::run(app, Some(import::Scripted { path, decision }));
+        } else if let Some(path) = flag("--exportar=") {
+            let id = flag("--comando=").map(str::to_string);
+            export::run(app, id, Some(path.into()));
+        } else if let Some(key) = flag("--launcher-key=") {
+            let _ = app.emit_to("main", "debug://launcher-key", key);
+        } else if let Some(key) = flag("--editor-key=") {
+            let _ = app.emit_to("main", "debug://editor-key", key);
+        } else if let Some(patch) = flag("--editor-set=") {
+            let _ = app.emit_to("main", "debug://editor-set", patch);
+        } else if let Some(id) = flag("--launcher=") {
+            match id {
+                "close" => launcher::close_launcher(app.clone(), app.state()),
+                id => {
+                    let arguments = (argv.iter())
+                        .filter_map(|a| a.strip_prefix("--arg=")?.split_once('='))
+                        .map(|(k, v)| (k.to_string(), v.to_string()))
+                        .collect();
+                    launcher::launch(app.state(), id.to_string(), arguments)
+                }
+            }
         } else {
             return false;
         }
@@ -173,6 +229,21 @@ mod app {
     /// La última configuración válida, si hay carpeta de configuración.
     pub fn current_config(app: &AppHandle) -> Option<Arc<Config>> {
         app.try_state::<ConfigHandle>()?.current()
+    }
+
+    /// Edita `commands.toml` con `ConfigHandle::edit` y, si cambió, aplica la config nueva.
+    pub fn edit_config(
+        app: &AppHandle,
+        edit: impl FnOnce(&str) -> Result<String, String>,
+    ) -> Result<Option<Arc<Config>>, String> {
+        let written = app
+            .try_state::<ConfigHandle>()
+            .ok_or("No se encontró commands.toml")?
+            .edit(edit)?;
+        if let Some(config) = &written {
+            applied(app, config);
+        }
+        Ok(written)
     }
 
     /// Carga `commands.toml` en un hilo propio y lo relee cada `CONFIG_POLL` o al pedirlo:
@@ -335,6 +406,7 @@ mod app {
             return false;
         };
         REOPENED.store(false, Ordering::Relaxed);
+        launcher::EDITING.store(false, Ordering::Relaxed);
         let app = app.clone();
         std::thread::spawn(move || {
             let in_flight = app.state::<InFlight>();
@@ -349,33 +421,57 @@ mod app {
         true
     }
 
-    /// El atajo de un comando (o un reciente del menú).
+    /// El atajo de un comando (o un reciente del menú). Con argumentos abre el launcher con
+    /// el comando resaltado, para escribirlos.
     fn start(app: &AppHandle, config: Arc<Config>, index: usize) {
+        // Como en vuelo: el borrador del editor no se descarta por la vista de resultado.
+        if launcher::EDITING.load(Ordering::Relaxed) && launcher::UNSAVED.load(Ordering::Relaxed) {
+            eprintln!("zapdos: atajo ignorado: el editor tiene cambios sin guardar");
+            return notify(
+                app,
+                "Guarda o descarta los cambios del editor antes de usar un atajo",
+            );
+        }
         let command = &config.commands[index];
         let (id, title) = (command.id.get_ref().clone(), command.title.clone());
+        if !command.arguments().is_empty() {
+            launcher::start(app, config, std::time::Instant::now(), Some(id));
+            return;
+        }
         let config = config.clone();
         if spawn_invocation(app, move |app, ticket| {
-            run_invocation(app, &config.commands[index], &config, ticket)
+            run_invocation(app, &config.commands[index], ticket)
         }) {
             status_icon::update(app, |m| m.push_recent(&id, &title));
         }
     }
 
-    fn run_invocation(app: &AppHandle, command: &Command, config: &Config, ticket: Ticket) {
+    fn run_invocation(app: &AppHandle, command: &Command, ticket: Ticket) {
         let window = app.get_webview_window("main").expect("ventana main");
-        // Se captura antes de leer la key: el diálogo del llavero nunca es el destino.
+        // Se captura antes de leer la key: el diálogo del llavero nunca es el destino. Solo
+        // se lee lo que piden los marcadores del comando.
         let ports = ports();
-        let launch = match Launch::begin(&ports) {
+        let launch = match Launch::begin(&ports, &command.markers()) {
             Ok(launch) => launch,
-            Err(r) => return report(app, &window, &r),
+            Err(r) => return report(app, &window, &command.title, &r),
         };
-        let llm = match llm_for(app, command, config) {
-            Ok(llm) => llm,
-            Err(e) => {
-                eprintln!("zapdos: {e}");
-                return notify(app, &e); // soltar `launch` restaura el clipboard
-            }
-        };
+        match run_launch(app, &window, command, launch, Default::default(), ticket) {
+            Ok(r) => report(app, &window, &command.title, &r),
+            Err(e) => notify(app, &e), // `launch` ya se soltó: el clipboard está restaurado
+        }
+    }
+
+    /// Conecta con el proveedor del comando y ejecuta la Invocación ya leída en la vista de
+    /// resultado. `Err` (ya en el log): no se pudo conectar y `launch` se suelta.
+    fn run_launch(
+        app: &AppHandle,
+        window: &WebviewWindow,
+        command: &Command,
+        launch: Launch,
+        arguments: HashMap<String, String>,
+        ticket: Ticket,
+    ) -> Result<Report, String> {
+        let llm = llm_for(app, command).inspect_err(|e| eprintln!("zapdos: {e}"))?;
         let mut ui = WindowUi {
             app: app.clone(),
             window: window.clone(),
@@ -384,23 +480,30 @@ mod app {
             actions: ticket.actions,
         };
         let delay = settings::get(app).restore_delay();
-        let r = launch.run(command, None, &*llm, &ticket.cancel, delay, &mut ui);
-        report(app, &window, &r);
+        Ok(launch.run(command, arguments, &*llm, &ticket.cancel, delay, &mut ui))
     }
 
     /// Registra la Invocación terminada y avisa de su desenlace.
-    fn report(app: &AppHandle, window: &WebviewWindow, report: &Report) {
+    fn report(app: &AppHandle, window: &WebviewWindow, title: &str, report: &Report) {
         eprintln!("zapdos: {report}");
         match &report.outcome {
-            Outcome::NoInput => notify(app, "No hay texto seleccionado"),
+            // En la ventana, como «Configura tu key»: la notificación pasaba desapercibida.
+            Outcome::Empty(marker) => {
+                let _ = window.emit("invocation://start", title);
+                let payload =
+                    serde_json::json!({ "message": marker.empty_message(), "no_key": false });
+                let _ = window.emit("invocation://error", payload);
+                present(window);
+            }
             Outcome::Protected => notify(app, PROTECTED),
             Outcome::Copied | Outcome::CopiedFocusLost | Outcome::CopiedModifiersHeld => {
                 notify(app, "Resultado copiado al portapapeles")
             }
             Outcome::InputCopied => notify(app, "Entrada copiada al portapapeles"),
-            // La vista sigue abierta con el error hasta Esc.
+            // La vista sigue abierta con el error hasta Esc; sin key, Enter abre Ajustes.
             Outcome::LlmFailed(e) => {
-                let _ = window.emit("invocation://error", e);
+                let payload = serde_json::json!({ "message": e, "no_key": e == NO_KEY });
+                let _ = window.emit("invocation://error", payload);
             }
             Outcome::ClipboardWriteFailed | Outcome::PasteFailed => {
                 notify(app, "No se pudo pegar el resultado")
@@ -409,20 +512,35 @@ mod app {
         }
     }
 
-    /// Conecta con el proveedor del comando, con la key del llavero si la pide.
-    /// Los timeouts son los de Ajustes en este momento.
+    /// Conecta con el proveedor del modelo del comando, con la key del llavero.
+    /// Los timeouts son los de Ajustes en este momento. Sin key, un proveedor que falla con
+    /// `NO_KEY` sin tocar la red: la vista de resultado muestra el aviso y Enter abre Ajustes.
     fn llm_for(
         app: &AppHandle,
         command: &Command,
-        config: &Config,
     ) -> Result<Box<dyn LlmProvider + Send + Sync>, String> {
-        let provider = config
-            .provider(command.provider.get_ref())
-            .expect("validado al cargar");
-        let id = provider.id.get_ref();
-        let key = zapdos_platform::keychain::read_key(provider)?;
-        connect(provider, key, settings::get(app).timeouts())
-            .map_err(|e| format!("{e} (llavero: service zapdos, account {id})"))
+        let id = command.registry_model().provider;
+        match zapdos_platform::keychain::read_key(id)? {
+            Some(key) => connect(
+                &anthropic::base_url(),
+                Some(key),
+                settings::get(app).timeouts(),
+            ),
+            None => Ok(Box::new(NoKey)),
+        }
+    }
+
+    struct NoKey;
+
+    impl LlmProvider for NoKey {
+        fn stream(
+            &self,
+            _: &ChatRequest,
+            _: &AtomicBool,
+            _: &mut dyn FnMut(&str),
+        ) -> Result<String, String> {
+            Err(NO_KEY.into())
+        }
     }
 
     /// La vista de resultado de la ventana precreada.
@@ -464,6 +582,9 @@ mod app {
     pub fn present(window: &WebviewWindow) {
         let main = window.label() == "main";
         if main {
+            // Un panel a la vez: al ocultarse la main, AppKit daría la ventana clave a Ajustes
+            // y el ⌘C o ⌘V simulado iría a Ajustes en vez de al destino.
+            settings::hide_settings(window.app_handle());
             place_in_upper_third(window);
         }
         let _ = window.show();
@@ -543,6 +664,26 @@ mod app {
             .title("Zapdos")
             .body(body)
             .show();
+    }
+
+    /// Una alerta nativa con un solo botón, desde cualquier hilo.
+    fn show(app: &AppHandle, message: &'static str, info: String) {
+        on_main(app, move || {
+            zapdos_platform::dialogs::alert(message, &info, &["Aceptar"], None)
+        });
+    }
+
+    /// Ejecuta `f` en el hilo principal y espera su resultado.
+    fn on_main<T: Send + 'static>(
+        app: &AppHandle,
+        f: impl FnOnce() -> T + Send + 'static,
+    ) -> Option<T> {
+        let (tx, rx) = mpsc::channel();
+        app.run_on_main_thread(move || {
+            let _ = tx.send(f());
+        })
+        .ok()?;
+        rx.recv().ok()
     }
 }
 

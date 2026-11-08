@@ -1,10 +1,10 @@
 //! La Invocación: captura → LLM → acción del usuario en la vista de resultado → pegar.
 //! El spike de la Fase 0 pega sin preguntar con `Launch::replace_selection`.
 
-use crate::config::{Command, Inputs, Output, Source};
+use crate::config::{Command, Inputs, Marker, Output};
 use crate::llm::{ChatRequest, LlmProvider};
 use crate::ports::*;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -83,9 +83,8 @@ pub enum Outcome {
     NoDestination,
     /// Destino protegido (entrada segura o diálogo del sistema): ni se capturó ni se pegó.
     Protected,
-    NoSelection,
-    /// Ninguna fuente del comando dio texto: no se llamó al LLM.
-    NoInput,
+    /// Un marcador del prompt quedó vacío: no se llamó al LLM.
+    Empty(Marker),
     LlmFailed(String),
     /// El usuario canceló la Invocación en vuelo: no se pegó nada.
     Cancelled,
@@ -143,8 +142,8 @@ pub struct Report {
     /// Desglose de la captura por etapa, en orden.
     pub stages: Vec<(&'static str, Duration)>,
     pub outcome: Outcome,
-    /// Fuente que dio la entrada (solo en comandos).
-    pub source: Option<Source>,
+    /// Marcadores del prompt (solo en comandos): lo único que se leyó.
+    pub markers: Vec<Marker>,
     /// Duración del stream del LLM (solo en comandos).
     pub llm: Option<Duration>,
     /// La estrategia salió de la caché: no se intentó AX.
@@ -174,8 +173,12 @@ impl fmt::Display for Report {
             let sep = if i == 0 { " etapas=" } else { "," };
             write!(f, "{sep}{name}:{:.1}", d.as_secs_f64() * 1e3)?;
         }
-        if let Some(source) = self.source {
-            write!(f, " fuente={source:?}")?;
+        for (i, m) in self.markers.iter().enumerate() {
+            let sep = if i == 0 { " marcadores=" } else { "," };
+            match m {
+                Marker::Argument(_) => write!(f, "{sep}Argument")?,
+                m => write!(f, "{sep}{m:?}")?,
+            }
         }
         if let Some(d) = self.llm {
             write!(f, " llm_ms={:.1}", d.as_secs_f64() * 1e3)?;
@@ -232,7 +235,7 @@ fn read_by_copy(p: &Ports, report: &mut Report) -> Option<String> {
     p.clipboard.read_text().filter(|s| !s.is_empty())
 }
 
-/// Lo capturado antes de transformar: el guard del clipboard y los textos de las fuentes.
+/// Lo capturado antes de transformar: el guard del clipboard y los textos de los marcadores.
 struct Captured<'a> {
     destination: Destination,
     restore: RestoreGuard<'a>,
@@ -240,9 +243,10 @@ struct Captured<'a> {
     clipboard: Option<String>,
 }
 
-/// Destino, snapshot, texto del clipboard y selección (AX y, si falla, copia simulada).
-/// `None` si no hay destino; el guard restaura el clipboard en cualquier salida posterior.
-fn capture<'a>(p: &Ports<'a>, report: &mut Report) -> Option<Captured<'a>> {
+/// Destino y, de los textos, solo los que piden `wants`: el clipboard y la selección (AX y,
+/// si falla, copia simulada). `None` si no hay destino o está protegido. El guard restaura
+/// el clipboard en cualquier salida posterior si la copia simulada lo pisó.
+fn capture<'a>(p: &Ports<'a>, report: &mut Report, wants: &[Marker]) -> Option<Captured<'a>> {
     let start = Instant::now();
     let destination = p.focus.capture();
     report.bundle_id = destination.as_ref().and_then(|d| d.bundle_id.clone());
@@ -250,50 +254,80 @@ fn capture<'a>(p: &Ports<'a>, report: &mut Report) -> Option<Captured<'a>> {
         report.capture = start.elapsed();
         return None;
     };
-    // Antes del snapshot y del ⌘C: sobre un destino protegido no se lee ni se escribe nada.
+    // Antes de leer nada: sobre un destino protegido no se lee ni se escribe nada.
     if protected(p, &destination) {
         report.outcome = Outcome::Protected;
         report.capture = start.elapsed();
         return None;
     }
-    // Antes de la captura: la copia simulada pisa el clipboard. El guard cubre todas las salidas.
-    let t = Instant::now();
-    let restore = RestoreGuard {
-        clipboard: p.clipboard,
-        snapshot: Some(p.clipboard.snapshot()),
-        delay: Duration::ZERO,
+    let mut captured = Captured {
+        destination,
+        restore: RestoreGuard {
+            clipboard: p.clipboard,
+            snapshot: None,
+            delay: Duration::ZERO,
+        },
+        selection: None,
+        clipboard: None,
     };
+    read_texts(p, report, &mut captured, wants, &mut || true);
+    report.capture = start.elapsed();
+    Some(captured)
+}
+
+/// Los textos de `wants` en `captured`: el clipboard y la selección. `before_copy` corre
+/// justo antes de la copia simulada; `false` = no copiar.
+fn read_texts(
+    p: &Ports,
+    report: &mut Report,
+    captured: &mut Captured,
+    wants: &[Marker],
+    before_copy: &mut dyn FnMut() -> bool,
+) {
     // El texto del clipboard se lee antes de que lo pise el ⌘C simulado.
-    let clipboard = p.clipboard.read_text();
-    report.stages.push(("snapshot", t.elapsed()));
+    if wants.contains(&Marker::Clipboard) {
+        captured.clipboard = p.clipboard.read_text();
+    }
+    if wants.contains(&Marker::Selection) {
+        let Captured {
+            destination,
+            restore,
+            ..
+        } = captured;
+        captured.selection = read_selection(p, report, destination, restore, before_copy);
+    }
+}
+
+/// La selección por AX y, si falla (o la caché lo indica), por copia simulada: solo
+/// entonces se toma el snapshot del clipboard, que el guard restaura.
+fn read_selection(
+    p: &Ports,
+    report: &mut Report,
+    destination: &Destination,
+    restore: &mut RestoreGuard,
+    before_copy: &mut dyn FnMut() -> bool,
+) -> Option<String> {
     let bundle_id = destination.bundle_id.as_deref();
     report.cached = p.cache.copy_only(bundle_id);
-    let ax = if report.cached {
-        None
-    } else {
+    if !report.cached {
         let t = Instant::now();
-        let ax = p.selection.read(&destination).filter(|s| !s.is_empty());
+        let ax = p.selection.read(destination).filter(|s| !s.is_empty());
         report.stages.push(("ax", t.elapsed()));
-        ax
-    };
-    let selection = match ax {
-        Some(text) => Some((text, ReadStrategy::Ax)),
-        None => read_by_copy(p, report).map(|t| (t, ReadStrategy::SimulatedCopy)),
-    };
-    if selection
-        .as_ref()
-        .is_some_and(|(_, s)| *s == ReadStrategy::SimulatedCopy)
-    {
-        p.cache.remember_copy(bundle_id);
+        if ax.is_some() {
+            report.strategy = Some(ReadStrategy::Ax);
+            return ax;
+        }
     }
-    report.capture = start.elapsed();
-    report.strategy = selection.as_ref().map(|(_, s)| *s);
-    Some(Captured {
-        destination,
-        restore,
-        selection: selection.map(|(t, _)| t),
-        clipboard,
-    })
+    if !before_copy() {
+        return None;
+    }
+    let t = Instant::now();
+    restore.snapshot = Some(p.clipboard.snapshot());
+    report.stages.push(("snapshot", t.elapsed()));
+    let text = read_by_copy(p, report)?;
+    p.cache.remember_copy(bundle_id);
+    report.strategy = Some(ReadStrategy::SimulatedCopy);
+    Some(text)
 }
 
 /// Escribe `text` en el clipboard y simula ⌘V; el guard restaura tras `restore_delay`.
@@ -324,10 +358,10 @@ fn paste(
     report.paste = Some(start.elapsed());
 }
 
-/// La Invocación de un comando: captura → `ui.show` → LLM (deltas a `ui`) → `ui.decide`
+/// La Invocación de un comando: captura de lo que piden sus marcadores → `ui.show` → LLM (deltas a `ui`) → `ui.decide`
 /// → acción (primaria o del menú; Retry vuelve a `ui.show`). El clipboard se restaura tras
-/// capturar, así que un resultado pendiente no retiene el del usuario. Sin entrada no se
-/// muestra nada ni se llama al LLM; ante un error, Esc o `cancel` no se pega.
+/// capturar, así que un resultado pendiente no retiene el del usuario. Con un marcador vacío
+/// no se muestra nada ni se llama al LLM; ante un error, Esc o `cancel` no se pega.
 pub fn invoke(
     p: &Ports,
     command: &Command,
@@ -336,40 +370,75 @@ pub fn invoke(
     restore_delay: Duration,
     ui: &mut dyn Ui,
 ) -> Report {
-    match Launch::begin(p) {
-        Ok(launch) => launch.run(command, None, llm, cancel, restore_delay, ui),
+    match Launch::begin(p, &command.markers()) {
+        Ok(launch) => launch.run(command, HashMap::new(), llm, cancel, restore_delay, ui),
         Err(report) => *report,
     }
 }
 
-/// Una Invocación capturada antes de saber el comando: el launcher la abre, el usuario
-/// elige y `run` sigue como `invoke`. Soltarla sin `run` restaura el clipboard.
+/// Una Invocación capturada: el atajo de un comando la abre con sus marcadores; el launcher,
+/// sin ninguno, y `read` lee los del comando elegido. `run` sigue como `invoke`. Soltarla sin `run`
+/// restaura el clipboard.
 pub struct Launch<'a> {
     ports: &'a Ports<'a>,
     report: Report,
     captured: Captured<'a>,
-    /// Selección y clipboard capturados (sin argumento todavía).
+    /// Lo capturado de `wants` (sin argumento todavía).
     pub inputs: Inputs,
+    /// Los marcadores ya leídos.
+    read: Vec<Marker>,
 }
 
 impl<'a> Launch<'a> {
-    /// Captura destino, snapshot y textos. `Err` con el registro si no hay destino.
-    pub fn begin(p: &'a Ports<'a>) -> Result<Launch<'a>, Box<Report>> {
+    /// Captura el destino y los textos de los marcadores `wants`. `Err` con el registro si
+    /// no hay destino o está protegido.
+    pub fn begin(p: &'a Ports<'a>, wants: &[Marker]) -> Result<Launch<'a>, Box<Report>> {
         let mut report = Report::default();
-        let Some(mut captured) = capture(p, &mut report) else {
+        let Some(mut captured) = capture(p, &mut report, wants) else {
             return Err(Box::new(report));
         };
         let inputs = Inputs {
             selection: captured.selection.take(),
             clipboard: captured.clipboard.take(),
-            argument: None,
+            ..Inputs::default()
         };
         Ok(Launch {
             ports: p,
             report,
             captured,
             inputs,
+            read: wants.to_vec(),
         })
+    }
+
+    /// Lee lo que pide `command` y no se leyó al abrir (el launcher abre sin leer nada):
+    /// primero por AX y, si falla, por copia simulada tras `hide`, que oculta la ventana y
+    /// devuelve el teclado al destino (`false` = no copiar). `Err` si el destino está
+    /// protegido ahora.
+    pub fn read(
+        mut self,
+        command: &Command,
+        hide: &mut dyn FnMut() -> bool,
+    ) -> Result<Launch<'a>, Box<Report>> {
+        let wants: Vec<Marker> = (command.markers().into_iter())
+            .filter(|m| !matches!(m, Marker::Argument(_)) && !self.read.contains(m))
+            .collect();
+        if wants.is_empty() {
+            return Ok(self);
+        }
+        let p = self.ports;
+        // El foco pudo caer en una contraseña mientras se elegía.
+        if protected(p, &self.captured.destination) {
+            self.report.outcome = Outcome::Protected;
+            return Err(Box::new(self.report));
+        }
+        let start = Instant::now();
+        read_texts(p, &mut self.report, &mut self.captured, &wants, hide);
+        self.report.capture += start.elapsed();
+        self.inputs.selection = self.inputs.selection.or(self.captured.selection.take());
+        self.inputs.clipboard = self.inputs.clipboard.or(self.captured.clipboard.take());
+        self.read.extend(wants);
+        Ok(self)
     }
 
     pub fn destination(&self) -> &Destination {
@@ -377,7 +446,7 @@ impl<'a> Launch<'a> {
     }
 
     /// Fase 0: pega `transform(selección)` sin vista de resultado y restaura el clipboard
-    /// capturado tras `restore_delay`. Sin selección, `NoSelection`.
+    /// capturado tras `restore_delay`. Sin selección, `Empty(Selection)`.
     pub fn replace_selection(
         self,
         transform: impl FnOnce(String) -> String,
@@ -388,25 +457,25 @@ impl<'a> Launch<'a> {
             mut report,
             mut captured,
             inputs,
+            ..
         } = self;
+        // Sin copia simulada no hubo snapshot: se toma antes de pegar.
+        let restore = &mut captured.restore;
+        restore
+            .snapshot
+            .get_or_insert_with(|| p.clipboard.snapshot());
         match inputs.selection {
-            Some(text) => paste(
-                p,
-                &mut report,
-                &mut captured.restore,
-                &transform(text),
-                restore_delay,
-            ),
-            None => report.outcome = Outcome::NoSelection,
+            Some(text) => paste(p, &mut report, restore, &transform(text), restore_delay),
+            None => report.outcome = Outcome::Empty(Marker::Selection),
         }
         report
     }
 
-    /// Ejecuta `command` sobre lo capturado y, si lo hay, el argumento del launcher.
+    /// Ejecuta `command` sobre lo capturado y los argumentos escritos en el launcher (por nombre).
     pub fn run(
         self,
         command: &Command,
-        argument: Option<String>,
+        arguments: HashMap<String, String>,
         llm: &dyn LlmProvider,
         cancel: &AtomicBool,
         restore_delay: Duration,
@@ -417,8 +486,9 @@ impl<'a> Launch<'a> {
             mut report,
             captured,
             mut inputs,
+            ..
         } = self;
-        inputs.argument = argument;
+        inputs.arguments = arguments;
         let Captured {
             mut destination,
             restore,
@@ -427,18 +497,26 @@ impl<'a> Launch<'a> {
         // La entrada ya está en memoria: el clipboard vuelve a ser del usuario mientras el
         // resultado espera (puede quedar pendiente minutos).
         drop(restore);
-        let resolved = command.resolve(&inputs);
-        report.source = resolved.map(|(s, _)| s);
-        let input = resolved.map(|(_, t)| t.to_string());
-        let (Some(prompt), Some(input)) = (command.render_prompt(&inputs), input) else {
-            report.outcome = Outcome::NoInput;
-            return report;
+        report.markers = command.markers();
+        let prompt = match command.render_prompt(&inputs) {
+            Ok(prompt) => prompt,
+            Err(marker) => {
+                report.outcome = Outcome::Empty(marker);
+                return report;
+            }
+        };
+        // La entrada: los valores de los marcadores; sin marcadores, el prompt.
+        let values: Vec<&str> = (report.markers.iter())
+            .filter_map(|m| inputs.get(m))
+            .collect();
+        let input = match values.is_empty() {
+            true => prompt.clone(),
+            false => values.join("\n\n"),
         };
         let request = ChatRequest {
-            model: &command.model,
-            system: command.system.as_deref(),
+            model: command.registry_model().id,
             prompt: &prompt,
-            temperature: command.temperature,
+            effort: command.effort(),
         };
         let mut text = stream(command, &request, llm, cancel, ui, &mut report);
         loop {
@@ -602,6 +680,8 @@ mod tests {
         secure_input: RefCell<bool>,
         /// Si el usuario suelta los modificadores antes del timeout.
         modifiers_released: bool,
+        /// Lecturas del clipboard (texto o snapshot).
+        clipboard_reads: RefCell<u32>,
     }
 
     impl Fakes {
@@ -622,6 +702,7 @@ mod tests {
                 bundle_id: RefCell::new("com.apple.TextEdit"),
                 secure_input: RefCell::new(false),
                 modifiers_released: true,
+                clipboard_reads: RefCell::new(0),
             }
         }
     }
@@ -659,6 +740,7 @@ mod tests {
     }
     impl ClipboardStore for Fakes {
         fn read_text(&self) -> Option<String> {
+            *self.clipboard_reads.borrow_mut() += 1;
             let items = self.clipboard.borrow();
             let (_, bytes) = items.first()?.iter().find(|(t, _)| t == TEXT)?;
             String::from_utf8(bytes.clone()).ok()
@@ -674,6 +756,7 @@ mod tests {
             self.write_ok && self.set_text(text)
         }
         fn snapshot(&self) -> ClipboardSnapshot {
+            *self.clipboard_reads.borrow_mut() += 1;
             self.clipboard.borrow().clone()
         }
         fn restore(&self, snapshot: &ClipboardSnapshot) -> bool {
@@ -704,7 +787,7 @@ mod tests {
 
     /// La Fase 0: la selección en mayúsculas, pegada sin vista de resultado.
     fn run(f: &Fakes) -> Report {
-        match Launch::begin(&ports(f)) {
+        match Launch::begin(&ports(f), &[Marker::Selection]) {
             Ok(launch) => launch.replace_selection(|s| s.to_uppercase(), Duration::ZERO),
             Err(report) => *report,
         }
@@ -769,7 +852,7 @@ mod tests {
         let mut f = Fakes::with_selection(None);
         f.copied = Some(String::new());
         let e = run(&f);
-        assert_eq!(e.outcome, Outcome::NoSelection);
+        assert_eq!(e.outcome, Outcome::Empty(Marker::Selection));
         assert!(f.pasted.borrow().is_empty());
         assert_eq!(*f.clipboard.borrow(), original());
     }
@@ -784,7 +867,7 @@ mod tests {
             assert_eq!(*f.copies.borrow(), 1);
             assert!(f.pasted.borrow().is_empty());
             assert_eq!(e.strategy, None);
-            assert_eq!(e.outcome, Outcome::NoSelection);
+            assert_eq!(e.outcome, Outcome::Empty(Marker::Selection));
         }
     }
 
@@ -839,23 +922,19 @@ mod tests {
         }
     }
 
-    fn command(base_url: &str, input: &str) -> crate::config::Config {
-        command_with(base_url, input, "")
-    }
+    /// El prompt de los tests: solo la selección.
+    const PROMPT: &str = "Corrige: {selection}";
 
-    /// `extra`: líneas TOML adicionales del comando (`strip_code_fence`, `output`…).
-    fn command_with(base_url: &str, input: &str, extra: &str) -> crate::config::Config {
+    /// El comando `fix` con `prompt` y líneas TOML adicionales (`strip_code_fence`, `output`…).
+    fn command_with(prompt: &str, extra: &str) -> crate::config::Config {
         crate::config::Config::parse(&format!(
-            "[[provider]]\nid = \"local\"\nkind = \"openai_compat\"\nbase_url = \"{base_url}\"\n\
-             requires_key = false\n[[command]]\nid = \"fix\"\ntitle = \"Corregir\"\n\
-             provider = \"local\"\nmodel = \"llama3.2\"\ninput = {input}\n{extra}\n\
-             prompt = \"Corrige: {{{{input}}}} (clip={{{{clipboard}}}})\"\n"
+            "[[command]]\nid = \"fix\"\ntitle = \"Corregir\"\n{extra}\nprompt = {prompt:?}\n"
         ))
         .unwrap()
     }
 
-    fn run_cmd(f: &Fakes, llm: &dyn LlmProvider, input: &str) -> (Report, Vec<String>) {
-        run_cmd_with(f, llm, &command("http://x", input))
+    fn run_cmd(f: &Fakes, llm: &dyn LlmProvider, prompt: &str) -> (Report, Vec<String>) {
+        run_cmd_with(f, llm, &command_with(prompt, ""))
     }
 
     fn run_cmd_with(
@@ -874,30 +953,69 @@ mod tests {
             .collect()
     }
 
-    const SOURCES: &str = r#"["selection", "clipboard"]"#;
-
     #[test]
     fn comando_sobre_la_seleccion_pega_la_respuesta_del_llm_y_restaura_el_clipboard() {
         let f = Fakes::with_selection(Some("ola"));
         let llm = FakeLlm::replying(Ok("Hola"));
-        let (e, deltas) = run_cmd(&f, &llm, SOURCES);
-        assert_eq!(*llm.prompts.borrow(), ["Corrige: ola (clip=original)"]);
+        let (e, deltas) = run_cmd(&f, &llm, PROMPT);
+        assert_eq!(*llm.prompts.borrow(), ["Corrige: ola"]);
         assert_eq!(deltas, ["Ho", "la"]);
         assert_eq!(*f.pasted.borrow(), [Some("Hola".to_string())]);
         assert_eq!(*f.clipboard.borrow(), original());
-        assert_eq!(e.source, Some(Source::Selection));
+        assert_eq!(e.markers, [Marker::Selection]);
         assert_eq!(e.outcome, Outcome::Pasted);
     }
 
     #[test]
-    fn seleccion_vacia_usa_el_clipboard_como_entrada() {
-        let f = Fakes::with_selection(Some(""));
-        let llm = FakeLlm::replying(Ok("ORIGINAL"));
-        let (e, _) = run_cmd(&f, &llm, SOURCES);
-        assert_eq!(*llm.prompts.borrow(), ["Corrige: original (clip=original)"]);
-        assert_eq!(*f.pasted.borrow(), [Some("ORIGINAL".to_string())]);
-        assert_eq!(*f.clipboard.borrow(), original());
-        assert_eq!(e.source, Some(Source::Clipboard));
+    fn sin_seleccion_avisa_y_no_llama_al_proveedor_aunque_el_clipboard_tenga_texto() {
+        for sel in [None, Some("")] {
+            let f = Fakes::with_selection(sel);
+            let llm = FakeLlm::replying(Ok("nunca"));
+            let (e, events) = invoke_with(&f, &llm, "", Action::Primary);
+            assert!(events.is_empty(), "no se muestra la vista");
+            assert!(llm.prompts.borrow().is_empty());
+            assert!(f.pasted.borrow().is_empty());
+            assert_eq!(*f.clipboard.borrow(), original());
+            assert_eq!(e.outcome, Outcome::Empty(Marker::Selection));
+            assert_eq!(
+                Marker::Selection.empty_message(),
+                "No hay texto seleccionado"
+            );
+        }
+    }
+
+    #[test]
+    fn un_comando_con_clipboard_no_lee_la_seleccion() {
+        let f = Fakes::with_selection(Some("seleccionado"));
+        let llm = FakeLlm::replying(Ok("ok"));
+        let (e, _) = run_cmd(&f, &llm, "Resume: {clipboard}");
+        assert_eq!(*llm.prompts.borrow(), ["Resume: original"]);
+        assert_eq!(*f.ax_reads.borrow(), 0);
+        assert_eq!(*f.copies.borrow(), 0);
+        assert_eq!(e.strategy, None);
+        assert_eq!(e.markers, [Marker::Clipboard]);
+        assert!(e.to_string().contains(" marcadores=Clipboard"), "{e}");
+    }
+
+    #[test]
+    fn un_comando_con_seleccion_por_ax_no_toca_el_clipboard() {
+        let f = Fakes::with_selection(Some("ola"));
+        let llm = FakeLlm::replying(Ok("Hola"));
+        let (e, _) = invoke_with(&f, &llm, "", Action::Cancel);
+        assert_eq!(*llm.prompts.borrow(), ["Corrige: ola"]);
+        assert_eq!(*f.clipboard_reads.borrow(), 0, "ni snapshot ni lectura");
+        assert_eq!(e.outcome, Outcome::Cancelled);
+    }
+
+    #[test]
+    fn un_prompt_sin_marcadores_se_envia_tal_cual_sin_leer_nada() {
+        let f = Fakes::with_selection(Some("ola"));
+        let llm = FakeLlm::replying(Ok("Hola"));
+        let (e, _) = invoke_ui(&f, &llm, &command_with("Di hola", ""), vec![Action::Cancel]);
+        assert_eq!(*llm.prompts.borrow(), ["Di hola"]);
+        assert_eq!(*f.ax_reads.borrow(), 0);
+        assert_eq!(*f.clipboard_reads.borrow(), 0);
+        assert_eq!(e.outcome, Outcome::Cancelled);
     }
 
     #[test]
@@ -905,27 +1023,29 @@ mod tests {
         let mut f = Fakes::with_selection(None);
         f.copied = Some("desde chrome".into());
         let llm = FakeLlm::replying(Ok("ok"));
-        let (e, _) = run_cmd(&f, &llm, SOURCES);
-        assert_eq!(
-            *llm.prompts.borrow(),
-            ["Corrige: desde chrome (clip=original)"]
-        );
+        let (e, _) = run_cmd(&f, &llm, "{selection} (clip={clipboard})");
+        assert_eq!(*llm.prompts.borrow(), ["desde chrome (clip=original)"]);
         assert_eq!(e.strategy, Some(ReadStrategy::SimulatedCopy));
         assert_eq!(*f.clipboard.borrow(), original());
     }
 
     #[test]
-    fn sin_entrada_no_se_llama_al_llm_ni_se_toca_el_clipboard() {
-        let f = Fakes::with_selection(Some(""));
+    fn clipboard_sin_texto_avisa_y_no_llama_al_proveedor() {
+        let f = Fakes::with_selection(Some("seleccionado"));
         // Solo una imagen en el clipboard: no hay texto que usar.
         let image = vec![original().remove(1)];
         *f.clipboard.borrow_mut() = image.clone();
         let llm = FakeLlm::replying(Ok("nunca"));
-        let (e, _) = run_cmd(&f, &llm, SOURCES);
+        let (e, events) = run_cmd(&f, &llm, "{clipboard}");
+        assert!(events.is_empty());
         assert!(llm.prompts.borrow().is_empty());
         assert!(f.pasted.borrow().is_empty());
         assert_eq!(*f.clipboard.borrow(), image);
-        assert_eq!(e.outcome, Outcome::NoInput);
+        assert_eq!(e.outcome, Outcome::Empty(Marker::Clipboard));
+        assert_eq!(
+            Marker::Clipboard.empty_message(),
+            "El clipboard no tiene texto"
+        );
     }
 
     #[test]
@@ -933,37 +1053,42 @@ mod tests {
         let mut f = Fakes::with_selection(None);
         f.copied = Some("texto".into());
         let llm = FakeLlm::replying(Err("HTTP 500"));
-        let (e, _) = run_cmd(&f, &llm, SOURCES);
+        let (e, _) = run_cmd(&f, &llm, PROMPT);
         assert!(f.pasted.borrow().is_empty());
         assert_eq!(*f.clipboard.borrow(), original());
         assert_eq!(e.outcome, Outcome::LlmFailed("HTTP 500".into()));
     }
 
     #[test]
-    fn de_extremo_a_extremo_contra_un_servidor_openai_compatible_falso() {
-        let (base_url, server) =
-            crate::llm::fake_server::serve_once("200 OK", include_str!("../fixtures/ollama.sse"));
-        let config = command(&base_url, SOURCES);
-        let provider = config.provider("local").unwrap();
-        let llm = crate::llm::OpenAiCompat::new(provider.base_url(), None, Default::default());
-        let f = Fakes::with_selection(Some("hola nandu"));
-        let (e, events) = invoke_ui(&f, &llm, &config, vec![Action::Primary]);
-        assert_eq!(deltas(&events), ["Hola", ", ñandú"]);
-        assert_eq!(*f.pasted.borrow(), [Some("Hola, ñandú".to_string())]);
-        assert_eq!(*f.clipboard.borrow(), original());
-        assert_eq!(e.outcome, Outcome::Pasted);
-        let body = server.join().unwrap().body;
-        assert!(
-            body.contains("Corrige: hola nandu (clip=original)"),
-            "{body}"
-        );
+    fn de_extremo_a_extremo_contra_un_servidor_anthropic_falso_con_el_esfuerzo_del_comando() {
+        for (extra, effort) in [("effort = \"low\"", Some("low")), ("", None)] {
+            let (base_url, server) = crate::llm::fake_server::serve_once(
+                "200 OK",
+                include_str!("../fixtures/anthropic.sse"),
+            );
+            let config = command_with(PROMPT, &format!("model = \"claude-opus-5-5\"\n{extra}"));
+            let llm = crate::llm::connect(&base_url, Some("k".into()), Default::default()).unwrap();
+            let f = Fakes::with_selection(Some("hola nandu"));
+            let (e, events) = invoke_ui(&f, &*llm, &config, vec![Action::Primary]);
+            assert_eq!(
+                deltas(&events),
+                ["uno, dos, t", "res, cuatro, c", "inco, seis"]
+            );
+            assert_eq!(e.outcome, Outcome::Pasted);
+            let body: serde_json::Value =
+                serde_json::from_str(&server.join().unwrap().body).unwrap();
+            assert_eq!(body["model"], "claude-opus-5-5");
+            assert_eq!(body["messages"][0]["content"], "Corrige: hola nandu");
+            assert_eq!(body["output_config"]["effort"].as_str(), effort);
+            assert!(body.get("temperature").is_none(), "{body}");
+        }
     }
 
     #[test]
     fn la_linea_de_log_no_contiene_la_entrada_ni_el_resultado() {
         let mut f = Fakes::with_selection(None);
         f.copied = Some("ENTRADA-SECRETA".into());
-        let (e, _) = run_cmd(&f, &FakeLlm::replying(Ok("RESULTADO-SECRETO")), SOURCES);
+        let (e, _) = run_cmd(&f, &FakeLlm::replying(Ok("RESULTADO-SECRETO")), PROMPT);
         assert_eq!(e.outcome, Outcome::Pasted);
         let line = e.to_string();
         for secret in ["ENTRADA-SECRETA", "RESULTADO-SECRETO", "original"] {
@@ -977,7 +1102,7 @@ mod tests {
         f.copied = Some("texto".into());
         let mut llm = FakeLlm::replying(Ok("Hola"));
         llm.cancel_mid_stream = true;
-        let (e, _) = run_cmd(&f, &llm, SOURCES);
+        let (e, _) = run_cmd(&f, &llm, PROMPT);
         assert!(f.pasted.borrow().is_empty());
         assert_eq!(*f.clipboard.borrow(), original());
         assert_eq!(e.outcome, Outcome::Cancelled);
@@ -1008,7 +1133,7 @@ mod tests {
             f.write_ok = write_ok;
             let mut llm = FakeLlm::replying(reply);
             llm.cancel_mid_stream = cancel;
-            let (e, _) = run_cmd(&f, &llm, SOURCES);
+            let (e, _) = run_cmd(&f, &llm, PROMPT);
             assert!(f.pasted.borrow().is_empty(), "{outcome:?}");
             assert_eq!(*f.clipboard.borrow(), original(), "{outcome:?}");
             assert_eq!(e.outcome, outcome);
@@ -1019,7 +1144,7 @@ mod tests {
         let f = Fakes::with_selection(Some("x"));
         let llm = FakeLlm::replying(Ok(reply));
         let extra = format!("strip_code_fence = {strip}");
-        run_cmd_with(&f, &llm, &command_with("http://x", SOURCES, &extra));
+        run_cmd_with(&f, &llm, &command_with(PROMPT, &extra));
         f.pasted.borrow_mut().pop().flatten()
     }
 
@@ -1086,7 +1211,7 @@ mod tests {
         extra: &str,
         actions: Vec<Action>,
     ) -> (Report, Vec<String>) {
-        invoke_ui(f, llm, &command_with("http://x", SOURCES, extra), actions)
+        invoke_ui(f, llm, &command_with(PROMPT, extra), actions)
     }
 
     fn invoke_ui(
@@ -1174,16 +1299,6 @@ mod tests {
         assert_eq!(e.outcome, Outcome::Cancelled);
     }
 
-    #[test]
-    fn sin_entrada_no_se_muestra_la_ventana() {
-        let f = Fakes::with_selection(Some(""));
-        *f.clipboard.borrow_mut() = vec![];
-        let llm = FakeLlm::replying(Ok("nunca"));
-        let (e, events) = invoke_with(&f, &llm, "", Action::Primary);
-        assert!(events.is_empty());
-        assert_eq!(e.outcome, Outcome::NoInput);
-    }
-
     fn user_copied(text: &str) -> ClipboardSnapshot {
         vec![vec![(TEXT.to_string(), text.as_bytes().to_vec())]]
     }
@@ -1228,37 +1343,133 @@ mod tests {
         }
     }
 
-    #[test]
-    fn el_launcher_captura_antes_de_mostrarse_y_el_comando_elegido_pega_en_el_destino() {
-        let mut f = Fakes::with_selection(None);
-        f.copied = Some("ola".into());
-        let p = ports(&f);
-        let launch = Launch::begin(&p).unwrap();
-        assert_eq!(launch.inputs.selection.as_deref(), Some("ola"));
-        assert_eq!(launch.inputs.clipboard.as_deref(), Some("original"));
-        assert_eq!(launch.destination().pid, DESTINATION);
-        // El launcher toma el foco mientras el usuario elige.
-        *f.frontmost.borrow_mut() = ZAPDOS;
-        let config = command_with("http://x", SOURCES, "");
-        let llm = FakeLlm::replying(Ok("Hola"));
-        let mut ui = FakeUi {
-            fakes: &f,
-            actions: vec![Action::Primary],
-            events: vec![],
+    /// El launcher: abre sin leer nada, el usuario elige el comando con `prompt` y luego
+    /// Enter. Los eventos empiezan por los `hide` que pide la lectura (con las copias
+    /// simuladas hechas hasta ese momento) y siguen con los de la vista. `reads`: lecturas
+    /// (AX, clipboard, ⌘C) al ejecutar, antes de pegar.
+    fn pick(f: &Fakes, llm: &FakeLlm, prompt: &str) -> (Report, Vec<String>) {
+        pick_reads(f, llm, prompt).0
+    }
+
+    fn pick_reads(
+        f: &Fakes,
+        llm: &FakeLlm,
+        prompt: &str,
+    ) -> ((Report, Vec<String>), (u32, u32, u32)) {
+        let p = ports(f);
+        let launch = Launch::begin(&p, &[]).unwrap();
+        let reads = || {
+            let n = (*f.ax_reads.borrow(), *f.clipboard_reads.borrow());
+            (n.0, n.1, *f.copies.borrow())
         };
+        assert_eq!(reads(), (0, 0, 0), "abrir no llama a ningún lector");
+        assert_eq!(launch.destination().pid, DESTINATION);
+        let config = command_with(prompt, "");
         let cmd = config.command("fix").unwrap();
-        let e = launch.run(
+        let mut events = vec![];
+        let read = launch.read(cmd, &mut || {
+            events.push(format!("hide copias={}", f.copies.borrow()));
+            true
+        });
+        let launch = match read {
+            Ok(launch) => launch,
+            Err(report) => return ((*report, events), reads()),
+        };
+        let read = reads();
+        let mut ui = FakeUi {
+            fakes: f,
+            actions: vec![Action::Primary],
+            events,
+        };
+        let r = launch.run(
             cmd,
-            None,
-            &llm,
+            HashMap::new(),
+            llm,
             &AtomicBool::new(false),
             Duration::ZERO,
             &mut ui,
         );
+        ((r, ui.events), read)
+    }
+
+    #[test]
+    fn el_launcher_lee_la_seleccion_por_ax_al_ejecutar_sin_ocultarse_ni_copiar() {
+        let f = Fakes::with_selection(Some("ola"));
+        let llm = FakeLlm::replying(Ok("Hola"));
+        let ((e, events), reads) = pick_reads(&f, &llm, PROMPT);
+        assert_eq!(reads, (1, 0, 0), "solo AX: ni clipboard ni ⌘C");
+        assert_eq!(*llm.prompts.borrow(), ["Corrige: ola"]);
+        assert_eq!(events, ["show", "delta Ho", "delta la", "decide"]);
+        assert_eq!(*f.copies.borrow(), 0);
+        assert_eq!(e.strategy, Some(ReadStrategy::Ax));
         assert_eq!(*f.pasted.borrow(), [Some("Hola".to_string())]);
-        assert_eq!(*f.frontmost.borrow(), DESTINATION);
         assert_eq!(*f.clipboard.borrow(), original());
         assert_eq!(e.outcome, Outcome::Pasted);
+    }
+
+    #[test]
+    fn sin_ax_el_launcher_se_oculta_antes_de_la_copia_simulada_y_restaura_el_clipboard() {
+        let mut f = Fakes::with_selection(None);
+        f.copied = Some("ola".into());
+        let llm = FakeLlm::replying(Ok("Hola"));
+        let (e, events) = pick(&f, &llm, PROMPT);
+        assert_eq!(events[..2], ["hide copias=0", "show"]);
+        assert_eq!(*f.copies.borrow(), 1);
+        assert_eq!(*llm.prompts.borrow(), ["Corrige: ola"]);
+        assert_eq!(e.strategy, Some(ReadStrategy::SimulatedCopy));
+        assert_eq!(*f.pasted.borrow(), [Some("Hola".to_string())]);
+        assert_eq!(*f.clipboard.borrow(), original());
+        assert_eq!(e.outcome, Outcome::Pasted);
+    }
+
+    #[test]
+    fn con_la_copia_simulada_en_cache_el_launcher_tambien_se_oculta_antes() {
+        let mut f = Fakes::with_selection(None);
+        f.copied = Some("ola".into());
+        f.cache.remember_copy(Some("com.apple.TextEdit"));
+        let llm = FakeLlm::replying(Ok("Hola"));
+        let (e, events) = pick(&f, &llm, PROMPT);
+        assert_eq!(*f.ax_reads.borrow(), 0);
+        assert_eq!(events[0], "hide copias=0");
+        assert!(e.cached);
+        assert_eq!(e.outcome, Outcome::Pasted);
+    }
+
+    #[test]
+    fn el_launcher_sin_texto_seleccionado_avisa_y_no_llama_al_proveedor() {
+        let f = Fakes::with_selection(None);
+        let llm = FakeLlm::replying(Ok("nunca"));
+        let (e, events) = pick(&f, &llm, PROMPT);
+        assert_eq!(events, ["hide copias=0"], "sin vista de resultado");
+        assert!(llm.prompts.borrow().is_empty());
+        assert!(f.pasted.borrow().is_empty());
+        assert_eq!(*f.clipboard.borrow(), original());
+        assert_eq!(e.outcome, Outcome::Empty(Marker::Selection));
+    }
+
+    #[test]
+    fn el_launcher_con_un_comando_de_clipboard_no_lee_la_seleccion() {
+        let f = Fakes::with_selection(Some("seleccionado"));
+        let llm = FakeLlm::replying(Ok("ok"));
+        let ((e, events), reads) = pick_reads(&f, &llm, "Resume: {clipboard}");
+        assert_eq!(*llm.prompts.borrow(), ["Resume: original"]);
+        assert_eq!(reads, (0, 1, 0), "solo el clipboard");
+        assert_eq!(events[0], "show");
+        assert_eq!(e.outcome, Outcome::Pasted);
+    }
+
+    #[test]
+    fn si_al_ejecutar_el_destino_esta_protegido_el_launcher_no_lee_nada() {
+        let mut f = Fakes::with_selection(Some("secreto"));
+        f.copied = Some("secreto".into());
+        let p = ports(&f);
+        let launch = Launch::begin(&p, &[]).unwrap();
+        *f.secure_input.borrow_mut() = true; // el foco cayó en un campo de contraseña
+        let config = command_with(PROMPT, "");
+        let read = launch.read(config.command("fix").unwrap(), &mut || true);
+        assert_eq!(read.err().map(|r| r.outcome), Some(Outcome::Protected));
+        assert_eq!((*f.ax_reads.borrow(), *f.copies.borrow()), (0, 0));
+        assert_eq!(*f.clipboard.borrow(), original());
     }
 
     #[test]
@@ -1296,7 +1507,7 @@ mod tests {
         let mut f = Fakes::with_selection(None);
         f.copied = Some("ola".into()); // copia simulada: pisa el clipboard durante la captura
         let llm = FakeLlm::replying(Ok("Hola"));
-        let config = command_with("http://x", SOURCES, "");
+        let config = command_with(PROMPT, "");
         struct CopiesWhilePending<'a>(&'a Fakes);
         impl Ui for CopiesWhilePending<'_> {
             fn show(&mut self) {}
@@ -1321,37 +1532,104 @@ mod tests {
         assert_eq!(e.outcome, Outcome::Pasted);
     }
 
-    #[test]
-    fn el_argumento_escrito_en_el_launcher_llega_al_prompt() {
-        let f = Fakes::with_selection(Some(""));
-        *f.clipboard.borrow_mut() = vec![];
-        let p = ports(&f);
-        let config = command_with("http://x", r#"["argument"]"#, "");
-        let llm = FakeLlm::replying(Ok("Hola"));
+    /// Elige en el launcher el comando de `prompt` con los argumentos `args` y hace `action`.
+    fn launch_with_arguments(
+        f: &Fakes,
+        llm: &FakeLlm,
+        prompt: &str,
+        args: &[(&str, &str)],
+        action: Action,
+    ) -> (Report, Vec<String>) {
+        let p = ports(f);
+        let config = command_with(prompt, "");
         let mut ui = FakeUi {
-            fakes: &f,
-            actions: vec![Action::Primary],
+            fakes: f,
+            actions: vec![action],
             events: vec![],
         };
         let cmd = config.command("fix").unwrap();
-        let e = Launch::begin(&p).unwrap().run(
-            cmd,
-            Some("un saludo".into()),
-            &llm,
-            &AtomicBool::new(false),
-            Duration::ZERO,
-            &mut ui,
+        let arguments = (args.iter())
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let e = Launch::begin(&p, &[])
+            .unwrap()
+            .read(cmd, &mut || true)
+            .unwrap()
+            .run(
+                cmd,
+                arguments,
+                llm,
+                &AtomicBool::new(false),
+                Duration::ZERO,
+                &mut ui,
+            );
+        (e, ui.events)
+    }
+
+    const TWO_ARGUMENTS: &str = r#"Traduce al {argument name="idioma"} con tono {argument name="tono" default="neutro"}: {argument name="idioma"}"#;
+
+    #[test]
+    fn los_argumentos_escritos_en_el_launcher_sustituyen_a_sus_marcadores() {
+        let f = Fakes::with_selection(Some("ola"));
+        let llm = FakeLlm::replying(Ok("Hola"));
+        let args = [("idioma", "inglés"), ("tono", "formal")];
+        let (e, _) = launch_with_arguments(&f, &llm, TWO_ARGUMENTS, &args, Action::Primary);
+        assert_eq!(
+            *llm.prompts.borrow(),
+            ["Traduce al inglés con tono formal: inglés"]
         );
-        assert_eq!(*llm.prompts.borrow(), ["Corrige: un saludo (clip=)"]);
-        assert_eq!(e.source, Some(Source::Argument));
         assert_eq!(e.outcome, Outcome::Pasted);
+        // Solo los argumentos: no se lee la selección.
+        assert_eq!(*f.ax_reads.borrow(), 0);
+        assert_eq!(*f.copies.borrow(), 0);
+        // Vacío con `default`: se usa el `default`.
+        let llm = FakeLlm::replying(Ok("Hola"));
+        let args = [("idioma", "inglés"), ("tono", "")];
+        launch_with_arguments(&f, &llm, TWO_ARGUMENTS, &args, Action::Primary);
+        assert_eq!(
+            *llm.prompts.borrow(),
+            ["Traduce al inglés con tono neutro: inglés"]
+        );
     }
 
     #[test]
-    fn cerrar_el_launcher_sin_elegir_deja_el_clipboard_como_estaba() {
-        let mut f = Fakes::with_selection(None);
+    fn un_argumento_vacio_sin_default_impide_el_envio() {
+        let f = Fakes::with_selection(Some("ola"));
+        let llm = FakeLlm::replying(Ok("nunca"));
+        let (e, events) = launch_with_arguments(
+            &f,
+            &llm,
+            TWO_ARGUMENTS,
+            &[("tono", "formal")],
+            Action::Primary,
+        );
+        let Outcome::Empty(Marker::Argument(a)) = &e.outcome else {
+            panic!("{:?}", e.outcome);
+        };
+        assert_eq!(a.name, "idioma");
+        assert!(llm.prompts.borrow().is_empty());
+        assert!(events.is_empty(), "la vista no se abre: {events:?}");
+        assert!(f.pasted.borrow().is_empty());
+    }
+
+    #[test]
+    fn copiar_la_entrada_incluye_los_argumentos() {
+        let f = Fakes::with_selection(Some("ola"));
+        let llm = FakeLlm::replying(Ok("Hola"));
+        let args = [("idioma", "inglés"), ("tono", "formal")];
+        let (e, _) = launch_with_arguments(&f, &llm, TWO_ARGUMENTS, &args, Action::CopyInput);
+        assert_eq!(e.outcome, Outcome::InputCopied);
+        assert_eq!(*f.clipboard.borrow(), user_copied("inglés\n\nformal"));
+    }
+
+    #[test]
+    fn abrir_y_cerrar_el_launcher_sin_elegir_no_lee_ni_toca_nada() {
+        let mut f = Fakes::with_selection(Some("ola"));
         f.copied = Some("ola".into());
-        drop(Launch::begin(&ports(&f)).unwrap());
+        drop(Launch::begin(&ports(&f), &[]).unwrap());
+        assert_eq!(*f.ax_reads.borrow(), 0);
+        assert_eq!(*f.clipboard_reads.borrow(), 0);
+        assert_eq!(*f.copies.borrow(), 0);
         assert!(f.pasted.borrow().is_empty());
         assert_eq!(*f.clipboard.borrow(), original());
     }
@@ -1404,7 +1682,7 @@ mod tests {
     fn si_al_pegar_el_destino_esta_protegido_no_se_pega_ni_se_copia() {
         let f = Fakes::with_selection(Some("ola"));
         let llm = FakeLlm::replying(Ok("Hola"));
-        let config = command_with("http://x", SOURCES, "");
+        let config = command_with(PROMPT, "");
         let mut ui = SecureOnDecide(FakeUi {
             fakes: &f,
             actions: vec![Action::Primary],
@@ -1430,7 +1708,7 @@ mod tests {
         f.modifiers_released = false;
         let e = run(&f);
         assert_eq!(*f.copies.borrow(), 0);
-        assert_eq!(e.outcome, Outcome::NoSelection);
+        assert_eq!(e.outcome, Outcome::Empty(Marker::Selection));
         assert_eq!(e.modifiers_released, Some(false));
         assert!(e.to_string().contains("modificadores_sueltos=false"));
         assert_eq!(*f.clipboard.borrow(), original());
