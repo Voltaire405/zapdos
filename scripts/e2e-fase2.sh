@@ -11,7 +11,8 @@
 #      Ticket 02: abrir y Esc no tocan el clipboard ni publican teclas; p95 de 20 aperturas
 #      < 200 ms con TextEdit, Chrome y VS Code al frente (y el atajo hace de toggle); el
 #      comando elegido lee al ejecutar: TextEdit por AX, Chrome por copia simulada, y sin
-#      selección avisa sin llamar al proveedor.
+#      selección avisa en la ventana sin llamar al proveedor. Con Ajustes abierto, Return
+#      (la tecla, no el gancho) ejecuta en VS Code y el ⌘C llega al destino.
 #   6. recarga en caliente (ticket 15): un comando nuevo en commands.toml registra su atajo
 #      y llega al launcher sin reiniciar, un archivo inválido mantiene la configuración anterior con su línea, y
 #      el log rotativo no contiene los textos ni keys.
@@ -472,6 +473,35 @@ launch_and_paste "VS Code" copia_simulada field_text
 # Deshacer el pegado deja el archivo sin cambios: ⌘W lo cierra sin preguntar.
 osa 'tell application "System Events" to keystroke "z" using command down' >/dev/null; sleep 0.3
 osa 'tell application "System Events" to keystroke "w" using command down' >/dev/null
+# Con Ajustes abierto detrás, la fila se elige con la tecla Return (no con el gancho):
+# al ocultarse el launcher, AppKit daba la ventana clave a Ajustes y el ⌘C acababa ahí
+# (beep, `Empty(Selection)` tras 300 ms). Return toma la primera fila: «mayus», reciente.
+say "Launcher → Return real en VS Code con Ajustes abierto"
+printf 'hola zapdos' > "$OUT/vscode.txt"
+open -a "Visual Studio Code" "$PWD/$OUT/vscode.txt"; wait_front "$VSCODE" 30 || true; sleep 2; select_all; sleep 0.2
+opened=$(count "ajustes abiertos"); "$APP/Contents/MacOS/zapdos" --settings=open
+wait_count "ajustes abiertos" $((opened + 1)) 5 || true; sleep 0.5
+ready=$(count "resultado listo"); reports=$(count "^zapdos: app=")
+launcher
+if wait_key 3 && grep "launcher filas=" "$LOG" | tail -1 | grep -q 'filas=mayus,'; then
+  key 36                               # Return elige «mayus»
+  if wait_count "resultado listo" $((ready + 1)) 60 && wait_key 3; then
+    key 36                             # Return pega
+    wait_count "^zapdos: app=" $((reports + 1)) 10 || true
+    sleep 1.5
+  fi
+  rep=$(last_report); got=$(field_text)
+  if [[ "$(printf '%s' "$got" | tr -d '[:space:][:punct:]')" == "HOLAZAPDOS" && "$rep" == *estrategia=copia_simulada*resultado=Pasted* ]]; then
+    row "Return con Ajustes abierto" "✅" "$rep"
+  else
+    row "Return con Ajustes abierto" "❌ («${got:0:40}»)" "$rep"
+  fi
+else
+  row "Return con Ajustes abierto" "❌" "el launcher no apareció con foco y «mayus» primero; $(grep 'launcher filas=' "$LOG" | tail -1)"
+fi
+osa 'tell application "System Events" to keystroke "z" using command down' >/dev/null; sleep 0.3
+osa 'tell application "System Events" to keystroke "w" using command down' >/dev/null
+"$APP/Contents/MacOS/zapdos" --settings=close
 [[ "$vscode_running" == true ]] || osa 'tell application "Visual Studio Code" to quit' >/dev/null || true
 
 say "Launcher → «mayus» sin texto seleccionado"
@@ -482,10 +512,13 @@ if wait_key 3; then
   pick mayus
   wait_count "^zapdos: app=" $((reports + 1)) 10 || true
   rep=$(last_report)
-  if [[ "$rep" == *"resultado=Empty(Selection)"* && "$rep" != *llm_ms=* && "$(count "resultado listo")" == "$ready" ]]; then
-    row "Sin selección avisa" "✅" "$rep"
+  # El aviso sale en la ventana, como «Configura tu key», y Esc la cierra.
+  if [[ "$rep" == *"resultado=Empty(Selection)"* && "$rep" != *llm_ms=* && "$(count "resultado listo")" == "$ready" ]] && wait_key 3; then
+    key 53
+    if wait_hidden 2; then row "Sin selección avisa" "✅" "aviso en la ventana; $rep"
+    else row "Sin selección avisa" "❌" "Esc no cerró el aviso; $rep"; fi
   else
-    row "Sin selección avisa" "❌" "$rep"
+    row "Sin selección avisa" "❌" "sin aviso en la ventana; $rep"
   fi
 else
   row "Sin selección avisa" "❌" "el launcher no apareció con foco; $(tail -1 "$LOG")"
@@ -527,6 +560,7 @@ if wait_key 3; then
   rep=$(last_report)
   if [[ "$rep" == *'resultado=Empty(Argument('*'"primera"'* && "$rep" != *llm_ms=* && "$(count "resultado listo")" == "$ready" && -z "$(doc_text)" ]]; then
     row "Argumento vacío no envía" "✅" "$rep"
+    wait_key 3 && key 53; wait_hidden 2 || true   # Esc cierra el aviso
   else
     row "Argumento vacío no envía" "❌" "$rep"
   fi
