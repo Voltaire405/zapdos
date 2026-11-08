@@ -222,12 +222,13 @@ fn pick_and_run(
     report(app, &window, &r);
 }
 
-/// Antes de la copia simulada: oculta el panel y espera (hasta `FOCUS_TIMEOUT`) a que deje
-/// de ser la ventana clave, para que el ⌘C llegue al destino. `false` si no lo deja.
+/// Antes de la copia simulada: oculta el panel y espera (hasta `FOCUS_TIMEOUT`) a que
+/// ninguna ventana de Zapdos sea la clave, para que el ⌘C llegue al destino. `false` si no.
 fn yield_keyboard(window: &tauri::WebviewWindow) -> bool {
     hide(window.app_handle());
     let t = Instant::now();
-    while window.is_focused().unwrap_or(false) {
+    let windows = || window.app_handle().webview_windows().into_values();
+    while windows().any(|w| w.is_focused().unwrap_or(false)) {
         if t.elapsed() >= FOCUS_TIMEOUT {
             return false;
         }

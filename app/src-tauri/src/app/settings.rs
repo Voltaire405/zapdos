@@ -286,6 +286,16 @@ pub fn open(app: &AppHandle, section: Option<&str>) {
     });
 }
 
+/// Oculta Ajustes si está visible (la ventana main va a mostrarse).
+pub fn hide_settings(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window(WINDOW)
+        && w.is_visible().unwrap_or(false)
+    {
+        let _ = w.hide();
+        eprintln!("zapdos: ajustes ocultos");
+    }
+}
+
 /// Cerrar (Esc, ⌘W) solo oculta la ventana; cerrarla o dejarla suelta el grabador.
 fn keep_alive(app: &AppHandle, window: &WebviewWindow) {
     let (app, hidden) = (app.clone(), window.clone());

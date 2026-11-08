@@ -575,6 +575,9 @@ mod app {
     pub fn present(window: &WebviewWindow) {
         let main = window.label() == "main";
         if main {
+            // Un panel a la vez: al ocultarse la main, AppKit daría la ventana clave a Ajustes
+            // y el ⌘C o ⌘V simulado iría a Ajustes en vez de al destino.
+            settings::hide_settings(window.app_handle());
             place_in_upper_third(window);
         }
         let _ = window.show();
