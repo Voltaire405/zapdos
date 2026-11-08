@@ -4,7 +4,7 @@
 use crate::config::{Command, Inputs, Marker, Output};
 use crate::llm::{ChatRequest, LlmProvider};
 use crate::ports::*;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -175,7 +175,10 @@ impl fmt::Display for Report {
         }
         for (i, m) in self.markers.iter().enumerate() {
             let sep = if i == 0 { " marcadores=" } else { "," };
-            write!(f, "{sep}{m:?}")?;
+            match m {
+                Marker::Argument(_) => write!(f, "{sep}Argument")?,
+                m => write!(f, "{sep}{m:?}")?,
+            }
         }
         if let Some(d) = self.llm {
             write!(f, " llm_ms={:.1}", d.as_secs_f64() * 1e3)?;
@@ -368,7 +371,7 @@ pub fn invoke(
     ui: &mut dyn Ui,
 ) -> Report {
     match Launch::begin(p, &command.markers()) {
-        Ok(launch) => launch.run(command, None, llm, cancel, restore_delay, ui),
+        Ok(launch) => launch.run(command, HashMap::new(), llm, cancel, restore_delay, ui),
         Err(report) => *report,
     }
 }
@@ -397,7 +400,7 @@ impl<'a> Launch<'a> {
         let inputs = Inputs {
             selection: captured.selection.take(),
             clipboard: captured.clipboard.take(),
-            argument: None,
+            ..Inputs::default()
         };
         Ok(Launch {
             ports: p,
@@ -418,7 +421,7 @@ impl<'a> Launch<'a> {
         hide: &mut dyn FnMut() -> bool,
     ) -> Result<Launch<'a>, Box<Report>> {
         let wants: Vec<Marker> = (command.markers().into_iter())
-            .filter(|m| *m != Marker::Argument && !self.read.contains(m))
+            .filter(|m| !matches!(m, Marker::Argument(_)) && !self.read.contains(m))
             .collect();
         if wants.is_empty() {
             return Ok(self);
@@ -468,11 +471,11 @@ impl<'a> Launch<'a> {
         report
     }
 
-    /// Ejecuta `command` sobre lo capturado y, si lo hay, el argumento del launcher.
+    /// Ejecuta `command` sobre lo capturado y los argumentos escritos en el launcher (por nombre).
     pub fn run(
         self,
         command: &Command,
-        argument: Option<String>,
+        arguments: HashMap<String, String>,
         llm: &dyn LlmProvider,
         cancel: &AtomicBool,
         restore_delay: Duration,
@@ -485,7 +488,7 @@ impl<'a> Launch<'a> {
             mut inputs,
             ..
         } = self;
-        inputs.argument = argument;
+        inputs.arguments = arguments;
         let Captured {
             mut destination,
             restore,
@@ -504,7 +507,7 @@ impl<'a> Launch<'a> {
         };
         // La entrada: los valores de los marcadores; sin marcadores, el prompt.
         let values: Vec<&str> = (report.markers.iter())
-            .filter_map(|&m| inputs.get(m))
+            .filter_map(|m| inputs.get(m))
             .collect();
         let input = match values.is_empty() {
             true => prompt.clone(),
@@ -1380,7 +1383,7 @@ mod tests {
         };
         let r = launch.run(
             cmd,
-            None,
+            HashMap::new(),
             llm,
             &AtomicBool::new(false),
             Duration::ZERO,
@@ -1529,34 +1532,94 @@ mod tests {
         assert_eq!(e.outcome, Outcome::Pasted);
     }
 
-    #[test]
-    fn el_argumento_escrito_en_el_launcher_llega_al_prompt() {
-        let f = Fakes::with_selection(Some(""));
-        *f.clipboard.borrow_mut() = vec![];
-        let p = ports(&f);
-        let config = command_with("Corrige: {argument}", "");
-        let llm = FakeLlm::replying(Ok("Hola"));
+    /// Elige en el launcher el comando de `prompt` con los argumentos `args` y hace `action`.
+    fn launch_with_arguments(
+        f: &Fakes,
+        llm: &FakeLlm,
+        prompt: &str,
+        args: &[(&str, &str)],
+        action: Action,
+    ) -> (Report, Vec<String>) {
+        let p = ports(f);
+        let config = command_with(prompt, "");
         let mut ui = FakeUi {
-            fakes: &f,
-            actions: vec![Action::Primary],
+            fakes: f,
+            actions: vec![action],
             events: vec![],
         };
         let cmd = config.command("fix").unwrap();
+        let arguments = (args.iter())
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
         let e = Launch::begin(&p, &[])
             .unwrap()
             .read(cmd, &mut || true)
             .unwrap()
             .run(
                 cmd,
-                Some("un saludo".into()),
-                &llm,
+                arguments,
+                llm,
                 &AtomicBool::new(false),
                 Duration::ZERO,
                 &mut ui,
             );
-        assert_eq!(*llm.prompts.borrow(), ["Corrige: un saludo"]);
-        assert_eq!(e.markers, [Marker::Argument]);
+        (e, ui.events)
+    }
+
+    const TWO_ARGUMENTS: &str = r#"Traduce al {argument name="idioma"} con tono {argument name="tono" default="neutro"}: {argument name="idioma"}"#;
+
+    #[test]
+    fn los_argumentos_escritos_en_el_launcher_sustituyen_a_sus_marcadores() {
+        let f = Fakes::with_selection(Some("ola"));
+        let llm = FakeLlm::replying(Ok("Hola"));
+        let args = [("idioma", "inglés"), ("tono", "formal")];
+        let (e, _) = launch_with_arguments(&f, &llm, TWO_ARGUMENTS, &args, Action::Primary);
+        assert_eq!(
+            *llm.prompts.borrow(),
+            ["Traduce al inglés con tono formal: inglés"]
+        );
         assert_eq!(e.outcome, Outcome::Pasted);
+        // Solo los argumentos: no se lee la selección.
+        assert_eq!(*f.ax_reads.borrow(), 0);
+        assert_eq!(*f.copies.borrow(), 0);
+        // Vacío con `default`: se usa el `default`.
+        let llm = FakeLlm::replying(Ok("Hola"));
+        let args = [("idioma", "inglés"), ("tono", "")];
+        launch_with_arguments(&f, &llm, TWO_ARGUMENTS, &args, Action::Primary);
+        assert_eq!(
+            *llm.prompts.borrow(),
+            ["Traduce al inglés con tono neutro: inglés"]
+        );
+    }
+
+    #[test]
+    fn un_argumento_vacio_sin_default_impide_el_envio() {
+        let f = Fakes::with_selection(Some("ola"));
+        let llm = FakeLlm::replying(Ok("nunca"));
+        let (e, events) = launch_with_arguments(
+            &f,
+            &llm,
+            TWO_ARGUMENTS,
+            &[("tono", "formal")],
+            Action::Primary,
+        );
+        let Outcome::Empty(Marker::Argument(a)) = &e.outcome else {
+            panic!("{:?}", e.outcome);
+        };
+        assert_eq!(a.name, "idioma");
+        assert!(llm.prompts.borrow().is_empty());
+        assert!(events.is_empty(), "la vista no se abre: {events:?}");
+        assert!(f.pasted.borrow().is_empty());
+    }
+
+    #[test]
+    fn copiar_la_entrada_incluye_los_argumentos() {
+        let f = Fakes::with_selection(Some("ola"));
+        let llm = FakeLlm::replying(Ok("Hola"));
+        let args = [("idioma", "inglés"), ("tono", "formal")];
+        let (e, _) = launch_with_arguments(&f, &llm, TWO_ARGUMENTS, &args, Action::CopyInput);
+        assert_eq!(e.outcome, Outcome::InputCopied);
+        assert_eq!(*f.clipboard.borrow(), user_copied("inglés\n\nformal"));
     }
 
     #[test]

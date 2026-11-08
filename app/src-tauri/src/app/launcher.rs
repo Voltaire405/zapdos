@@ -8,16 +8,17 @@ use super::{
 };
 use crate::hotkey::symbols;
 use serde::Serialize;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::Shortcut;
-use zapdos_core::config::{Config, Marker};
+use zapdos_core::config::{Argument, Config};
 use zapdos_core::in_flight::Ticket;
 use zapdos_core::invocation::{FOCUS_POLL, FOCUS_TIMEOUT};
 use zapdos_core::invocation::{Launch, Outcome};
-use zapdos_core::launcher::{Recents, RowState, rank, row_state, uses};
+use zapdos_core::launcher::{Recents, rank, uses};
 use zapdos_platform::macos::ports;
 
 /// El launcher abierto: lo que necesita la búsqueda y el canal por el que llega la elección
@@ -28,7 +29,15 @@ pub struct Picking(Mutex<Option<Picker>>);
 struct Picker {
     config: Arc<Config>,
     recents: Recents,
-    choice: mpsc::Sender<Option<(String, Option<String>)>>,
+    choice: mpsc::Sender<Option<(String, HashMap<String, String>)>>,
+}
+
+/// Lo que recibe la vista al abrirse: las filas y, si lo abrió el atajo de un comando con
+/// argumentos, ese comando resaltado con el foco en su primer campo.
+#[derive(Clone, Serialize)]
+struct Opened {
+    rows: Vec<Row>,
+    highlight: Option<String>,
 }
 
 #[derive(Clone, Serialize)]
@@ -39,9 +48,8 @@ pub struct Row {
     hotkey: Option<String>,
     provider: String,
     model: String,
-    state: RowState,
-    /// Acepta argumento: Tab abre el campo.
-    argument: bool,
+    /// Los campos que aparecen junto a la búsqueda al resaltarlo.
+    arguments: Vec<Argument>,
     /// Qué leerá al ejecutarse («Usa: selección»); vacío si nada.
     uses: String,
 }
@@ -71,25 +79,37 @@ pub fn toggle(app: &AppHandle, config: Arc<Config>, pressed: Instant) {
         return hide(app);
     }
     if !reopen(app) {
-        start(app, config, pressed);
+        start(app, config, pressed, None);
     }
 }
 
 /// Abre el launcher (Esc sobre un resultado pendiente reabierto).
 pub fn open(app: &AppHandle) {
     if let Some(config) = current_config(app) {
-        start(app, config, Instant::now());
+        start(app, config, Instant::now(), None);
     }
 }
 
 /// Mientras se elige, la Invocación cuenta como en vuelo: los atajos de comando se ignoran.
-fn start(app: &AppHandle, config: Arc<Config>, pressed: Instant) {
+/// `highlight`: el comando que se resalta al abrir (su atajo, si pide argumentos).
+pub fn start(
+    app: &AppHandle,
+    config: Arc<Config>,
+    pressed: Instant,
+    highlight: Option<String>,
+) -> bool {
     spawn_invocation(app, move |app, ticket| {
-        pick_and_run(app, config, ticket, pressed)
-    });
+        pick_and_run(app, config, ticket, pressed, highlight)
+    })
 }
 
-fn pick_and_run(app: &AppHandle, config: Arc<Config>, ticket: Ticket, pressed: Instant) {
+fn pick_and_run(
+    app: &AppHandle,
+    config: Arc<Config>,
+    ticket: Ticket,
+    pressed: Instant,
+    highlight: Option<String>,
+) {
     let ports = ports();
     // Solo el destino y las protecciones: ni selección, ni clipboard, ni ⌘C al abrir.
     let launch = match Launch::begin(&ports, &[]) {
@@ -114,14 +134,17 @@ fn pick_and_run(app: &AppHandle, config: Arc<Config>, ticket: Ticket, pressed: I
     };
     let rows = picker.rows("");
     *app.state::<Picking>().0.lock().unwrap() = Some(picker);
-    let _ = window.emit("launcher://open", rows);
+    let highlighted = highlight
+        .as_deref()
+        .map_or(String::new(), |id| format!(" resaltado={id}"));
+    let _ = window.emit("launcher://open", Opened { rows, highlight });
     present(&window);
     eprintln!(
-        "zapdos: launcher visible_ms={:.1}",
+        "zapdos: launcher visible_ms={:.1}{highlighted}",
         pressed.elapsed().as_secs_f64() * 1e3
     );
     // Cerrar sin elegir suelta `launch`, que no leyó nada.
-    let Ok(Some((id, argument))) = choice.recv() else {
+    let Ok(Some((id, arguments))) = choice.recv() else {
         return;
     };
     let Some(command) = config.command(&id) else {
@@ -160,7 +183,7 @@ fn pick_and_run(app: &AppHandle, config: Arc<Config>, ticket: Ticket, pressed: I
     };
     super::status_icon::update(app, |m| m.push_recent(&id, &command.title));
     let delay = super::settings::get(app).restore_delay();
-    let r = launch.run(command, argument, &*llm, &ticket.cancel, delay, &mut ui);
+    let r = launch.run(command, arguments, &*llm, &ticket.cancel, delay, &mut ui);
     if matches!(r.outcome, Outcome::Empty(_)) {
         hide(app); // la vista de resultado nunca llegó a abrirse
     }
@@ -199,8 +222,7 @@ impl Picker {
                     hotkey: c.hotkey.as_deref().map(symbols),
                     provider: c.registry_model().provider.to_string(),
                     model: c.registry_model().id.to_string(),
-                    state: row_state(c),
-                    argument: c.markers().contains(&Marker::Argument),
+                    arguments: c.arguments(),
                     uses: uses(c),
                 }
             })
@@ -218,13 +240,12 @@ pub fn search(state: tauri::State<Picking>, query: String) -> Vec<Row> {
         .map_or_else(Vec::new, |p| p.rows(&query))
 }
 
-/// Enter (o ⌘Enter: la vista no ofrece la acción primaria) sobre una fila.
+/// Enter (o ⌘Enter: la vista no ofrece la acción primaria) sobre una fila, con lo escrito
+/// en sus campos de argumento (por nombre).
 #[tauri::command]
-pub fn launch(state: tauri::State<Picking>, id: String, argument: Option<String>) {
+pub fn launch(state: tauri::State<Picking>, id: String, arguments: HashMap<String, String>) {
     if let Some(p) = state.0.lock().unwrap().take() {
-        let _ = p
-            .choice
-            .send(Some((id, argument.filter(|a| !a.is_empty()))));
+        let _ = p.choice.send(Some((id, arguments)));
     }
 }
 
