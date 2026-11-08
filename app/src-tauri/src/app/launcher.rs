@@ -27,6 +27,10 @@ const SETTINGS_TITLE: &str = "Ajustes";
 /// La fila fija «Zapdos Notes»: abre la ventana de notas (`NOTES_ROW` en `keys.ts`).
 const NOTES_ROW: &str = "zapdos:notas";
 const NOTES_TITLE: &str = "Zapdos Notes";
+/// La fila fija «Historial del portapapeles»: la vista del historial, dentro del launcher
+/// (`CLIPBOARD_ROW` en `keys.ts`). Con este id, `launch` pega o copia una entrada.
+pub const CLIPBOARD_ROW: &str = "zapdos:portapapeles";
+const CLIPBOARD_TITLE: &str = "Historial del portapapeles";
 /// La fila fija «Crear comando»: abre el editor vacío (`CREATE_ROW` en `keys.ts`).
 const CREATE_ROW: &str = "zapdos:crear";
 const CREATE_TITLE: &str = "Crear comando";
@@ -54,11 +58,15 @@ struct Picker {
 }
 
 /// Lo que recibe la vista al abrirse: las filas y, si lo abrió el atajo de un comando con
-/// argumentos, ese comando resaltado con el foco en su primer campo.
+/// argumentos, ese comando resaltado con el foco en su primer campo. `clipboard`: lo abrió el
+/// atajo del historial, que se muestra directamente. `target`: el nombre del destino («Pegar en
+/// Notas»).
 #[derive(Clone, Serialize)]
 struct Opened {
     rows: Vec<Row>,
     highlight: Option<String>,
+    clipboard: bool,
+    target: Option<String>,
 }
 
 #[derive(Clone, Serialize)]
@@ -172,7 +180,14 @@ fn pick_and_run(
     let highlighted = highlight
         .as_deref()
         .map_or(String::new(), |id| format!(" resaltado={id}"));
-    let _ = window.emit("launcher://open", Opened { rows, highlight });
+    let clipboard = highlight.as_deref() == Some(CLIPBOARD_ROW);
+    let opened = Opened {
+        rows,
+        highlight: highlight.filter(|_| !clipboard),
+        clipboard,
+        target: launch.destination().name.clone(),
+    };
+    let _ = window.emit("launcher://open", opened);
     present(&window);
     eprintln!(
         "zapdos: launcher visible_ms={:.1}{highlighted}",
@@ -196,6 +211,10 @@ fn pick_and_run(
     if id == NOTES_ROW {
         hide(app);
         return super::notes::toggle(app);
+    }
+    if id == CLIPBOARD_ROW {
+        yield_keyboard(&window); // si no lo suelta, `deliver` se queda en copiar
+        return super::clipboard::deliver(app, launch.destination(), &arguments);
     }
     if id == IMPORT_ROW {
         hide(app);
@@ -262,8 +281,10 @@ impl Picker {
         let commands = &self.config.commands;
         // Las filas fijas: con la búsqueda vacía, en este orden tras los comandos.
         let notes = self.config.notes.hotkey.as_deref().map(symbols);
+        let clipboard = self.config.clipboard.hotkey.as_deref().map(symbols);
         let fixed = [
             (NOTES_ROW, NOTES_TITLE, notes),
+            (CLIPBOARD_ROW, CLIPBOARD_TITLE, clipboard),
             (CREATE_ROW, CREATE_TITLE, None),
             (IMPORT_ROW, IMPORT_TITLE, None),
             (EXPORT_ROW, EXPORT_TITLE, None),

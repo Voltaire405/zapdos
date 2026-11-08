@@ -25,13 +25,16 @@ export function Launcher({
   onLaunch,
   onChat,
   onEdit,
+  onClipboard,
 }: {
   /** El launcher es la vista visible: el foco debe estar siempre en uno de sus campos. */
   active: boolean;
-  onOpen: () => void;
+  /** `target`: el destino; `clipboard`: lo abrió el atajo del historial, que se muestra ya. */
+  onOpen: (target: string | null, clipboard: boolean) => void;
   onLaunch: (review: boolean) => void;
   onChat: (text: string) => void;
   onEdit: (id: string | null, from?: string) => void;
+  onClipboard: () => void;
 }) {
   const [rows, setRows] = useState<Row[]>([]);
   const [state, setState] = useState<State>(initial);
@@ -46,10 +49,10 @@ export function Launcher({
   const follow = useRef(false);
 
   useEffect(() => {
-    const unlisten = listen<{ rows: Row[]; highlight: string | null }>("launcher://open", (e) => {
+    const unlisten = listen<{ rows: Row[]; highlight: string | null; clipboard: boolean; target: string | null }>("launcher://open", (e) => {
       setRows(e.payload.rows);
       setState(opened(e.payload.rows, e.payload.highlight));
-      onOpen();
+      onOpen(e.payload.target, e.payload.clipboard);
       setOpens((n) => n + 1);
     });
     return () => void unlisten.then((f) => f());
@@ -119,6 +122,9 @@ export function Launcher({
     } else if (fx?.type === "import") {
       // Rust cierra el launcher y abre el panel de abrir archivo; no hay vista de resultado.
       invoke("launch", { id: IMPORT_ROW, arguments: {} });
+    } else if (fx?.type === "clipboard") {
+      // Sin Rust: el launcher sigue eligiendo y el historial pega con `launch`.
+      onClipboard();
     } else if (fx?.type === "notes") {
       // Como importar: Rust cierra el launcher y muestra la ventana de notas.
       invoke("launch", { id: NOTES_ROW, arguments: {} });
@@ -150,9 +156,13 @@ export function Launcher({
   // teclado, porque las teclas de System Events no llegan al campo del panel.
   const keyDownRef = useRef(keyDown);
   keyDownRef.current = keyDown;
+  const activeRef = useRef(active);
+  activeRef.current = active;
   useEffect(() => {
     if (!import.meta.env.DEV && import.meta.env.TAURI_ENV_DEBUG !== "true") return;
     const unlisten = listen<string>("debug://launcher-key", ({ payload }) => {
+      // Oculto (historial, editor), un Enter ejecutaría la fila resaltada.
+      if (!activeRef.current) return;
       const meta = payload.startsWith("Meta+");
       const key = meta ? payload.slice(5) : payload;
       keyDownRef.current({ key, metaKey: meta, ctrlKey: false, preventDefault: () => {} } as KeyboardEvent);

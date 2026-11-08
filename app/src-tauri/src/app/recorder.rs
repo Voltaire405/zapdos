@@ -22,12 +22,14 @@ static STARTED: AtomicBool = AtomicBool::new(false);
 const SYMBOLIC_ENV: &str = "ZAPDOS_SYMBOLIC_HOTKEYS";
 const LAUNCHER: &str = "launcher";
 const NOTES: &str = "notes";
+const CLIPBOARD: &str = "clipboard";
 
 /// El dueño del atajo que nombra `target` (como lo manda el grabador de Ajustes).
 fn owner(target: &str) -> HotkeyOwner<'_> {
     match target {
         LAUNCHER => HotkeyOwner::Launcher,
         NOTES => HotkeyOwner::Notes,
+        CLIPBOARD => HotkeyOwner::Clipboard,
         id => HotkeyOwner::Command(id),
     }
 }
@@ -65,7 +67,7 @@ pub struct Applied {
     message: String,
 }
 
-/// El launcher, Zapdos Notes y cada comando, con su atajo actual.
+/// El launcher, Zapdos Notes, el historial del portapapeles y cada comando, con su atajo actual.
 fn entries(config: &Config) -> Vec<Entry> {
     let launcher = Entry::new(
         LAUNCHER.into(),
@@ -81,7 +83,15 @@ fn entries(config: &Config) -> Vec<Entry> {
         .commands
         .iter()
         .map(|c| Entry::new(c.id.get_ref().clone(), c.title.clone(), c.hotkey.clone()));
-    [launcher, notes].into_iter().chain(commands).collect()
+    let clipboard = Entry::new(
+        CLIPBOARD.into(),
+        "Historial del portapapeles".into(),
+        config.clipboard.hotkey.clone(),
+    );
+    [launcher, notes, clipboard]
+        .into_iter()
+        .chain(commands)
+        .collect()
 }
 
 /// Los atajos del sistema (Spotlight, fuente de entrada), leídos la primera vez y tras

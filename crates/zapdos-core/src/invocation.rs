@@ -799,7 +799,7 @@ fn stream(
 }
 
 /// Devuelve el foco al destino y espera a que sea la app activa (hasta `FOCUS_TIMEOUT`).
-fn return_focus(p: &Ports, destination: &Destination) -> bool {
+pub fn return_focus(p: &Ports, destination: &Destination) -> bool {
     let start = Instant::now();
     loop {
         p.focus.restore(destination);

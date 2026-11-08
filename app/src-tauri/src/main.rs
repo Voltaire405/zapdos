@@ -20,6 +20,7 @@ mod app {
     }
 
     mod chat;
+    mod clipboard;
     mod editor;
     mod export;
     mod import;
@@ -123,7 +124,13 @@ mod app {
                 notes::notes_delete_all,
                 notes::notes_restore,
                 notes::notes_copy,
-                notes::notes_settings
+                notes::notes_settings,
+                clipboard::clipboard_list,
+                clipboard::clipboard_image,
+                clipboard::clipboard_pin,
+                clipboard::clipboard_delete,
+                clipboard::clipboard_delete_all,
+                clipboard::clipboard_open
             ])
             .setup(|app| {
                 app.set_activation_policy(tauri::ActivationPolicy::Accessory);
@@ -154,6 +161,7 @@ mod app {
                 settings::load(app.handle());
                 status_icon::listen_config(app.handle()); // antes de la carga inicial
                 watch_config(app.handle());
+                clipboard::watch(app.handle()); // tras `watch_config`: su carpeta va junto a commands.toml
                 settings::watch_permission(app.handle()); // sin permiso: onboarding
                 eprintln!("zapdos: residente");
                 Ok(())
@@ -374,13 +382,16 @@ mod app {
         }
     }
 
-    /// Registra el atajo del launcher, el de Notes y el de cada comando de `config` (desde
+    /// Registra el atajo del launcher, el de Notes, el del historial y el de cada comando de `config` (desde
     /// `rearm_shortcuts`).
     fn register_commands(app: &AppHandle, config: Arc<Config>) {
         GATE.reset();
         launcher::register(app, config.clone());
         if let Some(hotkey) = &config.notes.hotkey {
             bind(app, hotkey, "notes", notes::toggle);
+        }
+        if let Some(hotkey) = &config.clipboard.hotkey {
+            bind(app, hotkey, "clipboard", clipboard::toggle);
         }
         for (i, command) in config.commands.iter().enumerate() {
             if let Some(hotkey) = &command.hotkey {

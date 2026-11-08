@@ -1471,3 +1471,134 @@ main.chat {
   color: var(--fg);
   background: var(--acrylic-selected);
 }
+
+/* Historial del portapapeles (dentro del launcher), como Raycast: búsqueda con atrás y el
+   desplegable de tipos; lista a la izquierda y, a la derecha, la entrada con su información. */
+.clipboard .query {
+  padding-left: 10px;
+}
+.clipboard .dropdown .control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: none;
+  border-color: transparent;
+  color: var(--muted);
+  font-size: 13px;
+}
+.clipboard .dropdown .control:hover,
+.clipboard .dropdown .control:focus-visible {
+  background: var(--chip);
+  color: var(--fg);
+}
+.clipboard .dropdown-list {
+  left: auto;
+  min-width: 190px;
+}
+.clipboard-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 38% 1fr;
+}
+.clipboard .rows {
+  min-height: 0;
+  padding-top: 4px;
+}
+.clipboard .rows li {
+  display: block;
+  padding: 0;
+}
+.clipboard-section {
+  padding: 10px 10px 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.clipboard .row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 12px;
+}
+.clipboard .row.selected {
+  background: var(--selected);
+  box-shadow: inset 2px 0 var(--accent);
+}
+.clipboard .row .title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.clipboard .row .glyph {
+  color: var(--muted);
+}
+.clipboard .rows li.clipboard-empty {
+  padding: 12px 10px;
+  color: var(--muted);
+}
+.clipboard-detail {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  padding: 12px 16px 60px;
+  border-left: 1px solid var(--line);
+}
+.clipboard-preview {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.clipboard-preview pre {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font: 12px/1.5 ui-monospace, Menlo, monospace;
+}
+.clipboard-preview img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  margin: 0 auto;
+  object-fit: contain;
+}
+.clipboard-detail h2 {
+  margin: 10px 0 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.clipboard-detail dl {
+  margin: 0;
+  font-size: 12px;
+}
+.clipboard-detail dl div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 0;
+  border-top: 1px solid var(--line);
+}
+.clipboard-detail dt {
+  color: var(--muted);
+}
+.clipboard-detail dd {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.clipboard footer.actions {
+  position: absolute;
+  inset: auto 0 0;
+  pointer-events: none;
+}
+.clipboard footer.actions .pill {
+  pointer-events: auto;
+}
