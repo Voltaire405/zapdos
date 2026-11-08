@@ -649,6 +649,28 @@ check_editor() {
   fi
   close_doc
 
+  # ⌘K → Editar sobre el comando (el más reciente, primero) abre su editor; Esc (tecla real)
+  # sin cambios vuelve al launcher. Las teclas del launcher van por `--launcher-key`.
+  local opened editors; opened=$(count "launcher visible_ms"); editors=$(count "editor id=gritar")
+  launcher
+  if wait_count "launcher visible_ms" $((opened + 1)) 5 && wait_key 3; then
+    "$APP/Contents/MacOS/zapdos" --launcher-key=Meta+k; sleep 0.3
+    "$APP/Contents/MacOS/zapdos" --launcher-key=Enter
+    if wait_count "editor id=gritar" $((editors + 1)) 5; then
+      sleep 0.5; key 53                  # Esc
+      if wait_count "launcher visible_ms" $((opened + 2)) 5; then
+        row "⌘K → Editar y Esc" "✅" "$(grep 'editor id=' "$LOG" | tail -1)"
+      else
+        row "⌘K → Editar y Esc" "❌" "Esc no volvió al launcher; $(tail -1 "$LOG")"
+      fi
+    else
+      row "⌘K → Editar y Esc" "❌" "no se abrió el editor; $(tail -1 "$LOG")"
+    fi
+    wait_key 3 || true; pick close; wait_hidden 2 || true
+  else
+    row "⌘K → Editar y Esc" "❌" "el launcher no apareció con foco; $(tail -1 "$LOG")"
+  fi
+
   # Editarlo: copiar en vez de pegar y un atajo propio, sin reiniciar.
   new_doc "hola zapdos"
   saved=$(count "comando guardado id=gritar$")

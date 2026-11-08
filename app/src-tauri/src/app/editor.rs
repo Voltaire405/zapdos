@@ -39,6 +39,9 @@ impl From<&'static models::Model> for ModelInfo {
 #[tauri::command]
 pub fn editor_state(app: AppHandle, id: Option<String>) -> Result<View, String> {
     let config = current_config(&app).ok_or("No hay una configuración válida")?;
+    if cfg!(debug_assertions) {
+        eprintln!("zapdos: editor id={}", id.as_deref().unwrap_or("nuevo"));
+    }
     let draft = match &id {
         Some(id) => (config.command(id))
             .ok_or_else(|| format!("El comando `{id}` no existe"))?
