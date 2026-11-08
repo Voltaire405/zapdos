@@ -28,8 +28,9 @@ pub enum Warning {
     UnsupportedMarker(String),
 }
 
-/// Lee el JSON entero o nada: cualquier error describe el objeto que falla.
-pub fn parse(json: &str) -> Result<Vec<Imported>, String> {
+/// Lee el JSON entero o nada: cualquier error describe el objeto que falla. El esfuerzo de un
+/// comando sin `model` se valida con el modelo predeterminado de `config`.
+pub fn parse(json: &str, config: &Config) -> Result<Vec<Imported>, String> {
     use serde_json::Value;
     let value: Value =
         serde_json::from_str(json).map_err(|e| format!("El archivo no es un JSON válido: {e}"))?;
@@ -74,7 +75,7 @@ pub fn parse(json: &str) -> Result<Vec<Imported>, String> {
             };
             let effort = text("effort")?;
             if let Some(e) = &effort {
-                let m = model.unwrap_or_else(super::default_model);
+                let m = model.unwrap_or_else(|| config.registry_default());
                 if !m.efforts.contains(&e.as_str()) {
                     return Err(format!(
                         "«{title}»: {} no admite el esfuerzo `{e}`: usa {}",
@@ -372,7 +373,7 @@ mod tests {
 
     #[test]
     fn el_ejemplo_del_usuario_pasa_al_modelo_predeterminado_con_pegar_y_aviso() {
-        let items = parse(IMPROVE_WRITING).unwrap();
+        let items = parse(IMPROVE_WRITING, &cfg()).unwrap();
         assert_eq!(items.len(), 1);
         let c = &items[0];
         assert_eq!(c.title, "Improve Writing");
@@ -396,7 +397,7 @@ mod tests {
             "model": "anthropic-claude-sonnet-5-5", "outputBehavior": "copy-to-clipboard",
             "effort": "high", "hotkey": "Ctrl+Alt+T", "icon": "star", "creativity": "low",
             "highlightEdits": false, "promptTemplateMentionFormat": "qualified-v1", "tags": ["a"]}]"#;
-        let c = &parse(json).unwrap()[0];
+        let c = &parse(json, &cfg()).unwrap()[0];
         assert_eq!(c.model, Some("claude-sonnet-5-5"));
         assert_eq!(c.output, Output::Copy);
         assert_eq!(c.effort.as_deref(), Some("high"));
@@ -408,14 +409,16 @@ mod tests {
                 Warning::UnsupportedMarker("{browser-tab}".into())
             ]
         );
-        let paste =
-            parse(r#"[{"title": "T", "prompt": "p", "outputBehavior": "replace-selection"}]"#);
+        let paste = parse(
+            r#"[{"title": "T", "prompt": "p", "outputBehavior": "replace-selection"}]"#,
+            &cfg(),
+        );
         assert_eq!(paste.unwrap()[0].output, Output::Paste);
     }
 
     #[test]
     fn un_json_invalido_o_un_comando_sin_title_o_prompt_da_un_error_claro() {
-        let err = |json: &str| parse(json).unwrap_err();
+        let err = |json: &str| parse(json, &cfg()).unwrap_err();
         assert!(err("[{").contains("no es un JSON válido"), "{}", err("[{"));
         assert!(err("{}").contains("lista"));
         let second = r#"[{"title": "A", "prompt": "a"}, {"prompt": "b"}]"#;
@@ -426,6 +429,10 @@ mod tests {
         );
         assert!(err(r#"[{"title": "A", "prompt": "{{input}}"}]"#).contains("«A»"));
         assert!(err(r#"[{"title": "A", "prompt": "a", "effort": "max"}]"#).contains("`max`"));
+    }
+
+    fn cfg() -> Config {
+        Config::parse(SRC).unwrap()
     }
 
     const SRC: &str = r#"# Mis comandos
@@ -529,7 +536,7 @@ prompt = "{clipboard}"
     #[test]
     fn el_resumen_cuenta_los_que_pasan_al_predeterminado_y_los_avisos() {
         let config = Config::parse(SRC).unwrap();
-        let items = parse(IMPROVE_WRITING).unwrap();
+        let items = parse(IMPROVE_WRITING, &cfg()).unwrap();
         let p = plan(&config, items, |_| unreachable!());
         let c = Config::parse(&apply(SRC, &p).unwrap()).unwrap();
         let new = c.command("improve-writing").unwrap();
@@ -578,7 +585,7 @@ prompt = "{clipboard}"
         let config = Config::parse(FULL).unwrap();
         let (name, json) = export(&config, None).unwrap();
         assert_eq!(name, "zapdos-commands.json");
-        let back = parse(&json).unwrap();
+        let back = parse(&json, &cfg()).unwrap();
         assert_eq!(back.len(), 2);
         assert_eq!(
             back[0],
@@ -613,7 +620,7 @@ prompt = "{clipboard}"
         for key in ["output", "effort", "hotkey"] {
             value[0].as_object_mut().unwrap().remove(key);
         }
-        let c = &parse(&value.to_string()).unwrap()[0];
+        let c = &parse(&value.to_string(), &cfg()).unwrap()[0];
         assert_eq!(
             (c.model, c.output),
             (Some("claude-opus-5-5"), Output::Paste)
@@ -630,9 +637,16 @@ prompt = "{clipboard}"
     }
 
     #[test]
+    fn el_esfuerzo_sin_model_se_valida_con_el_predeterminado_del_toml() {
+        let json = r#"[{"title": "A", "prompt": "a", "effort": "max"}]"#;
+        let err = parse(json, &Config::parse(SRC).unwrap()).unwrap_err();
+        assert!(err.starts_with("«A»: Claude Sonnet 5.5 no admite"), "{err}");
+    }
+
+    #[test]
     fn un_output_de_zapdos_desconocido_rechaza_la_importacion() {
         let json = r#"[{"title": "A", "prompt": "a", "output": "tirar"}]"#;
-        assert!(parse(json).unwrap_err().contains("`tirar`"));
+        assert!(parse(json, &cfg()).unwrap_err().contains("`tirar`"));
     }
 
     #[test]
@@ -643,11 +657,8 @@ prompt = "{clipboard}"
         live.reload().unwrap();
         let bad = r#"[{"title": "A", "prompt": "a"}, {"title": "B"}]"#;
         let r = live.edit(|src| {
-            let p = plan(
-                &Config::parse(src).unwrap(),
-                parse(bad)?,
-                |_| unreachable!(),
-            );
+            let config = Config::parse(src).unwrap();
+            let p = plan(&config, parse(bad, &config)?, |_| unreachable!());
             apply(src, &p)
         });
         assert_eq!(r.unwrap_err(), "El comando 2 no tiene `prompt`");

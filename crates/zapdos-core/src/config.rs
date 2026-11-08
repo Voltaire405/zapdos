@@ -341,6 +341,13 @@ impl Config {
         Ok(config)
     }
 
+    /// El modelo de los comandos sin `model`: `default_model` o `models::DEFAULT_MODEL`.
+    pub fn registry_default(&self) -> &'static Model {
+        (self.default_model.as_ref())
+            .and_then(|m| models::find(m.get_ref()))
+            .unwrap_or_else(default_model)
+    }
+
     pub fn command(&self, id: &str) -> Option<&Command> {
         self.commands.iter().find(|c| c.id.get_ref() == id)
     }
