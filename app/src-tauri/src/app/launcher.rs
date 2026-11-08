@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::Shortcut;
-use zapdos_core::config::{Argument, Config, ConfigHandle};
+use zapdos_core::config::{Argument, Config};
 use zapdos_core::in_flight::Ticket;
 use zapdos_core::invocation::{FOCUS_POLL, FOCUS_TIMEOUT};
 use zapdos_core::invocation::{Launch, Outcome};
@@ -253,15 +253,13 @@ fn recents_path(app: &AppHandle) -> Option<PathBuf> {
 impl Picker {
     fn rows(&self, query: &str) -> Vec<Row> {
         let commands = &self.config.commands;
-        let create = fixed_row_matches(CREATE_TITLE, query).then(|| Row {
-            id: CREATE_ROW.into(),
-            title: CREATE_TITLE.into(),
-            hotkey: None,
-            provider: String::new(),
-            model: String::new(),
-            arguments: vec![],
-            uses: String::new(),
-        });
+        // Las filas fijas, en este orden, tras los comandos.
+        let fixed = [
+            (CREATE_ROW, CREATE_TITLE, None),
+            (IMPORT_ROW, IMPORT_TITLE, None),
+            (EXPORT_ROW, EXPORT_TITLE, None),
+            (SETTINGS_ROW, SETTINGS_TITLE, Some("⌘,")),
+        ];
         rank(commands, query, &self.recents)
             .into_iter()
             .map(|i| {
@@ -276,34 +274,19 @@ impl Picker {
                     uses: uses(c),
                 }
             })
-            .chain(create)
-            .chain(fixed_row_matches(IMPORT_TITLE, query).then(|| Row {
-                id: IMPORT_ROW.into(),
-                title: IMPORT_TITLE.into(),
-                hotkey: None,
-                provider: String::new(),
-                model: String::new(),
-                arguments: vec![],
-                uses: String::new(),
-            }))
-            .chain(fixed_row_matches(EXPORT_TITLE, query).then(|| Row {
-                id: EXPORT_ROW.into(),
-                title: EXPORT_TITLE.into(),
-                hotkey: None,
-                provider: String::new(),
-                model: String::new(),
-                arguments: vec![],
-                uses: String::new(),
-            }))
-            .chain(fixed_row_matches(SETTINGS_TITLE, query).then(|| Row {
-                id: SETTINGS_ROW.into(),
-                title: SETTINGS_TITLE.into(),
-                hotkey: Some("⌘,".into()),
-                provider: String::new(),
-                model: String::new(),
-                arguments: vec![],
-                uses: String::new(),
-            }))
+            .chain(
+                (fixed.into_iter())
+                    .filter(|(_, title, _)| fixed_row_matches(title, query))
+                    .map(|(id, title, hotkey)| Row {
+                        id: id.into(),
+                        title: title.into(),
+                        hotkey: hotkey.map(Into::into),
+                        provider: String::new(),
+                        model: String::new(),
+                        arguments: vec![],
+                        uses: String::new(),
+                    }),
+            )
             .collect()
     }
 }
@@ -349,10 +332,7 @@ pub fn launch(state: tauri::State<Picking>, id: String, arguments: HashMap<Strin
 /// atajos necesita el hilo principal libre.
 #[tauri::command]
 pub async fn delete_command(app: AppHandle, id: String, query: String) -> Result<Vec<Row>, String> {
-    let handle = app
-        .try_state::<ConfigHandle>()
-        .ok_or("No se encontró commands.toml")?;
-    let written = handle.edit(|src| zapdos_core::config::delete_command(src, &id));
+    let written = super::edit_config(&app, |src| zapdos_core::config::delete_command(src, &id));
     let config = match written {
         Ok(written) => written.or_else(|| current_config(&app)),
         Err(e) => {
@@ -362,9 +342,6 @@ pub async fn delete_command(app: AppHandle, id: String, query: String) -> Result
         }
     };
     eprintln!("zapdos: comando eliminado id={id}");
-    if let Some(config) = &config {
-        super::applied(&app, config);
-    }
     let state = app.state::<Picking>();
     let mut picking = state.0.lock().unwrap();
     let Some(picker) = picking.as_mut() else {

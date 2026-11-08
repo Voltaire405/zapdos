@@ -3,7 +3,7 @@
 //! Accesibilidad. El WebView manda una key para guardarla, pero nunca la recibe: solo `has_key`.
 
 use super::status_icon;
-use super::{applied, config_path, current_config, hide};
+use super::{config_path, current_config, edit_config, hide};
 use serde::Serialize;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -13,7 +13,7 @@ use tauri::{
 };
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_opener::OpenerExt;
-use zapdos_core::config::{ConfigHandle, set_default_model, set_status_icon_visible};
+use zapdos_core::config::{set_default_model, set_status_icon_visible};
 use zapdos_core::debug_env;
 use zapdos_core::llm::{KeyCheck, anthropic, check_key};
 use zapdos_core::models::{DEFAULT_MODEL, MODELS};
@@ -174,14 +174,8 @@ pub fn delete_key() -> Result<(), String> {
 /// `async`: rearmar los atajos necesita el hilo principal libre.
 #[tauri::command]
 pub async fn save_default_model(app: AppHandle, model: String) -> Result<(), String> {
-    let config = app
-        .try_state::<ConfigHandle>()
-        .ok_or("No se encontró commands.toml")?
-        .edit(|src| set_default_model(src, &model))
+    edit_config(&app, |src| set_default_model(src, &model))
         .map_err(|e| format!("No se pudo guardar commands.toml: {e}"))?;
-    if let Some(config) = config {
-        applied(&app, &config);
-    }
     eprintln!("zapdos: modelo predeterminado {model}");
     Ok(())
 }
@@ -205,14 +199,8 @@ pub fn save_settings(app: AppHandle, settings: Settings) -> Result<Settings, Str
 /// el hilo principal libre.
 #[tauri::command]
 pub async fn set_menu_bar_visible(app: AppHandle, visible: bool) -> Result<(), String> {
-    let config = app
-        .try_state::<ConfigHandle>()
-        .ok_or("No se encontró commands.toml")?
-        .edit(|src| set_status_icon_visible(src, visible))
+    edit_config(&app, |src| set_status_icon_visible(src, visible))
         .map_err(|e| format!("No se pudo guardar commands.toml: {e}"))?;
-    if let Some(config) = config {
-        applied(&app, &config);
-    }
     eprintln!("zapdos: ajustes visible={visible}");
     Ok(())
 }

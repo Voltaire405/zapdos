@@ -2,11 +2,10 @@
 //! abrir archivo, pregunta por cada nombre repetido y escribe `commands.toml` de una vez.
 //! Los diálogos son los nativos de AppKit; la lógica vive en `config::raycast`.
 
-use super::{applied, current_config};
+use super::{current_config, edit_config};
 use std::path::PathBuf;
 use std::sync::mpsc;
-use tauri::{AppHandle, Manager};
-use zapdos_core::config::ConfigHandle;
+use tauri::AppHandle;
 use zapdos_core::config::raycast::{self, Decision};
 use zapdos_platform::dialogs;
 
@@ -72,10 +71,7 @@ fn import(
         })
         .unwrap_or((Decision::Skip, true)),
     });
-    let handle = app.state::<ConfigHandle>();
-    if let Some(config) = handle.edit(|src| raycast::apply(src, &plan))? {
-        applied(app, &config);
-    }
+    edit_config(app, |src| raycast::apply(src, &plan))?;
     Ok(plan.summary().clone())
 }
 

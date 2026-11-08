@@ -230,6 +230,21 @@ mod app {
         app.try_state::<ConfigHandle>()?.current()
     }
 
+    /// Edita `commands.toml` con `ConfigHandle::edit` y, si cambió, aplica la config nueva.
+    pub fn edit_config(
+        app: &AppHandle,
+        edit: impl FnOnce(&str) -> Result<String, String>,
+    ) -> Result<Option<Arc<Config>>, String> {
+        let written = app
+            .try_state::<ConfigHandle>()
+            .ok_or("No se encontró commands.toml")?
+            .edit(edit)?;
+        if let Some(config) = &written {
+            applied(app, config);
+        }
+        Ok(written)
+    }
+
     /// Carga `commands.toml` en un hilo propio y lo relee cada `CONFIG_POLL` o al pedirlo:
     /// un cambio válido sustituye los atajos; uno inválido se avisa y se sigue con la última
     /// configuración válida.

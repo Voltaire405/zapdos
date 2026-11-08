@@ -2,12 +2,10 @@
 //! configuración vigente y guarda por `ConfigHandle` (toml_edit, recarga y rearme al
 //! instante); la UI nunca escribe el toml.
 
-use super::{applied, current_config, launcher, recorder};
+use super::{current_config, edit_config, launcher, recorder};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
-use zapdos_core::config::{
-    ConfigHandle, Draft, Output, create_command, duplicate_command, update_command,
-};
+use zapdos_core::config::{Draft, create_command, duplicate_command, update_command};
 use zapdos_core::models::{self, MODELS};
 
 #[derive(Serialize)]
@@ -70,14 +68,7 @@ pub fn editor_state(
                 ..original
             }
         }
-        (None, None) => Draft {
-            title: String::new(),
-            prompt: String::new(),
-            model: None,
-            effort: None,
-            output: Output::Paste,
-            hotkey: None,
-        },
+        (None, None) => Draft::default(),
     };
     let default = (config.default_model.as_ref())
         .and_then(|m| models::find(m.get_ref()))
@@ -118,15 +109,12 @@ fn save(
     from: Option<String>,
     draft: &Draft,
 ) -> Result<String, String> {
-    let handle = app
-        .try_state::<ConfigHandle>()
-        .ok_or("No se encontró commands.toml")?;
     let config = current_config(app).ok_or("No hay una configuración válida")?;
     if let Some(hotkey) = &draft.hotkey {
         recorder::validate_command(app, &config, id.as_deref().unwrap_or(""), hotkey)?;
     }
     let mut saved = id.clone().unwrap_or_default();
-    let written = handle.edit(|src| {
+    edit_config(app, |src| {
         let created = match (&id, &from) {
             (Some(id), _) => return update_command(src, id, draft),
             (None, Some(from)) => duplicate_command(src, from, draft),
@@ -137,9 +125,6 @@ fn save(
             out
         })
     })?;
-    if let Some(config) = written {
-        applied(app, &config);
-    }
     Ok(saved)
 }
 
