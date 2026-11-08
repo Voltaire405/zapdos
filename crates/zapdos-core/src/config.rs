@@ -19,6 +19,8 @@ pub struct Config {
     pub launcher: Launcher,
     #[serde(default)]
     pub notes: Notes,
+    #[serde(default)]
+    pub clipboard: ClipboardHistory,
     /// Sección `[tray]` (nombre fijado por la spec).
     #[serde(default, rename = "tray")]
     pub status_icon: StatusIconConfig,
@@ -40,6 +42,13 @@ pub struct Launcher {
 pub struct Notes {
     /// Tras `Config::parse`, el atajo efectivo: el de `[notes]` o `DEFAULT_NOTES_HOTKEY` si
     /// ningún otro atajo lo usa (`None`: sin atajo).
+    pub hotkey: Option<String>,
+}
+
+/// Sección `[clipboard]`: el historial del portapapeles. Sin atajo salvo que se indique.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClipboardHistory {
     pub hotkey: Option<String>,
 }
 
@@ -357,6 +366,15 @@ impl Config {
             }
             hotkeys.push(("Zapdos Notes".to_string(), h));
         }
+        if let Some(h) = &config.clipboard.hotkey {
+            if let Some((owner, _)) = hotkeys.iter().find(|(_, o)| same_hotkey(o, h)) {
+                return Err(ConfigError {
+                    line: None,
+                    message: format!("el atajo `{h}` de `[clipboard]` ya lo usa «{owner}»"),
+                });
+            }
+            hotkeys.push(("Historial del portapapeles".to_string(), h));
+        }
         for c in &mut config.commands {
             if !commands.insert(c.id.get_ref()) {
                 return Err(err(
@@ -428,6 +446,7 @@ impl Config {
         match owner {
             HotkeyOwner::Launcher => Some(self.launcher.effective_hotkey()),
             HotkeyOwner::Notes => self.notes.hotkey.as_deref(),
+            HotkeyOwner::Clipboard => self.clipboard.hotkey.as_deref(),
             HotkeyOwner::Command(id) => self.command(id)?.hotkey.as_deref(),
         }
     }
@@ -620,6 +639,7 @@ impl ConfigHandle {
 pub enum HotkeyOwner<'a> {
     Launcher,
     Notes,
+    Clipboard,
     Command(&'a str),
 }
 
@@ -632,6 +652,7 @@ pub fn set_hotkey(src: &str, owner: HotkeyOwner, hotkey: &str) -> Result<String,
     let table = match owner {
         HotkeyOwner::Launcher => section(&mut doc, "launcher")?,
         HotkeyOwner::Notes => section(&mut doc, "notes")?,
+        HotkeyOwner::Clipboard => section(&mut doc, "clipboard")?,
         HotkeyOwner::Command(id) => command_table(&mut doc, id)? as &mut dyn toml_edit::TableLike,
     };
     let key = match (owner, table.contains_key("hotkey_macos")) {
@@ -1752,6 +1773,22 @@ prompt = "{clipboard}"
         assert_eq!(
             Config::parse(&again).unwrap().notes.hotkey.as_deref(),
             Some("Ctrl+Alt+M")
+        );
+    }
+
+    #[test]
+    fn el_historial_no_tiene_atajo_salvo_el_de_su_seccion() {
+        assert_eq!(Config::parse("").unwrap().clipboard.hotkey, None);
+        let out = set_hotkey("", HotkeyOwner::Clipboard, "Ctrl+Alt+V").unwrap();
+        let config = Config::parse(&out).unwrap();
+        assert_eq!(config.clipboard.hotkey.as_deref(), Some("Ctrl+Alt+V"));
+        assert_eq!(config.hotkey_of(HotkeyOwner::Clipboard), Some("Ctrl+Alt+V"));
+        let clash = "[clipboard]\nhotkey = \"Alt+Space\"\n";
+        assert!(
+            Config::parse(clash)
+                .unwrap_err()
+                .message
+                .contains("Launcher")
         );
     }
 }
