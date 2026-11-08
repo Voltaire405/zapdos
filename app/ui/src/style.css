@@ -242,6 +242,18 @@ pre {
   border-radius: 8px;
   cursor: default;
 }
+.menu.markers li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+/* Ranura fija para uno o dos iconos: las etiquetas quedan alineadas. */
+.menu.markers .icons {
+  display: flex;
+  gap: 2px;
+  width: 34px;
+  color: var(--muted);
+}
 .menu li[aria-selected="true"] {
   background: var(--acrylic-selected);
 }

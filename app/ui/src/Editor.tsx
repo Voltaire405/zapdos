@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Dropdown } from "./Dropdown";
 import { Glyph } from "./Glyph";
+import { USES } from "./keys";
 import { Recorder } from "./HotkeyRecorder";
 import {
   EFFORTS,
@@ -185,6 +186,11 @@ export function Editor({ id, from, onBack }: { id: string | null; from?: string;
                     onMouseMove={() => menu.naming === null && i !== menu.index && setMenu({ ...menu, index: i })}
                     onMouseDown={(e) => (e.preventDefault(), choose(menu, i))}
                   >
+                    <span className="icons">
+                      {USES[m.use].icons.map((g) => (
+                        <Glyph key={g} name={g} />
+                      ))}
+                    </span>
                     {m.label}
                   </li>
                 ))}
