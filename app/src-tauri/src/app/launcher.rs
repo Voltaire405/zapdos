@@ -205,7 +205,7 @@ fn pick_and_run(
         Ok(launch) => launch,
         Err(r) => {
             hide(app);
-            return report(app, &window, &r);
+            return report(app, &window, &command.title, &r);
         }
     };
     super::status_icon::update(app, |m| m.push_recent(&id, &command.title));
@@ -216,10 +216,7 @@ fn pick_and_run(
             return notify(app, &e);
         }
     };
-    if matches!(r.outcome, Outcome::Empty(_)) {
-        hide(app); // la vista de resultado nunca llegó a abrirse
-    }
-    report(app, &window, &r);
+    report(app, &window, &command.title, &r);
 }
 
 /// Antes de la copia simulada: oculta el panel y espera (hasta `FOCUS_TIMEOUT`) a que

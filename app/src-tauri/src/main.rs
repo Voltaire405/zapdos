@@ -453,10 +453,10 @@ mod app {
         let ports = ports();
         let launch = match Launch::begin(&ports, &command.markers()) {
             Ok(launch) => launch,
-            Err(r) => return report(app, &window, &r),
+            Err(r) => return report(app, &window, &command.title, &r),
         };
         match run_launch(app, &window, command, launch, Default::default(), ticket) {
-            Ok(r) => report(app, &window, &r),
+            Ok(r) => report(app, &window, &command.title, &r),
             Err(e) => notify(app, &e), // `launch` ya se soltó: el clipboard está restaurado
         }
     }
@@ -484,10 +484,17 @@ mod app {
     }
 
     /// Registra la Invocación terminada y avisa de su desenlace.
-    fn report(app: &AppHandle, window: &WebviewWindow, report: &Report) {
+    fn report(app: &AppHandle, window: &WebviewWindow, title: &str, report: &Report) {
         eprintln!("zapdos: {report}");
         match &report.outcome {
-            Outcome::Empty(marker) => notify(app, &marker.empty_message()),
+            // En la ventana, como «Configura tu key»: la notificación pasaba desapercibida.
+            Outcome::Empty(marker) => {
+                let _ = window.emit("invocation://start", title);
+                let payload =
+                    serde_json::json!({ "message": marker.empty_message(), "no_key": false });
+                let _ = window.emit("invocation://error", payload);
+                present(window);
+            }
             Outcome::Protected => notify(app, PROTECTED),
             Outcome::Copied | Outcome::CopiedFocusLost | Outcome::CopiedModifiersHeld => {
                 notify(app, "Resultado copiado al portapapeles")
