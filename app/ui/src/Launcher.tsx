@@ -1,10 +1,10 @@
-import { Fragment, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import comandos from "./assets/badges/comandos.png";
 import ajustes from "./assets/badges/ajustes.png";
 import notas from "./assets/badges/notas.png";
-import { Glyph } from "./Glyph";
+import { Popup } from "./Popup";
 import { CHAT_ROW, EXPORT_ROW, menuItems, menuTyped, IMPORT_ROW, NOTES_ROW, SETTINGS_ROW, SOURCE_LABEL, hints, initial, onKey, opened, typed, type Row, type State } from "./keys";
 
 /** El badge de cada fila fija que tiene uno propio; el resto, el de comandos. */
@@ -210,41 +210,22 @@ export function Launcher({
       </ul>
       {/* Menú ⌘K al estilo Raycast: el comando arriba, acciones agrupadas y búsqueda abajo. */}
       {state.menu !== null && (
-        <div className="popup" role="dialog" aria-label="Acciones">
-          <div className="popup-title">{rows[state.selected]?.title}</div>
-          <ul role="listbox">
-            {menuItems(state.menuQuery).map((a, i, items) => (
-              <Fragment key={a.id}>
-                {i > 0 && a.group !== items[i - 1].group && <li role="separator" />}
-                <li
-                  role="option"
-                  aria-selected={i === state.menu}
-                  onMouseMove={() => i !== state.menu && setState({ ...state, menu: i })}
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    setState({ ...state, menu: i });
-                    setTimeout(() => key("Enter"));
-                  }}
-                >
-                  <Glyph name={a.icon} />
-                  <span className="label">{a.label}</span>
-                  {a.keys?.map((k) => (
-                    <kbd key={k}>{k}</kbd>
-                  ))}
-                </li>
-              </Fragment>
-            ))}
-            {!menuItems(state.menuQuery).length && <li className="empty">Sin resultados</li>}
-          </ul>
-          <input
-            ref={menuInput}
-            spellCheck={false}
-            placeholder="Buscar acciones…"
-            value={state.menuQuery}
-            onChange={(e) => setState(menuTyped(state, e.target.value))}
-            onKeyDown={keyDown}
-          />
-        </div>
+        <Popup
+          label="Acciones"
+          title={rows[state.selected]?.title}
+          placeholder="Buscar acciones…"
+          items={menuItems(state.menuQuery)}
+          at={state.menu}
+          query={state.menuQuery}
+          inputRef={menuInput}
+          onKeyDown={keyDown}
+          onHover={(i) => setState({ ...state, menu: i })}
+          onPick={(a) => {
+            setState({ ...state, menu: menuItems(state.menuQuery).indexOf(a) });
+            setTimeout(() => key("Enter"));
+          }}
+          onQuery={(q) => setState(menuTyped(state, q))}
+        />
       )}
       {state.confirm !== null && (
         <div className="launcher-confirm" role="alertdialog">

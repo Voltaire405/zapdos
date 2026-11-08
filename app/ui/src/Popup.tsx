@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from "react";
+import { Fragment, type KeyboardEventHandler, type ReactNode, type Ref } from "react";
 import { Glyph } from "./Glyph";
 
 /** Una opción de un menú emergente. */
@@ -20,7 +20,7 @@ export type PopupItem = {
 
 type Props<T extends PopupItem> = {
   label: string;
-  title?: string;
+  title?: ReactNode;
   className?: string;
   items: T[];
   at: number;
@@ -32,6 +32,9 @@ type Props<T extends PopupItem> = {
   onQuery: (query: string) => void;
   /** Botones de la fila resaltada (fijar, borrar). */
   extra?: (item: T) => ReactNode;
+  /** Para la vista que lleva el teclado en el propio campo (el launcher). */
+  inputRef?: Ref<HTMLInputElement>;
+  onKeyDown?: KeyboardEventHandler<HTMLInputElement>;
 };
 
 /** El menú emergente del design system: acrílico, opciones con icono y atajo, búsqueda abajo.
@@ -72,7 +75,15 @@ export function Popup<T extends PopupItem>(p: Props<T>) {
         })}
         {!p.items.length && <li className="empty">{p.empty ?? "Sin resultados"}</li>}
       </ul>
-      <input autoFocus spellCheck={false} placeholder={p.placeholder} value={p.query} onChange={(e) => p.onQuery(e.target.value)} />
+      <input
+        ref={p.inputRef}
+        autoFocus
+        spellCheck={false}
+        placeholder={p.placeholder}
+        value={p.query}
+        onChange={(e) => p.onQuery(e.target.value)}
+        onKeyDown={p.onKeyDown}
+      />
     </div>
   );
 }
