@@ -7,6 +7,9 @@ import notas from "./assets/badges/notas.png";
 import { Glyph } from "./Glyph";
 import { CHAT_ROW, EXPORT_ROW, menuItems, menuTyped, IMPORT_ROW, NOTES_ROW, SETTINGS_ROW, SOURCE_LABEL, hints, initial, onKey, opened, typed, type Row, type State } from "./keys";
 
+/** El badge de cada fila fija que tiene uno propio; el resto, el de comandos. */
+const BADGES: Record<string, string> = { [SETTINGS_ROW]: ajustes, [NOTES_ROW]: notas };
+
 /** Búsqueda de comandos. `onOpen` avisa a la raíz; `onLaunch` pasa a la vista de resultado,
  * `onChat` (Tab) al chat con `text` de borrador y `onEdit`, al editor de comandos (`null`: uno nuevo; `from`: una copia de ese comando). */
 export function Launcher({
@@ -194,7 +197,7 @@ export function Launcher({
               setTimeout(() => key("Enter"));
             }}
           >
-            <img className="icon" src={r.id === SETTINGS_ROW ? ajustes : r.id === NOTES_ROW ? notas : comandos} alt="" />
+            <img className="icon" src={BADGES[r.id] ?? comandos} alt="" />
             <span className="title">{r.title}</span>
             {r.hotkey && <kbd>{r.hotkey}</kbd>}
             {r.model && (

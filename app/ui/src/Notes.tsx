@@ -1,20 +1,23 @@
-import { Fragment, useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { EditorState } from "@codemirror/state";
+import { EditorState, Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { moveLineDown, moveLineUp } from "@codemirror/commands";
 import { openSearchPanel, searchPanelOpen } from "@codemirror/search";
 import { Glyph } from "./Glyph";
-import { extensions, languages, spark } from "./noteEditor";
+import { Popup } from "./Popup";
+import { extensions, languages } from "./noteEditor";
 import {
   COPY_OPTIONS,
   EMPTY_HISTORY,
   actionOptions,
   browseOptions,
+  chars,
   forget,
   go,
+  matches,
   noteTitle,
   plainText,
   trashOptions,
@@ -26,9 +29,10 @@ import {
   type Option,
 } from "./notesState";
 
-type Opened = { id: string; text: string };
+type Opened = { id: string; text: string; pinned: boolean };
+type Note = { id: string; pinned: boolean };
 type PopupKind = "actions" | "browse" | "trash" | "copy" | "language";
-type Popup = { kind: PopupKind; query: string; at: number; range?: [number, number] };
+type Menu = { kind: PopupKind; query: string; at: number; range?: [number, number] };
 
 const PLACEHOLDERS: Record<PopupKind, string> = {
   actions: "Buscar acciones…",
@@ -38,10 +42,7 @@ const PLACEHOLDERS: Record<PopupKind, string> = {
   language: "Buscar lenguajes…",
 };
 const TITLES: Partial<Record<PopupKind, string>> = { trash: "Notas borradas · ↵ restaura", copy: "Copiar nota como…", language: "Lenguaje del bloque" };
-const LANGUAGES: Option[] = [
-  { id: "", label: "Texto plano", group: 0 },
-  ...languages.map((l) => ({ id: l.alias[0] ?? l.name.toLowerCase(), label: l.name, group: 0 })),
-];
+const LANGUAGES: Option[] = [{ id: "", label: "Texto plano" }, ...languages.map((l) => ({ id: l.alias[0] ?? l.name.toLowerCase(), label: l.name }))];
 
 /** Preferencias de esta ventana: comodidades por usuario, nunca estado que deba sobrevivir. */
 const stored = (key: string, fallback: number) => {
@@ -62,58 +63,59 @@ const store = (key: string, value: number) => {
 
 /** Zapdos Notes: una nota markdown a la vez en una ventana siempre al frente. Se guarda sola. */
 export function Notes() {
-  const [note, setNote] = useState<Opened | null>(null);
-  const [text, setText] = useState("");
+  const [note, setNote] = useState<Note | null>(null);
+  // El documento de CodeMirror (inmutable): título y contador sin copiarlo a un string.
+  const [doc, setDoc] = useState<Text>(Text.empty);
   const [list, setList] = useState<NoteSummary[]>([]);
   const [trash, setTrash] = useState<NoteSummary[]>([]);
-  const [popup, setPopup] = useState<Popup | null>(null);
+  const [menu, setMenu] = useState<Menu | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [history, setHistory] = useState<History>(EMPTY_HISTORY);
   const [zoom, setZoom] = useState(() => stored("notes.zoom", 1));
   const [effects, setEffects] = useState(() => stored("notes.effects", 1) === 1);
-  const [baseline, setBaseline] = useState(0);
+  // Palabras escritas desde que se abrió la nota; se cuentan al guardar, no en cada tecla.
+  const [written, setWritten] = useState(0);
   const [toast, setToast] = useState("");
   const [error, setError] = useState("");
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
-  const pending = useRef<{ id: string; text: string; timer: number } | null>(null);
-  const effectsRef = useRef(effects);
-  effectsRef.current = effects;
+  const pending = useRef<{ id: string; timer: number } | null>(null);
+  const baseline = useRef(0);
 
   const flash = (msg: string) => {
     setToast(msg);
     setTimeout(() => setToast((t) => (t === msg ? "" : t)), 1600);
   };
   const fail = (e: unknown) => setError(String(e));
+  const refresh = () => invoke<NoteSummary[]>("notes_list").then(setList, fail);
 
-  /** Guarda ya lo que esté pendiente (antes de cambiar de nota u ocultar la ventana). */
+  /** Guarda ya lo pendiente (antes de cambiar de nota u ocultar la ventana): el texto es el del
+   * editor, que siempre muestra la nota pendiente. */
   const flush = async () => {
     const p = pending.current;
-    if (!p) return;
+    if (!p || !view.current) return;
     clearTimeout(p.timer);
     pending.current = null;
-    await invoke("notes_save", { id: p.id, text: p.text }).catch(fail);
+    const text = view.current.state.doc.toString();
+    setWritten(Math.max(words(text) - baseline.current, 0));
+    await invoke("notes_save", { id: p.id, text }).catch(fail);
   };
-
-  const refresh = () => invoke<NoteSummary[]>("notes_list").then(setList, fail);
 
   /** Muestra una nota: estado nuevo de CodeMirror (su deshacer es de esa nota). */
   const show = (o: Opened, remember = true) => {
-    const v0 = view.current;
+    const v = view.current;
+    if (!v) return;
+    setNote({ id: o.id, pinned: o.pinned });
     // Reabrir la misma sin cambios en disco conserva el cursor y el deshacer.
-    if (v0 && o.id === noteRef.current?.id && o.text === v0.state.doc.toString()) return v0.focus();
-    setNote(o);
-    setText(o.text);
-    setBaseline(words(o.text));
+    if (o.id === latest.current.note?.id && o.text === v.state.doc.toString()) return v.focus();
+    baseline.current = words(o.text);
+    setWritten(0);
     setError("");
     if (remember) setHistory((h) => visit(h, o.id));
-    const v = view.current;
-    if (v) {
-      v.setState(EditorState.create({ doc: o.text, extensions: editorExtensions.current }));
-      v.dispatch({ selection: { anchor: o.text.length } });
-      v.focus();
-    }
-    refresh();
+    v.setState(EditorState.create({ doc: o.text, extensions: ext }));
+    v.dispatch({ selection: { anchor: o.text.length } });
+    setDoc(v.state.doc);
+    v.focus();
   };
 
   const open = async (id?: string | null, remember = true) => {
@@ -122,61 +124,63 @@ export function Notes() {
     if (o) show(o, remember);
   };
 
-  const onChange = (t: string) => {
-    setText(t);
-    const id = noteRef.current?.id;
+  const onChange = (d: Text) => {
+    setDoc(d);
+    const id = latest.current.note?.id;
     if (!id) return;
     if (pending.current) clearTimeout(pending.current.timer);
-    const timer = window.setTimeout(flush, 400);
-    pending.current = { id, text: t, timer };
+    pending.current = { id, timer: window.setTimeout(() => latest.current.flush(), 400) };
   };
-  const noteRef = useRef(note);
-  noteRef.current = note;
 
-  // Perezoso: se crean una vez, no en cada render.
-  const [editorExt] = useState(() =>
+  // Perezoso: se crean una vez; leen lo vigente por `latest`.
+  const [ext] = useState(() =>
     extensions(
       {
-        onChange: (t) => handlers.current.onChange(t),
-        onLanguage: (from, to) => setPopup({ kind: "language", query: "", at: 0, range: [from, to] }),
+        onChange: (d) => latest.current.onChange(d),
+        onLanguage: (from, to) => setMenu({ kind: "language", query: "", at: 0, range: [from, to] }),
         onCopy: (code) => invoke("notes_copy", { text: code }).then(() => flash("Código copiado"), fail),
-        onTaskDone: (pos) => effectsRef.current && view.current && spark(view.current, pos, true),
       },
-      () => effectsRef.current,
+      () => latest.current.effects,
     ),
   );
-  const editorExtensions = useRef(editorExt);
 
-  const current = list.find((n) => n.id === note?.id);
   const close = async () => {
-    setPopup(null);
+    setMenu(null);
     await flush();
     getCurrentWindow().close(); // Rust solo la oculta
+  };
+
+  /** Abre (o cierra, si ya está abierto) un menú; explorar y borradas traen antes su lista. */
+  const toggle = async (kind: PopupKind) => {
+    if (latest.current.menu?.kind === kind) return setMenu(null);
+    if (kind === "browse") await flush().then(refresh);
+    if (kind === "trash") await invoke<NoteSummary[]>("notes_trash").then(setTrash, fail);
+    setMenu({ kind, query: "", at: 0 });
+  };
+
+  const pin = async (id: string, pinned: boolean) => {
+    await invoke("notes_pin", { id, pinned }).catch(fail);
+    if (id === note?.id) setNote({ id, pinned });
   };
 
   /** Una acción del ⌘K (y de su atajo). */
   const run = async (id: string) => {
     const v = view.current;
-    setPopup(null);
+    setMenu(null);
     switch (id) {
       case "new": {
         await flush();
         const o = await invoke<Opened>("notes_create").catch(fail);
-        if (o) show(o);
-        return;
+        return o && show(o);
       }
       case "pin":
         if (!note) return;
-        await invoke("notes_pin", { id: note.id, pinned: !current?.pinned }).catch(fail);
-        flash(current?.pinned ? "Nota desfijada" : "Nota fijada");
-        return refresh();
+        await pin(note.id, !note.pinned);
+        return flash(note.pinned ? "Nota desfijada" : "Nota fijada");
       case "browse":
-        await flush();
-        await refresh();
-        return setPopup({ kind: "browse", query: "", at: 0 });
       case "trash":
-        await invoke<NoteSummary[]>("notes_trash").then(setTrash, fail);
-        return setPopup({ kind: "trash", query: "", at: 0 });
+      case "copy":
+        return toggle(id);
       case "back":
       case "forward": {
         const to = go(history, id === "back" ? -1 : 1);
@@ -186,8 +190,6 @@ export function Notes() {
       }
       case "find":
         return v && (v.focus(), openSearchPanel(v));
-      case "copy":
-        return setPopup({ kind: "copy", query: "", at: 0 });
       case "up":
       case "down":
         return v && (v.focus(), (id === "up" ? moveLineUp : moveLineDown)(v));
@@ -204,37 +206,43 @@ export function Notes() {
       case "settings":
         await flush();
         return invoke("notes_settings");
-      case "delete": {
-        if (!note) return;
-        await flush();
-        await invoke("notes_delete", { id: note.id }).catch(fail);
-        const h = forget(history, note.id);
-        setHistory(h);
-        flash("Nota borrada · recupérala en Notas borradas");
-        return open(h.stack[h.at] ?? null, false);
-      }
+      case "delete":
+        return note && remove(note.id);
       case "delete_all":
         return setConfirm(true);
     }
   };
 
+  /** Borra `id`; si es la abierta, abre la anterior del historial (o la que elija Rust). */
+  const remove = async (id: string) => {
+    if (id === note?.id) await flush();
+    await invoke("notes_delete", { id }).catch(fail);
+    const h = forget(history, id);
+    setHistory(h);
+    if (id !== note?.id) return refresh();
+    flash("Nota borrada · recupérala en Notas borradas");
+    await open(h.stack[h.at] ?? null, false);
+    refresh();
+  };
+
   /** Enter o clic en una opción del menú abierto. */
-  const pick = async (p: Popup, o: Option) => {
-    setPopup(null);
-    if (p.kind === "actions") return run(o.id);
-    if (p.kind === "browse") return open(o.id);
-    if (p.kind === "trash") {
+  const pick = async (m: Menu, o: Option) => {
+    setMenu(null);
+    const v = view.current;
+    if (m.kind === "actions") return run(o.id);
+    if (m.kind === "browse") return open(o.id);
+    if (m.kind === "trash") {
       const r = await invoke<Opened>("notes_restore", { id: o.id }).catch(fail);
-      if (r) (show(r), flash("Nota restaurada"));
-      return;
+      return r && (show(r), flash("Nota restaurada"));
     }
-    if (p.kind === "copy") {
+    if (m.kind === "copy" && v) {
+      const text = v.state.doc.toString();
       const out = o.id === "plain" ? plainText(text) : text;
       return invoke("notes_copy", { text: out }).then(() => flash(`Copiada como ${o.label.toLowerCase()}`), fail);
     }
-    if (p.kind === "language" && p.range && view.current) {
-      view.current.dispatch({ changes: { from: p.range[0], to: p.range[1], insert: o.id } });
-      view.current.focus();
+    if (m.kind === "language" && m.range && v) {
+      v.dispatch({ changes: { from: m.range[0], to: m.range[1], insert: o.id } });
+      v.focus();
     }
   };
 
@@ -247,39 +255,38 @@ export function Notes() {
     open(null);
   };
 
-  const options = (p: Popup): Option[] => {
-    const now = Date.now();
-    switch (p.kind) {
+  // Solo cambian con el menú, su búsqueda o sus datos: mover la selección no los recalcula.
+  const items = useMemo((): Option[] => {
+    if (!menu) return [];
+    const q = menu.query;
+    switch (menu.kind) {
       case "actions":
-        return actionOptions({ pinned: !!current?.pinned, back: !!go(history, -1), forward: !!go(history, 1), effects }, p.query);
+        return actionOptions({ pinned: !!note?.pinned, back: !!go(history, -1), forward: !!go(history, 1), effects }, q);
       case "browse":
-        return browseOptions(list, note?.id ?? null, p.query, now);
+        return browseOptions(list, note?.id ?? null, q, Date.now());
       case "trash":
-        return trashOptions(trash, p.query, now);
+        return trashOptions(trash, q, Date.now());
       case "copy":
-        return COPY_OPTIONS.filter((o) => o.label.toLowerCase().includes(p.query.toLowerCase()));
+        return COPY_OPTIONS.filter((o) => matches(o, q));
       case "language":
-        return LANGUAGES.filter((o) => o.label.toLowerCase().includes(p.query.toLowerCase()));
+        return LANGUAGES.filter((o) => matches(o, q));
     }
-  };
+  }, [menu?.kind, menu?.query, note, history, effects, list, trash]);
 
-  const toggle = (kind: PopupKind) => (popup?.kind === kind ? setPopup(null) : kind === "browse" ? run("browse") : setPopup({ kind, query: "", at: 0 }));
-
-  const handlers = useRef({ run, pick, options, close, toggle, deleteAll, onChange });
-  handlers.current = { run, pick, options, close, toggle, deleteAll, onChange };
-  const live = useRef({ popup, confirm });
-  live.current = { popup, confirm };
+  // Lo vigente para los manejadores creados una sola vez (teclado, editor, eventos).
+  const latest = useRef({ note, menu, confirm, effects, items, run, pick, close, toggle, deleteAll, onChange, flush, open });
+  latest.current = { note, menu, confirm, effects, items, run, pick, close, toggle, deleteAll, onChange, flush, open };
 
   // El editor se crea una vez; cada nota le da un estado nuevo.
   useEffect(() => {
-    view.current = new EditorView({ parent: host.current!, state: EditorState.create({ extensions: editorExtensions.current }) });
+    view.current = new EditorView({ parent: host.current!, state: EditorState.create({ extensions: ext }) });
     open();
     const unlisten = listen("notes://open", () => {
       // Al mostrarse: relee la vigente (pudo editarse fuera) salvo con cambios sin guardar.
-      if (!pending.current) open(noteRef.current?.id, false);
+      if (!pending.current) latest.current.open(latest.current.note?.id, false);
       else view.current?.focus();
     });
-    const onBlur = () => void flush();
+    const onBlur = () => void latest.current.flush();
     window.addEventListener("blur", onBlur);
     return () => {
       unlisten.then((f) => f());
@@ -289,87 +296,82 @@ export function Notes() {
   }, []);
 
   useEffect(() => {
-    if (!popup) view.current?.focus();
-  }, [popup === null]);
+    if (!menu) view.current?.focus();
+  }, [menu === null]);
 
   // Fase de captura: los atajos de Notes ganan a los de CodeMirror (⌘[ ⌘] sangraban).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const { popup, confirm } = live.current;
-      const { run, pick, options, close, toggle, deleteAll } = handlers.current;
+      const { menu, confirm, items, run, pick, close, toggle, deleteAll } = latest.current;
       if (e.isComposing) return;
-      const k = e.key.toLowerCase();
       const handled = () => (e.preventDefault(), e.stopPropagation());
       if (confirm) {
         if (e.key === "Enter") (handled(), deleteAll());
         else if (e.key === "Escape") (handled(), setConfirm(false));
         return;
       }
-      const meta = e.metaKey && !e.ctrlKey && !e.altKey;
-      // En teclados españoles los corchetes llevan ⌥: ⌘[ y ⌘] se aceptan con o sin ella.
-      const bracket = e.metaKey && !e.ctrlKey && !e.shiftKey && (e.key === "[" || e.key === "]" || e.code === "BracketLeft" || e.code === "BracketRight");
-      const action = (() => {
-        if (bracket) return e.key === "[" || (e.key !== "]" && e.code === "BracketLeft") ? "back" : "forward";
-        if (meta && !e.shiftKey) {
-          const map: Record<string, string> = { n: "new", p: "browse", "[": "back", "]": "forward", "0": "zoom_reset", "=": "zoom_in", "+": "zoom_in", "-": "zoom_out", ",": "settings" };
-          if (k === "k") return "toggle-actions";
-          if (k === "w") return "close";
-          if (k === "f" && popup) return "find";
-          return map[k];
-        }
-        if (meta && e.shiftKey) return ({ p: "pin", c: "copy" } as Record<string, string>)[k];
-        if (e.ctrlKey && !e.metaKey && k === "x") return e.shiftKey ? "delete_all" : "delete";
-      })();
-      if (action) {
-        handled();
-        if (action === "toggle-actions") toggle("actions");
-        else if (action === "close") close();
-        else if (action === "browse" || action === "copy") toggle(action);
-        else run(action);
-        return;
-      }
-      if (popup) {
-        const items = options(popup);
+      const k = e.key.toLowerCase();
+      const cmd = e.metaKey && !e.ctrlKey;
+      // En teclados españoles los corchetes llevan ⌥: ⌘[ y ⌘] valen con o sin ella.
+      const bracket = cmd && !e.shiftKey && (e.key === "[" || e.key === "]" || e.code === "BracketLeft" || e.code === "BracketRight");
+      const plain = cmd && !e.altKey && !e.shiftKey;
+      const shifted = cmd && !e.altKey && e.shiftKey;
+      const action: (() => unknown) | undefined = bracket
+        ? () => run(e.key === "[" || (e.key !== "]" && e.code === "BracketLeft") ? "back" : "forward")
+        : plain
+          ? {
+              k: () => toggle("actions"),
+              w: close,
+              n: () => run("new"),
+              p: () => toggle("browse"),
+              f: menu ? () => run("find") : undefined, // sin menú, ⌘F es de CodeMirror
+              "0": () => run("zoom_reset"),
+              "=": () => run("zoom_in"),
+              "+": () => run("zoom_in"),
+              "-": () => run("zoom_out"),
+              ",": () => run("settings"),
+            }[k]
+          : shifted
+            ? { p: () => run("pin"), c: () => toggle("copy") }[k]
+            : e.ctrlKey && !e.metaKey && k === "x"
+              ? () => run(e.shiftKey ? "delete_all" : "delete")
+              : undefined;
+      if (action) return (handled(), action());
+      if (menu) {
         const n = Math.max(items.length, 1);
         const arrow = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
-        if (arrow) setPopup({ ...popup, at: (popup.at + arrow + n) % n });
-        else if (e.key === "Enter" && items[popup.at]) pick(popup, items[popup.at]);
-        else if (e.key === "Escape") setPopup(null);
+        if (arrow) setMenu({ ...menu, at: (menu.at + arrow + n) % n });
+        else if (e.key === "Enter" && items[menu.at]) pick(menu, items[menu.at]);
+        else if (e.key === "Escape") setMenu(null);
         else return; // el resto es del campo de búsqueda del menú
-        handled();
-        return;
+        return handled();
       }
       // Esc con la búsqueda abierta la cierra CodeMirror; si no, oculta la ventana.
-      if (e.key === "Escape" && !(view.current && searchPanelOpen(view.current.state))) {
-        handled();
-        close();
-      }
+      if (e.key === "Escape" && !(view.current && searchPanelOpen(view.current.state))) (handled(), close());
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, []);
 
-  const items = popup ? options(popup) : [];
-  const written = Math.max(words(text) - baseline, 0);
-  const chars = [...text].length;
+  const count = doc.length;
+  // Botón de la cabecera o de una fila de explorar (sin elegir la fila: no propaga).
+  const tool = (title: string, label: string, onPress: () => unknown, content: ReactNode) => (
+    <button type="button" title={title} aria-label={label} onMouseDown={(e) => (e.preventDefault(), e.stopPropagation(), onPress())}>
+      {content}
+    </button>
+  );
 
   return (
     <main className="notes" style={{ "--note-zoom": zoom } as CSSProperties}>
       <header className="notes-head" data-tauri-drag-region>
-        <span className="notes-title">{noteTitle(text)}</span>
+        <span className="notes-title">{noteTitle(doc.iterLines())}</span>
         <div className="notes-tools">
-          <button type="button" title="Acciones ⌘K" aria-label="Acciones" onMouseDown={(e) => (e.preventDefault(), toggle("actions"))}>
-            ⌘
-          </button>
-          <button type="button" title="Explorar notas ⌘P" aria-label="Explorar notas" onMouseDown={(e) => (e.preventDefault(), toggle("browse"))}>
-            <Glyph name="notes" />
-          </button>
-          <button type="button" title="Nueva nota ⌘N" aria-label="Nueva nota" onMouseDown={(e) => (e.preventDefault(), run("new"))}>
-            <Glyph name="plus" />
-          </button>
+          {tool("Acciones ⌘K", "Acciones", () => toggle("actions"), "⌘")}
+          {tool("Explorar notas ⌘P", "Explorar notas", () => toggle("browse"), <Glyph name="notes" />)}
+          {tool("Nueva nota ⌘N", "Nueva nota", () => run("new"), <Glyph name="plus" />)}
         </div>
       </header>
-      <div className={"notes-editor" + (effects ? " effects" : "")} ref={host} />
+      <div className="notes-editor" ref={host} />
       <footer className="notes-foot">
         {error ? (
           <span className="error">{error}</span>
@@ -377,74 +379,37 @@ export function Notes() {
           <span className="toast">{toast}</span>
         ) : (
           <>
-            <span key={effects ? chars : 0} className={effects ? "tick" : ""}>
-              {chars} {chars === 1 ? "carácter" : "caracteres"}
+            <span key={effects ? count : 0} className={effects ? "tick" : ""}>
+              {chars(count)}
             </span>
             {written > 0 && <span className="streak">+{written} {written === 1 ? "palabra" : "palabras"}</span>}
           </>
         )}
       </footer>
-      {popup && (
-        <div className={"popup notes-popup " + popup.kind} role="dialog" aria-label={TITLES[popup.kind] ?? PLACEHOLDERS[popup.kind]}>
-          {TITLES[popup.kind] && <div className="popup-title">{TITLES[popup.kind]}</div>}
-          <ul role="listbox">
-            {items.map((o, i) => (
-              <Fragment key={o.id || "plain"}>
-                {o.section && o.section !== items[i - 1]?.section ? (
-                  <>
-                    {i > 0 && <li role="separator" />}
-                    <li className="section">{o.section}</li>
-                  </>
-                ) : (
-                  i > 0 && o.group !== items[i - 1].group && <li role="separator" />
-                )}
-                <li
-                  role="option"
-                  aria-selected={i === popup.at}
-                  className={(o.sub ? "two-line" : "") + (o.danger ? " danger" : "")}
-                  onMouseMove={() => i !== popup.at && setPopup({ ...popup, at: i })}
-                  onMouseDown={(e) => (e.preventDefault(), pick(popup, o))}
-                >
-                  {o.icon && <Glyph name={o.icon} />}
-                  <span className="label">
-                    {o.label}
-                    {o.sub && <small>{o.sub}</small>}
+      {menu && (
+        <Popup
+          className={"notes-popup " + menu.kind}
+          label={TITLES[menu.kind] ?? PLACEHOLDERS[menu.kind]}
+          title={TITLES[menu.kind]}
+          placeholder={PLACEHOLDERS[menu.kind]}
+          empty={menu.kind === "trash" && !menu.query ? "No hay notas borradas" : undefined}
+          items={items}
+          at={menu.at}
+          query={menu.query}
+          onHover={(at) => setMenu({ ...menu, at })}
+          onPick={(o) => pick(menu, o)}
+          onQuery={(query) => setMenu({ ...menu, query, at: 0 })}
+          extra={
+            menu.kind === "browse"
+              ? (o) => (
+                  <span className="row-tools">
+                    {tool(o.pinned ? "Desfijar" : "Fijar", o.pinned ? "Desfijar" : "Fijar", () => pin(o.id, !o.pinned).then(refresh), <Glyph name={o.pinned ? "pin-off" : "pin"} />)}
+                    {tool("Borrar", "Borrar", () => remove(o.id).then(() => setMenu({ ...menu, at: 0 })), <Glyph name="trash" />)}
                   </span>
-                  {popup.kind === "browse" && (
-                    <span className="row-tools">
-                      <button
-                        type="button"
-                        title={o.pinned ? "Desfijar" : "Fijar"}
-                        onMouseDown={(e) => (
-                          e.preventDefault(), e.stopPropagation(), invoke("notes_pin", { id: o.id, pinned: !o.pinned }).then(refresh, fail)
-                        )}
-                      >
-                        <Glyph name={o.pinned ? "pin-off" : "pin"} />
-                      </button>
-                      <button
-                        type="button"
-                        title="Borrar"
-                        onMouseDown={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          if (o.id === note?.id) return run("delete").then(() => setPopup({ ...popup, at: 0 }));
-                          invoke("notes_delete", { id: o.id }).then(() => (setHistory((h) => forget(h, o.id)), refresh()), fail);
-                        }}
-                      >
-                        <Glyph name="trash" />
-                      </button>
-                    </span>
-                  )}
-                  {o.keys?.map((key) => (
-                    <kbd key={key}>{key}</kbd>
-                  ))}
-                </li>
-              </Fragment>
-            ))}
-            {!items.length && <li className="empty">{popup.kind === "trash" && !popup.query ? "No hay notas borradas" : "Sin resultados"}</li>}
-          </ul>
-          <input autoFocus spellCheck={false} placeholder={PLACEHOLDERS[popup.kind]} value={popup.query} onChange={(e) => setPopup({ ...popup, query: e.target.value, at: 0 })} />
-        </div>
+                )
+              : undefined
+          }
+        />
       )}
       {confirm && (
         <div className="launcher-confirm" role="alertdialog">

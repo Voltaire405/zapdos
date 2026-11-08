@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { EMPTY_HISTORY, actionOptions, ago, browseOptions, forget, go, noteTitle, plainText, visit, words, zoom } from "./notesState.ts";
 
 test("el título es la primera línea con texto, sin almohadillas", () => {
-  assert.equal(noteTitle("\n## Glosario\ntexto"), "Glosario");
-  assert.equal(noteTitle("  \n#\n"), "Sin título");
+  assert.equal(noteTitle("\n## Glosario\ntexto".split("\n")), "Glosario");
+  assert.equal(noteTitle("  \n#\n".split("\n")), "Sin título");
 });
 
 test("⌘K solo ofrece atrás/adelante si hay adonde ir y filtra por lo escrito", () => {

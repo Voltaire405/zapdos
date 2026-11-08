@@ -3,36 +3,23 @@
 /** Lo que manda Rust (`zapdos_core::notes::Summary`). `at`: abierta (en la papelera, borrada), ms. */
 export type NoteSummary = { id: string; title: string; chars: number; pinned: boolean; at: number };
 
-export const UNTITLED = "Sin título";
+import type { PopupItem } from "./Popup";
 
-/** El título: la primera línea con texto sin las `#` (como `notes::title` en Rust). */
-export function noteTitle(text: string): string {
-  const line = text
-    .split("\n")
-    .map((l) => l.trim())
-    .find((l) => l);
-  const t = line?.replace(/^#+/, "").trim();
-  return t ? t.slice(0, 120) : UNTITLED;
+/** El título: la primera línea con texto sin las `#` (como `notes::title` en Rust). Recibe las
+ * líneas para parar en la primera con texto sin recorrer la nota entera. */
+export function noteTitle(lines: Iterable<string>): string {
+  for (const line of lines) {
+    const t = line.trim();
+    if (t) return t.replace(/^#+/, "").trim().slice(0, 120) || "Sin título";
+  }
+  return "Sin título";
 }
 
-/** Una opción de un menú emergente de Notes. */
-export type Option = {
-  id: string;
-  label: string;
-  icon?: string;
-  /** Glifos de las teclas del atajo. */
-  keys?: string[];
-  /** Los grupos se separan con una línea (o con `section`, si lo hay). */
-  group: number;
-  /** Encabezado del grupo (Fijadas, Notas). */
-  section?: string;
-  /** Segunda línea atenuada (explorar notas). */
-  sub?: string;
-  danger?: boolean;
-  pinned?: boolean;
-};
+/** Una opción de un menú de Notes; `pinned` lo usan los botones de explorar. */
+export type Option = PopupItem & { pinned?: boolean };
 
-const matches = (o: Option, q: string) => o.label.toLowerCase().includes(q.trim().toLowerCase());
+/** Si la opción casa con lo escrito en la búsqueda del menú. */
+export const matches = (o: { label: string }, q: string) => o.label.toLowerCase().includes(q.trim().toLowerCase());
 
 /** Menú ⌘K. `back`/`forward` solo si hay adonde ir: solo se muestra un atajo que funciona. */
 export function actionOptions(c: { pinned: boolean; back: boolean; forward: boolean; effects: boolean }, query = ""): Option[] {
@@ -59,8 +46,9 @@ export function actionOptions(c: { pinned: boolean; back: boolean; forward: bool
 }
 
 /** «hace 3 días», «ayer», «ahora». */
+const rtf = new Intl.RelativeTimeFormat("es", { numeric: "auto" });
+
 export function ago(ms: number, now: number): string {
-  const rtf = new Intl.RelativeTimeFormat("es", { numeric: "auto" });
   const s = Math.round((ms - now) / 1000);
   const steps: [Intl.RelativeTimeFormatUnit, number][] = [
     ["year", 31536000],
@@ -74,7 +62,7 @@ export function ago(ms: number, now: number): string {
   return "ahora";
 }
 
-const chars = (n: number) => `${n} ${n === 1 ? "carácter" : "caracteres"}`;
+export const chars = (n: number) => `${n} ${n === 1 ? "carácter" : "caracteres"}`;
 
 /** Explorar notas (⌘P): fijadas y el resto, cada grupo con su encabezado; la actual, marcada. */
 export function browseOptions(notes: NoteSummary[], current: string | null, query: string, now: number): Option[] {
@@ -82,7 +70,6 @@ export function browseOptions(notes: NoteSummary[], current: string | null, quer
     .map((n) => ({
       id: n.id,
       label: n.title,
-      group: n.pinned ? 0 : 1,
       section: n.pinned ? "Fijadas" : "Notas",
       sub: `${n.id === current ? "Actual" : `Abierta ${ago(n.at, now)}`} · ${chars(n.chars)}`,
       pinned: n.pinned,
@@ -93,13 +80,13 @@ export function browseOptions(notes: NoteSummary[], current: string | null, quer
 /** Notas borradas: Enter restaura. */
 export function trashOptions(notes: NoteSummary[], query: string, now: number): Option[] {
   return notes
-    .map((n) => ({ id: n.id, label: n.title, icon: "retry", group: 0, sub: `Borrada ${ago(n.at, now)} · ${chars(n.chars)}` }))
+    .map((n) => ({ id: n.id, label: n.title, icon: "retry", sub: `Borrada ${ago(n.at, now)} · ${chars(n.chars)}` }))
     .filter((o) => matches(o, query));
 }
 
 export const COPY_OPTIONS: Option[] = [
-  { id: "markdown", label: "Markdown", icon: "copy", group: 0 },
-  { id: "plain", label: "Texto plano", icon: "copy", group: 0 },
+  { id: "markdown", label: "Markdown", icon: "copy" },
+  { id: "plain", label: "Texto plano", icon: "copy" },
 ];
 
 /** Atrás/adelante entre las notas abiertas, como un navegador. */

@@ -1,9 +1,9 @@
-import { Fragment, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 // Sin HTML crudo: el resultado del LLM no puede inyectar marcado en un WebView con IPC.
 import Markdown from "react-markdown";
-import { Glyph } from "./Glyph";
+import { Popup } from "./Popup";
 import { EMPTY, configure, effortLabel, options, type ChatState, type Option, type PopupKind } from "./chatState";
 
 const TITLES: Record<PopupKind, string> = {
@@ -196,37 +196,17 @@ export function Chat({ active, review, draft }: { active: boolean; review: boole
         {error && <p className="error">{error}</p>}
       </div>
       {popup && (
-        <div className="popup" role="dialog" aria-label={TITLES[popup.kind] || "Acciones"}>
-          {TITLES[popup.kind] && <div className="popup-title">{TITLES[popup.kind]}</div>}
-          <ul role="listbox">
-            {items.map((o, i) => (
-              <Fragment key={o.id}>
-                {i > 0 && o.group !== items[i - 1].group && <li role="separator" />}
-                <li
-                  role="option"
-                  aria-selected={i === popup.at}
-                  onMouseMove={() => i !== popup.at && setPopup({ ...popup, at: i })}
-                  onMouseDown={(e) => (e.preventDefault(), select(popup.kind, o))}
-                >
-                  <Glyph name={o.icon} />
-                  <span className="label">{o.label}</span>
-                  {o.current ? <span className="hint">Actual</span> : o.hint && <span className="hint">{o.hint}</span>}
-                  {o.keys?.map((key) => (
-                    <kbd key={key}>{key}</kbd>
-                  ))}
-                </li>
-              </Fragment>
-            ))}
-            {!items.length && <li className="empty">Sin resultados</li>}
-          </ul>
-          <input
-            autoFocus
-            spellCheck={false}
-            placeholder={PLACEHOLDERS[popup.kind]}
-            value={popup.query}
-            onChange={(e) => setPopup({ ...popup, query: e.target.value, at: 0 })}
-          />
-        </div>
+        <Popup
+          label={TITLES[popup.kind] || "Acciones"}
+          title={TITLES[popup.kind]}
+          placeholder={PLACEHOLDERS[popup.kind]}
+          items={items.map((o) => (o.current ? { ...o, hint: "Actual" } : o))}
+          at={popup.at}
+          query={popup.query}
+          onHover={(at) => setPopup({ ...popup, at })}
+          onPick={(o) => select(popup.kind, o)}
+          onQuery={(query) => setPopup({ ...popup, query, at: 0 })}
+        />
       )}
       <div className="chat-bar">
         <button

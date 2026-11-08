@@ -2,7 +2,7 @@
 // código con su lenguaje y copiar, casillas de tareas clicables y el efecto al escribir. Los
 // colores son clases (`tok-*`, `cm-h*`) que pinta `style.css` con sus tokens.
 
-import { EditorState, RangeSetBuilder, type Extension } from "@codemirror/state";
+import { EditorState, RangeSetBuilder, type Extension, type Text } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, drawSelection, keymap, placeholder, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentWithTab, moveLineDown, moveLineUp } from "@codemirror/commands";
 import { HighlightStyle, bracketMatching, indentOnInput, syntaxHighlighting, syntaxTree } from "@codemirror/language";
@@ -15,12 +15,11 @@ export { languages };
 
 /** Lo que el editor pide a la vista de Notes. */
 export type Hooks = {
-  onChange: (text: string) => void;
+  /** El documento cambió (sin convertirlo a texto: eso, al guardar). */
+  onChange: (doc: Text) => void;
   /** Clic en el lenguaje de un bloque: `from`–`to` es su info string (vacía si no tiene). */
   onLanguage: (from: number, to: number) => void;
   onCopy: (code: string) => void;
-  /** Una tarea recién marcada como hecha: el efecto la celebra en esa posición. */
-  onTaskDone: (pos: number) => void;
 };
 
 const style = HighlightStyle.define([
@@ -107,7 +106,10 @@ function decorations(view: EditorView): DecorationSet {
         if (node.name === "FencedCode") {
           const first = doc.lineAt(node.from).number;
           const last = doc.lineAt(node.to).number;
-          for (let n = first; n <= last; n++) {
+          // Solo las líneas visibles: un bloque de miles de líneas no se decora entero.
+          const lo = Math.max(first, doc.lineAt(from).number);
+          const hi = Math.min(last, doc.lineAt(to).number);
+          for (let n = lo; n <= hi; n++) {
             const cls = "cm-codeblock" + (n === first ? " cm-codeblock-first" : "") + (n === last ? " cm-codeblock-last" : "");
             marks.push({ from: doc.line(n).from, deco: Decoration.line({ class: cls }) });
           }
@@ -135,7 +137,7 @@ function decorations(view: EditorView): DecorationSet {
   return builder.finish();
 }
 
-function blocks(hooks: Hooks) {
+function blocks(hooks: Hooks, effects: () => boolean) {
   return ViewPlugin.fromClass(
     class {
       decorations: DecorationSet;
@@ -168,7 +170,7 @@ function blocks(hooks: Hooks) {
             const pos = +el.dataset.pos!;
             const done = !/x/i.test(view.state.sliceDoc(pos + 1, pos + 2));
             view.dispatch({ changes: { from: pos + 1, to: pos + 2, insert: done ? "x" : " " } });
-            if (done) hooks.onTaskDone(pos);
+            if (done && effects()) spark(view, pos, true);
             return true;
           }
           return false;
@@ -178,11 +180,16 @@ function blocks(hooks: Hooks) {
   );
 }
 
-/** Las chispas doradas del rayo en el cursor al escribir: una por pulsación, como mucho cada 40 ms. */
-export function spark(view: EditorView, pos: number, burst = false) {
-  const at = view.coordsAtPos(pos);
-  if (!at) return;
-  const box = view.scrollDOM.getBoundingClientRect();
+/** Las chispas doradas del rayo en `pos`: una al escribir, una ráfaga al marcar una tarea. Mide
+ * dentro del ciclo de CodeMirror, sin forzar un reflow aparte. */
+function spark(view: EditorView, pos: number, burst = false) {
+  view.requestMeasure({
+    read: (v) => ({ at: v.coordsAtPos(pos), box: v.scrollDOM.getBoundingClientRect() }),
+    write: ({ at, box }, v) => at && sparks(v, at, box, burst),
+  });
+}
+
+function sparks(view: EditorView, at: { left: number; top: number; bottom: number }, box: DOMRect, burst: boolean) {
   const n = burst ? 10 : 1;
   for (let i = 0; i < n; i++) {
     const el = document.createElement("span");
@@ -264,7 +271,7 @@ export function extensions(hooks: Hooks, effects: () => boolean): Extension[] {
     markdown({ base: markdownLanguage, codeLanguages: languages }),
     syntaxHighlighting(style),
     search({ top: true }),
-    blocks(hooks),
+    blocks(hooks, effects),
     typing(effects),
     keymap.of([
       { key: "Ctrl-Mod-ArrowUp", run: moveLineUp },
@@ -274,6 +281,6 @@ export function extensions(hooks: Hooks, effects: () => boolean): Extension[] {
       ...historyKeymap,
       ...defaultKeymap,
     ]),
-    EditorView.updateListener.of((u) => u.docChanged && hooks.onChange(u.state.doc.toString())),
+    EditorView.updateListener.of((u) => u.docChanged && hooks.onChange(u.state.doc)),
   ];
 }
