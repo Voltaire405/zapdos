@@ -95,7 +95,7 @@ Vista de la ventana de Zapdos que muestra el stream y el resultado, con Enter pa
 _Avoid_: panel de resultado, panel flotante, popup
 
 **Menú de acciones**:
-Lista que abre ⌘K sobre un resultado: Paste, Copy Response, Retry y copiar la entrada.
+Lista que abre ⌘K sobre un resultado: Pegar, Copiar respuesta, Reintentar y Copiar entrada.
 _Avoid_: action panel, menú contextual
 
 **Icono de estado**:

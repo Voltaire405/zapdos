@@ -23,7 +23,7 @@
 #   con la línea y no toca el archivo.
 # Ticket 06: ⌘K → Duplicar y Eliminar, y un atajo de comando con el editor sin guardar.
 # Ticket 11:
-#   7. ⌘K → Copy Response deja el resultado en el clipboard sin tocar el documento;
+#   7. ⌘K → Copiar respuesta deja el resultado en el clipboard sin tocar el documento;
 #   8. clic fuera (a Script Editor) durante el stream oculta la ventana; un atajo de
 #      comando en vuelo se ignora; el atajo del launcher reabre el resultado y Return pega
 #      en Script Editor, la app activa al reabrir, sin tocar TextEdit;
@@ -643,24 +643,24 @@ else
 fi
 fi
 
-# 7. ⌘K → Copy Response (grupo pegar, 2.ª parte: va aquí por el orden de los recientes).
+# 7. ⌘K → Copiar respuesta (grupo pegar, 2.ª parte: va aquí por el orden de los recientes).
 if want pegar; then
-say "⌘K → Copy Response"
+say "⌘K → Copiar respuesta"
 new_doc "hola zapdos"
 ready=$(count "resultado listo"); reports=$(count "^zapdos: app=")
 key 32 "control down, option down"   # ⌃⌥U
 if wait_count "resultado listo" $((ready + 1)) 60 && wait_key 2; then
   key 40 "command down"; sleep 0.3     # ⌘K (abrir el menú no sale en el log)
-  key 125; sleep 0.2; key 36           # ↓ (Copy Response) y Return
+  key 125; sleep 0.2; key 36           # ↓ (Copiar respuesta) y Return
   wait_count "^zapdos: app=" $((reports + 1)) 10 || true
   got=$(doc_text); clip=$(pbpaste); rep=$(last_report)
   if [[ "$got" == "hola zapdos" && "$(printf '%s' "$clip" | tr -d '[:space:][:punct:]')" == "HOLAZAPDOS" && "$rep" == *resultado=Copied* ]]; then
-    row "⌘K Copy Response" "✅" "$rep"
+    row "⌘K Copiar respuesta" "✅" "$rep"
   else
-    row "⌘K Copy Response" "❌ (doc «${got}», clipboard «${clip:0:40}»)" "$rep"
+    row "⌘K Copiar respuesta" "❌ (doc «${got}», clipboard «${clip:0:40}»)" "$rep"
   fi
 else
-  row "⌘K Copy Response" "❌" "la vista de resultado no apareció con foco (frente: $(frontmost)); $(tail -1 "$LOG")"
+  row "⌘K Copiar respuesta" "❌" "la vista de resultado no apareció con foco (frente: $(frontmost)); $(tail -1 "$LOG")"
 fi
 close_doc
 

@@ -13,10 +13,10 @@ type Phase = "streaming" | "done" | "error";
 
 /// Menú de acciones (⌘K): `id` es el argumento del comando `menu` de Rust.
 const ACTIONS = [
-  { id: "paste", label: "Paste" },
-  { id: "copy_response", label: "Copy Response" },
-  { id: "retry", label: "Retry" },
-  { id: "copy_input", label: "Copiar la entrada" },
+  { id: "paste", label: "Pegar" },
+  { id: "copy_response", label: "Copiar respuesta" },
+  { id: "retry", label: "Reintentar" },
+  { id: "copy_input", label: "Copiar entrada" },
 ];
 
 /// Vista de resultado: solo recibe eventos de stream y estado desde Rust. Sigue montada
