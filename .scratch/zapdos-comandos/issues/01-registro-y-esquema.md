@@ -25,12 +25,16 @@ Ver ADR-0003 y ADR-0004. Seams: `config` y el motor de invocación de core con p
 
 **Status:** ready-for-agent
 
-- [ ] El registro lista los tres modelos con sus opciones. Un `model` o un `effort` que no admite el registro es un error de carga con su línea.
-- [ ] Un toml con `input`, `{{input}}` o `[[provider]]` da un error que nombra la sustitución.
-- [ ] Tests con puertos falsos:
+- [x] El registro lista los tres modelos con sus opciones. Un `model` o un `effort` que no admite el registro es un error de carga con su línea.
+- [x] Un toml con `input`, `{{input}}` o `[[provider]]` da un error que nombra la sustitución.
+- [x] Tests con puertos falsos:
   - un comando con `{clipboard}` no lee la selección;
   - uno con `{selection}` no toca el clipboard, salvo para el respaldo de la copia simulada;
   - un marcador vacío avisa y no hay llamada al proveedor.
-- [ ] Cuerpo de la petición a Anthropic: con `effort` lleva `output_config.effort`; sin él no lo lleva; nunca lleva `temperature`.
-- [ ] El archivo sembrado carga sin errores y trae los tres ejemplos y el modelo predeterminado. `seed` sigue sin pisar un archivo existente.
+- [x] Cuerpo de la petición a Anthropic: con `effort` lleva `output_config.effort`; sin él no lo lleva; nunca lleva `temperature`.
+- [x] El archivo sembrado carga sin errores y trae los tres ejemplos y el modelo predeterminado. `seed` sigue sin pisar un archivo existente.
 - [ ] Los ejemplos, la spike CLI, los e2e y la documentación usan el esquema nuevo. `e2e-fase1.sh` (Anthropic), `e2e-fase2.sh` y `e2e-icono.sh` siguen en verde.
+
+## Comments
+
+- 2026-11-07 (implementer): `cargo build`, `clippy -D warnings`, `fmt --check`, `cargo test` (116 ok), `pnpm build`, `pnpm test` (12 ok), bundle debug y firma «Zapdos Dev»: en verde. E2E: `e2e-icono.sh` 60 ✅ / 0 ❌; `e2e-fase2.sh` 17 ✅ / 0 ❌ (el launcher con escritura sigue ⏭️ manual, como antes). `e2e-fase1.sh anthropic`: 2 ❌ por TCC: el binario `zapdos-spike` en la ruta de esta worktree no tiene Accesibilidad (el log dice «falta el permiso de Accesibilidad»), así que la captura da `Empty(Selection)`. No es del código: la misma Invocación pasa en `e2e-fase2` con Zapdos.app. Hay que concederle el permiso y volver a ejecutarlo; por eso el último criterio sigue sin marcar. Desviaciones: (1) el registro es una `const` de Rust y no un toml embebido: mismo efecto y sin parser. (2) `{argument}` sin nombre se mapea al argumento único del launcher, que existía en la v1; el ticket 03 lo amplía a argumentos con nombre. (3) El launcher sigue leyendo selección y clipboard al abrir; el ticket 02 lo cambia. (4) Ganchos de depuración nuevos: `ZAPDOS_ANTHROPIC_URL` (base de la API) y `ZAPDOS_KEY_ACCOUNT` (account del llavero), para que los e2e de Ajustes nunca toquen la key real. (5) Ajustes muestra una sola fila de Anthropic hasta el ticket 04. (6) El ejemplo «Explicar de forma simple» usa `output = "copy"`.
