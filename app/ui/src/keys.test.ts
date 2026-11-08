@@ -1,7 +1,7 @@
 // Teclado del launcher: `pnpm test` (node --test, sin dependencias).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { COMMAND_ACTIONS, CREATE_ROW, IMPORT_ROW, SETTINGS_ROW, initial, onKey, opened, typed, type Row } from "./keys.ts";
+import { COMMAND_ACTIONS, CREATE_ROW, EXPORT_ROW, IMPORT_ROW, SETTINGS_ROW, initial, onKey, opened, typed, type Row } from "./keys.ts";
 
 const row = (id: string, args: Row["arguments"] = []): Row => ({
   id,
@@ -143,7 +143,7 @@ test("⌘K sobre un comando abre su menú: flechas, Enter en Editar y Esc lo cie
   let s = onKey({ ...initial, selected: 2 }, rows, key("k", { meta: true })).state;
   assert.equal(s.menu, 0);
   assert.equal(COMMAND_ACTIONS[0].label, "Editar");
-  s = onKey(s, rows, key("ArrowDown")).state;
+  s = onKey(s, rows, key("ArrowUp")).state;
   assert.equal(s.menu, 0, "no se sale del menú");
   assert.equal(s.selected, 2, "las flechas no mueven la fila");
   // Con el menú abierto, ninguna tecla llega a la búsqueda.
@@ -161,4 +161,14 @@ test("⌘K no abre menú sobre una fila fija ni desde un campo de argumento", ()
   assert.equal(onKey({ ...initial, selected: 3 }, [...rows, create], key("k", { meta: true })).state.menu, null);
   const arg = { ...initial, selected: 1, field: 0 };
   assert.equal(onKey(arg, rows, key("k", { meta: true })).state.menu, null);
+});
+
+test("⌘K → Exportar exporta ese comando y la fila «Exportar comandos», todos", () => {
+  let s = onKey({ ...initial, selected: 2 }, rows, key("k", { meta: true })).state;
+  const at = COMMAND_ACTIONS.findIndex((a) => a.label === "Exportar");
+  assert.ok(at > 0);
+  for (let i = 0; i < at; i++) s = onKey(s, rows, key("ArrowDown")).state;
+  assert.deepEqual(onKey(s, rows, key("Enter")).effect, { type: "export", id: "sel" });
+  const withExport = [...rows, row(EXPORT_ROW)];
+  assert.deepEqual(onKey({ ...initial, selected: 3 }, withExport, key("Enter")).effect, { type: "export", id: null });
 });

@@ -88,14 +88,14 @@ fn ask(message: &str) -> (Decision, bool) {
     (d.get(i).copied().unwrap_or(Decision::Skip), all)
 }
 
-fn show(app: &AppHandle, message: &'static str, info: String) {
+pub(super) fn show(app: &AppHandle, message: &'static str, info: String) {
     on_main(app, move || {
         dialogs::alert(message, &info, &["Aceptar"], None)
     });
 }
 
 /// Ejecuta `f` en el hilo principal y espera su resultado.
-fn on_main<T: Send + 'static>(
+pub(super) fn on_main<T: Send + 'static>(
     app: &AppHandle,
     f: impl FnOnce() -> T + Send + 'static,
 ) -> Option<T> {

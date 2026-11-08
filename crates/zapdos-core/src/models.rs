@@ -70,6 +70,11 @@ pub fn from_raycast(id: &str) -> Option<&'static Model> {
     find(id)
 }
 
+/// El `model` de Raycast para un id del registro (el inverso de `from_raycast`).
+pub fn to_raycast(id: &str) -> Option<&'static str> {
+    RAYCAST.iter().find(|(_, z)| *z == id).map(|(r, _)| *r)
+}
+
 /// Si un `outputBehavior` de Raycast copia el resultado; el resto pega. El manual solo
 /// documenta `open-in-raycast` y `replace-selection`, que pegan.
 pub fn raycast_copies(output_behavior: &str) -> bool {

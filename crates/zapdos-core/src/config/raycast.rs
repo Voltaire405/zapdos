@@ -1,5 +1,6 @@
-//! Importar el JSON de AI Commands de Raycast (ticket 07): de JSON a comandos, plan de
-//! conflictos por nombre y aplicación atómica sobre `commands.toml`.
+//! El JSON de AI Commands de Raycast. Importar (ticket 07): de JSON a comandos, plan de
+//! conflictos por nombre y aplicación atómica sobre `commands.toml`. Exportar (ticket 08):
+//! de comandos a JSON, con los campos de Zapdos que Raycast ignora.
 
 use super::{Config, Output};
 use crate::models;
@@ -82,8 +83,18 @@ pub fn parse(json: &str) -> Result<Vec<Imported>, String> {
                     ));
                 }
             }
-            let output = match text("outputBehavior")? {
-                Some(b) if models::raycast_copies(&b) => Output::Copy,
+            // `output` (de Zapdos) manda: `outputBehavior` no distingue Copiar.
+            let output = match (text("output")?, text("outputBehavior")?) {
+                (Some(o), _) => match o.as_str() {
+                    "paste" => Output::Paste,
+                    "copy" => Output::Copy,
+                    _ => {
+                        return Err(format!(
+                            "«{title}»: `output` es `{o}`: usa `paste` o `copy`"
+                        ));
+                    }
+                },
+                (None, Some(b)) if models::raycast_copies(&b) => Output::Copy,
                 _ => Output::Paste,
             };
             warnings.extend(
@@ -101,6 +112,61 @@ pub fn parse(json: &str) -> Result<Vec<Imported>, String> {
             })
         })
         .collect()
+}
+
+/// Un comando en el JSON exportado: la forma de Raycast y, detrás, los campos de Zapdos que
+/// Raycast ignora.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Exported<'a> {
+    title: &'a str,
+    prompt: &'a str,
+    /// Sin modelo propio se omite: al importarlo sigue al predeterminado de quien importa.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model: Option<&'static str>,
+    /// Raycast solo documenta estos dos: Pegar → `replace-selection`, Copiar →
+    /// `open-in-raycast` (el resultado queda en Raycast, no en el documento).
+    output_behavior: &'static str,
+    creativity: &'static str,
+    output: Output,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    effort: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hotkey: Option<&'a str>,
+}
+
+/// El JSON de todos los comandos (`id: None`) o de uno, con el nombre de archivo sugerido.
+pub fn export(config: &Config, id: Option<&str>) -> Result<(String, String), String> {
+    let (name, commands) = match id {
+        None => (
+            "zapdos-commands.json".into(),
+            config.commands.iter().collect(),
+        ),
+        Some(id) => {
+            let c = config
+                .command(id)
+                .ok_or_else(|| format!("No existe el comando `{id}`"))?;
+            (format!("{}.json", c.title), vec![c])
+        }
+    };
+    let exported: Vec<Exported> = commands
+        .into_iter()
+        .map(|c| Exported {
+            title: &c.title,
+            prompt: c.prompt.get_ref(),
+            model: (c.model.as_ref()).and_then(|_| models::to_raycast(c.registry_model().id)),
+            output_behavior: match c.output {
+                Output::Paste => "replace-selection",
+                Output::Copy => "open-in-raycast",
+            },
+            creativity: "none",
+            output: c.output,
+            effort: c.effort(),
+            hotkey: c.hotkey.as_deref(),
+        })
+        .collect();
+    let json = serde_json::to_string_pretty(&exported).map_err(|e| format!("{e}"))?;
+    Ok((name, json))
 }
 
 /// La respuesta a «ya existe un comando con ese nombre».
@@ -521,6 +587,85 @@ prompt = "{clipboard}"
             s.counts(),
             "importados=1 reemplazados=0 omitidos=0 predeterminado=1 avisos=1"
         );
+    }
+
+    const FULL: &str = r#"default_model = "claude-sonnet-5-5"
+
+[[command]]
+id = "fix"
+title = "Corregir"
+model = "claude-opus-5-5"
+effort = "high"
+output = "copy"
+hotkey = "Ctrl+Alt+F"
+prompt = 'Corrige en {argument name="Idioma" default="español"}: {selection}'
+
+[[command]]
+id = "eco"
+title = "Eco"
+prompt = "{clipboard}"
+"#;
+
+    #[test]
+    fn exportar_e_importar_da_los_mismos_comandos() {
+        let config = Config::parse(FULL).unwrap();
+        let (name, json) = export(&config, None).unwrap();
+        assert_eq!(name, "zapdos-commands.json");
+        let back = parse(&json).unwrap();
+        assert_eq!(back.len(), 2);
+        assert_eq!(
+            back[0],
+            Imported {
+                title: "Corregir".into(),
+                prompt: r#"Corrige en {argument name="Idioma" default="español"}: {selection}"#
+                    .into(),
+                model: Some("claude-opus-5-5"),
+                effort: Some("high".into()),
+                output: Output::Copy,
+                hotkey: Some("Ctrl+Alt+F".into()),
+                warnings: vec![],
+            }
+        );
+        // Sin modelo propio sigue sin él: al importar, el predeterminado de quien importa.
+        assert_eq!((back[1].model, back[1].output), (None, Output::Paste));
+        assert_eq!((&back[1].effort, &back[1].hotkey), (&None, &None));
+    }
+
+    #[test]
+    fn exportar_uno_lo_nombra_y_sin_extras_de_zapdos_se_importa_como_de_raycast() {
+        let config = Config::parse(FULL).unwrap();
+        let (name, json) = export(&config, Some("fix")).unwrap();
+        assert_eq!(name, "Corregir.json");
+        let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let o = &value[0];
+        assert_eq!(value.as_array().unwrap().len(), 1);
+        assert_eq!(o["model"], "anthropic-claude-opus-5-5");
+        assert_eq!(o["outputBehavior"], "open-in-raycast");
+        assert_eq!(o["creativity"], "none");
+        // Lo que Raycast lee: sin `output`, `effort` ni `hotkey`.
+        for key in ["output", "effort", "hotkey"] {
+            value[0].as_object_mut().unwrap().remove(key);
+        }
+        let c = &parse(&value.to_string()).unwrap()[0];
+        assert_eq!(
+            (c.model, c.output),
+            (Some("claude-opus-5-5"), Output::Paste)
+        );
+        assert!(c.warnings.is_empty());
+        let (_, eco) = export(&config, Some("eco")).unwrap();
+        let eco: serde_json::Value = serde_json::from_str(&eco).unwrap();
+        assert_eq!(eco[0]["outputBehavior"], "replace-selection");
+        assert!(eco[0].get("model").is_none());
+        assert_eq!(
+            export(&config, Some("nada")).unwrap_err(),
+            "No existe el comando `nada`"
+        );
+    }
+
+    #[test]
+    fn un_output_de_zapdos_desconocido_rechaza_la_importacion() {
+        let json = r#"[{"title": "A", "prompt": "a", "output": "tirar"}]"#;
+        assert!(parse(json).unwrap_err().contains("`tirar`"));
     }
 
     #[test]

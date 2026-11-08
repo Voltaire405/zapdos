@@ -1,10 +1,10 @@
-//! Diálogos nativos de AppKit: panel de abrir archivo y alertas. Solo en el hilo principal;
+//! Diálogos nativos de AppKit: paneles de abrir y guardar archivo y alertas. Solo en el hilo principal;
 //! fuera de él no muestran nada.
 
 use objc2::MainThreadMarker;
 use objc2_app_kit::{
     NSAlert, NSAlertFirstButtonReturn, NSApplication, NSControlStateValueOn, NSModalResponseOK,
-    NSOpenPanel,
+    NSOpenPanel, NSSavePanel,
 };
 use objc2_foundation::{NSArray, NSString};
 use std::path::PathBuf;
@@ -24,6 +24,22 @@ pub fn choose_json(message: &str) -> Option<PathBuf> {
     panel.setCanChooseFiles(true);
     panel.setCanChooseDirectories(false);
     panel.setMessage(Some(&NSString::from_str(message)));
+    #[allow(deprecated)] // `allowedContentTypes` pide UniformTypeIdentifiers.
+    panel.setAllowedFileTypes(Some(&NSArray::from_retained_slice(&[NSString::from_str(
+        "json",
+    )])));
+    if panel.runModal() != NSModalResponseOK {
+        return None;
+    }
+    Some(panel.URL()?.path()?.to_string().into())
+}
+
+/// El panel de guardar un `.json`, con `name` sugerido. `None` si se cancela.
+pub fn save_json(name: &str) -> Option<PathBuf> {
+    let mtm = MainThreadMarker::new()?;
+    activate(mtm);
+    let panel = NSSavePanel::savePanel(mtm);
+    panel.setNameFieldStringValue(&NSString::from_str(name));
     #[allow(deprecated)] // `allowedContentTypes` pide UniformTypeIdentifiers.
     panel.setAllowedFileTypes(Some(&NSArray::from_retained_slice(&[NSString::from_str(
         "json",
