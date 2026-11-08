@@ -1,23 +1,30 @@
 // Teclado del launcher: `pnpm test` (node --test, sin dependencias).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { IMPORT_ROW, SETTINGS_ROW, initial, onKey, typed, type Row } from "./keys.ts";
+import { IMPORT_ROW, SETTINGS_ROW, initial, onKey, opened, typed, type Row } from "./keys.ts";
 
-const row = (id: string, state: Row["state"], argument = false): Row => ({
+const row = (id: string, args: Row["arguments"] = []): Row => ({
   id,
   title: id,
   hotkey: null,
   provider: "p",
   model: "m",
-  state,
-  argument,
+  arguments: args,
   uses: "",
 });
-const rows = [row("fix", "ready"), row("ask", "needs_argument", true), row("sel", "ready")];
-const key = (key: string, mods: { meta?: boolean; ctrl?: boolean } = {}) => ({
+const rows = [
+  row("fix"),
+  row("ask", [
+    { name: "idioma", default: null },
+    { name: "tono", default: "neutro" },
+  ]),
+  row("sel"),
+];
+const key = (key: string, mods: { meta?: boolean; ctrl?: boolean; shift?: boolean } = {}) => ({
   key,
   meta: !!mods.meta,
   ctrl: !!mods.ctrl,
+  shift: !!mods.shift,
 });
 
 test("flechas y Ctrl+N/P mueven la selección sin salirse de la lista", () => {
@@ -32,44 +39,73 @@ test("flechas y Ctrl+N/P mueven la selección sin salirse de la lista", () => {
   assert.equal(s.selected, 0);
 });
 
-test("Enter ejecuta; ⌘Enter ejecuta sin acción primaria; una fila deshabilitada no", () => {
+test("Enter ejecuta; ⌘Enter ejecuta sin acción primaria", () => {
   assert.deepEqual(onKey(initial, rows, key("Enter")).effect, {
     type: "launch",
     id: "fix",
-    argument: null,
+    arguments: {},
     review: false,
   });
   assert.deepEqual(onKey(initial, rows, key("Enter", { meta: true })).effect, {
     type: "launch",
     id: "fix",
-    argument: null,
+    arguments: {},
     review: true,
   });
   // Abrir no lee nada: ninguna fila se deshabilita; un marcador vacío se avisa al ejecutar.
   assert.equal(onKey({ ...initial, selected: 2 }, rows, key("Enter")).effect?.type, "launch");
 });
 
-test("Tab abre el argumento y Enter lo envía con el comando", () => {
-  let s = onKey({ ...initial, selected: 1 }, rows, key("Tab")).state;
-  assert.equal(s.argumentFor, "ask");
-  s = typed(s, "un saludo");
+test("Tab salta entre los campos del comando resaltado y Enter lo ejecuta con sus valores", () => {
+  let s: ReturnType<typeof onKey>["state"] = { ...initial, selected: 1 };
+  s = onKey(s, rows, key("Tab")).state;
+  assert.equal(s.field, 0);
+  s = typed(s, "inglés");
   assert.equal(s.query, "");
+  s = onKey(s, rows, key("Tab")).state;
+  assert.equal(s.field, 1);
+  s = typed(s, "formal");
+  // Tab tras el último vuelve a la búsqueda; ⇧Tab retrocede.
+  assert.equal(onKey(s, rows, key("Tab")).state.field, null);
+  assert.equal(onKey(s, rows, key("Tab", { shift: true })).state.field, 0);
   assert.deepEqual(onKey(s, rows, key("Enter")).effect, {
     type: "launch",
     id: "ask",
-    argument: "un saludo",
+    arguments: { idioma: "inglés", tono: "formal" },
     review: false,
   });
-  // Un comando que no acepta argumento ignora Tab.
-  assert.equal(onKey(initial, rows, key("Tab")).state.argumentFor, null);
-  // Enter sobre un comando que solo tiene argumento también abre el campo.
-  assert.equal(onKey({ ...initial, selected: 1 }, rows, key("Enter")).state.argumentFor, "ask");
+  // Un comando sin argumentos ignora Tab.
+  assert.equal(onKey(initial, rows, key("Tab")).state.field, null);
 });
 
-test("Esc sale del argumento, luego borra la búsqueda y, vacía, cierra", () => {
+test("un argumento vacío sin default bloquea Enter y marca el campo; con default no", () => {
+  const blocked = onKey({ ...initial, selected: 1 }, rows, key("Enter"));
+  assert.equal(blocked.effect, null);
+  assert.deepEqual(blocked.state.marked, [0]);
+  assert.equal(blocked.state.field, 0, "el foco va al campo que falta");
+  // Escribir en el campo lo desmarca; el vacío con default no bloquea.
+  const s = typed(blocked.state, "inglés");
+  assert.deepEqual(s.marked, []);
+  assert.deepEqual(onKey(s, rows, key("Enter")).effect, {
+    type: "launch",
+    id: "ask",
+    arguments: { idioma: "inglés", tono: "" },
+    review: false,
+  });
+});
+
+test("cambiar de fila vacía los campos; el atajo del comando lo resalta con el foco en su campo", () => {
+  let s = typed(onKey({ ...initial, selected: 1 }, rows, key("Tab")).state, "x");
+  s = onKey(s, rows, key("ArrowDown")).state;
+  assert.deepEqual([s.selected, s.field, s.values], [2, null, []]);
+  assert.deepEqual(opened(rows, "ask"), { ...initial, selected: 1, field: 0 });
+  assert.deepEqual(opened(rows, null), initial);
+});
+
+test("Esc sale del campo, luego borra la búsqueda y, vacía, cierra", () => {
   let s = typed(initial, "co");
-  s = onKey({ ...s, argumentFor: "ask", argument: "x" }, rows, key("Escape")).state;
-  assert.equal(s.argumentFor, null);
+  s = onKey({ ...s, field: 0, values: ["x"] }, rows, key("Escape")).state;
+  assert.equal(s.field, null);
   assert.equal(s.query, "co");
   const cleared = onKey(s, rows, key("Escape"));
   assert.equal(cleared.state.query, "");
@@ -83,13 +119,13 @@ test("⌘, abre Ajustes y escribir reinicia la selección", () => {
 });
 
 test("Enter sobre la fila «Importar comandos» importa en vez de ejecutar", () => {
-  const withImport = [...rows, row(IMPORT_ROW, "ready")];
+  const withImport = [...rows, row(IMPORT_ROW)];
   const s = { ...initial, selected: 3 };
   assert.deepEqual(onKey(s, withImport, key("Enter")).effect, { type: "import" });
 });
 
 test("Enter sobre la fila «Ajustes» abre Ajustes en vez de ejecutar", () => {
-  const withSettings = [...rows, row(SETTINGS_ROW, "ready")];
+  const withSettings = [...rows, row(SETTINGS_ROW)];
   const s = { ...initial, selected: 3 };
   assert.deepEqual(onKey(s, withSettings, key("Enter")).effect, { type: "settings" });
 });

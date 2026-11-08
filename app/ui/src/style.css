@@ -108,12 +108,21 @@ pre {
 #root > div {
   height: 100%;
 }
+/* La búsqueda y, a su derecha, los argumentos del comando resaltado. */
+.query {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-right: 10px;
+  border-bottom: 1px solid var(--line);
+}
 .search {
+  flex: 1;
+  min-width: 0;
   font: inherit;
   font-size: 18px;
   padding: 14px 16px;
   border: 0;
-  border-bottom: 1px solid var(--line);
   border-radius: 0;
   background: transparent;
   color: var(--fg);
@@ -235,4 +244,11 @@ pre {
   position: fixed;
   inset: 0 0 auto;
   height: 28px;
+}
+.query .argument {
+  width: 120px;
+  padding: 4px 8px;
+}
+.query .argument.marked {
+  border-color: var(--error);
 }

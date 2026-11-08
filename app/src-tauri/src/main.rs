@@ -134,7 +134,8 @@ mod app {
     /// - `--icono=<id>` pulsa ese ítem del menú del icono de estado.
     /// - `--settings=<orden>` conduce Ajustes (ver `settings::debug`).
     /// - `--hotkey=<launcher|id>:<atajo>` guarda un atajo como el grabador.
-    /// - `--launcher=<id|close>` elige esa fila del launcher abierto, o lo cierra (como Esc).
+    /// - `--launcher=<id|close>` elige esa fila del launcher abierto, o lo cierra (como Esc);
+    ///   cada `--arg=<nombre>=<valor>` rellena un campo de argumento.
     /// - `--importar=<ruta>` importa ese JSON de Raycast sin panel ni diálogos; cada conflicto
     ///   se resuelve con `--conflicto=<reemplazar|ambos|omitir>` (por defecto, omitir).
     /// - `--launcher-key=<tecla>` (`Enter`, `ArrowDown`, `Meta+,`…) llega al launcher como
@@ -168,7 +169,13 @@ mod app {
         } else if let Some(id) = flag("--launcher=") {
             match id {
                 "close" => launcher::close_launcher(app.clone(), app.state()),
-                id => launcher::launch(app.state(), id.to_string(), None),
+                id => {
+                    let arguments = (argv.iter())
+                        .filter_map(|a| a.strip_prefix("--arg=")?.split_once('='))
+                        .map(|(k, v)| (k.to_string(), v.to_string()))
+                        .collect();
+                    launcher::launch(app.state(), id.to_string(), arguments)
+                }
             }
         } else {
             return false;
@@ -372,10 +379,15 @@ mod app {
         true
     }
 
-    /// El atajo de un comando (o un reciente del menú).
+    /// El atajo de un comando (o un reciente del menú). Con argumentos abre el launcher con
+    /// el comando resaltado, para escribirlos.
     fn start(app: &AppHandle, config: Arc<Config>, index: usize) {
         let command = &config.commands[index];
         let (id, title) = (command.id.get_ref().clone(), command.title.clone());
+        if !command.arguments().is_empty() {
+            launcher::start(app, config, std::time::Instant::now(), Some(id));
+            return;
+        }
         let config = config.clone();
         if spawn_invocation(app, move |app, ticket| {
             run_invocation(app, &config.commands[index], ticket)
@@ -408,7 +420,14 @@ mod app {
             actions: ticket.actions,
         };
         let delay = settings::get(app).restore_delay();
-        let r = launch.run(command, None, &*llm, &ticket.cancel, delay, &mut ui);
+        let r = launch.run(
+            command,
+            Default::default(),
+            &*llm,
+            &ticket.cancel,
+            delay,
+            &mut ui,
+        );
         report(app, &window, &r);
     }
 
@@ -416,7 +435,7 @@ mod app {
     fn report(app: &AppHandle, window: &WebviewWindow, report: &Report) {
         eprintln!("zapdos: {report}");
         match &report.outcome {
-            Outcome::Empty(marker) => notify(app, marker.empty_message()),
+            Outcome::Empty(marker) => notify(app, &marker.empty_message()),
             Outcome::Protected => notify(app, PROTECTED),
             Outcome::Copied | Outcome::CopiedFocusLost | Outcome::CopiedModifiersHeld => {
                 notify(app, "Resultado copiado al portapapeles")

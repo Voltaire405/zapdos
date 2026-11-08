@@ -23,7 +23,7 @@ pub struct Imported {
 pub enum Warning {
     /// El `model` de Raycast no es un Claude del registro: pasa al predeterminado.
     DefaultModel(String),
-    /// Un marcador que Zapdos no rellena (`{snippet}`…): queda como texto literal.
+    /// Un marcador que Zapdos no rellena (`{snippet}`…), tal cual: queda como texto literal.
     UnsupportedMarker(String),
 }
 
@@ -86,7 +86,10 @@ pub fn parse(json: &str) -> Result<Vec<Imported>, String> {
                 Some(b) if models::raycast_copies(&b) => Output::Copy,
                 _ => Output::Paste,
             };
-            warnings.extend(unsupported_markers(&prompt).map(Warning::UnsupportedMarker));
+            warnings.extend(
+                (super::unsupported_markers(&prompt).into_iter())
+                    .map(|m| Warning::UnsupportedMarker(m.to_string())),
+            );
             Ok(Imported {
                 title,
                 prompt,
@@ -159,7 +162,7 @@ impl Summary {
                 Warning::DefaultModel(id) => {
                     format!("\n«{title}»: `{id}` no está en Zapdos; usa el modelo predeterminado.")
                 }
-                Warning::UnsupportedMarker(m) => format!("\n«{title}»: `{{{m}}}` no se rellenará."),
+                Warning::UnsupportedMarker(m) => format!("\n«{title}»: `{m}` no se rellenará."),
             };
         }
         text
@@ -328,25 +331,6 @@ pub fn apply(src: &str, plan: &Plan) -> Result<String, String> {
     Ok(doc.to_string())
 }
 
-/// Los marcadores de Raycast del prompt que Zapdos no rellena (`snippet`, `browser-tab`…),
-/// sin repetir. Llaves que no empiezan por un nombre (`{"json": 1}`) no son marcadores.
-fn unsupported_markers(prompt: &str) -> impl Iterator<Item = String> {
-    let mut found: Vec<String> = Vec::new();
-    for (start, _) in prompt.match_indices('{') {
-        let rest = &prompt[start + 1..];
-        let len = rest
-            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
-            .unwrap_or(rest.len());
-        let (name, after) = rest.split_at(len);
-        let closes = after.starts_with('}') || after.starts_with(' ');
-        let supported = ["selection", "clipboard", "argument"].contains(&name);
-        if !name.is_empty() && closes && !supported && !found.iter().any(|f| f == name) {
-            found.push(name.to_string());
-        }
-    }
-    found.into_iter()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -387,8 +371,8 @@ mod tests {
         assert_eq!(
             c.warnings,
             [
-                Warning::UnsupportedMarker("snippet".into()),
-                Warning::UnsupportedMarker("browser-tab".into())
+                Warning::UnsupportedMarker("{snippet}".into()),
+                Warning::UnsupportedMarker("{browser-tab}".into())
             ]
         );
         let paste =
