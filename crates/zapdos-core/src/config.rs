@@ -353,6 +353,36 @@ impl Config {
     }
 }
 
+/// Si dos atajos son el mismo aunque se escriban distinto (`Ctrl+Alt+U` y
+/// `Control+Option+KeyU`): mismos modificadores y misma tecla, sin mayúsculas.
+/// ponytail: imita los alias de `global-hotkey` (modificadores, `Key…`, `Digit…`) sin
+/// depender de él en el núcleo; un alias de tecla nuevo allí habría que añadirlo aquí.
+pub fn same_hotkey(a: &str, b: &str) -> bool {
+    fn normal(hotkey: &str) -> (Vec<&'static str>, String) {
+        let mut mods = Vec::new();
+        let mut key = String::new();
+        for token in hotkey.split('+').map(|t| t.trim().to_uppercase()) {
+            match token.as_str() {
+                "OPTION" | "ALT" => mods.push("alt"),
+                "CONTROL" | "CTRL" => mods.push("ctrl"),
+                "SHIFT" => mods.push("shift"),
+                "COMMAND" | "CMD" | "SUPER" | "META" | "COMMANDORCONTROL" | "COMMANDORCTRL"
+                | "CMDORCTRL" | "CMDORCONTROL" => mods.push("cmd"),
+                _ => {
+                    key = match token.strip_prefix("KEY").or(token.strip_prefix("DIGIT")) {
+                        Some(k) if k.len() == 1 => k.to_string(),
+                        _ => token,
+                    }
+                }
+            }
+        }
+        mods.sort_unstable();
+        mods.dedup();
+        (mods, key)
+    }
+    normal(a) == normal(b)
+}
+
 /// La primera variable `{{nombre}}` de la sintaxis v1 en una plantilla.
 fn legacy_variable(template: &str) -> Option<&str> {
     let start = template.find("{{")? + 2;

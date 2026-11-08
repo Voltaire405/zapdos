@@ -78,7 +78,7 @@ fn import(
 /// Reemplazar, Conservar ambos u Omitir, con «Aplicar a todos».
 fn ask(message: &str) -> (Decision, bool) {
     let buttons = ["Reemplazar", "Conservar ambos", "Omitir"];
-    let info = "«Conservar ambos» importa el nuevo con el sufijo « (2)».";
+    let info = "«Conservar ambos» importa el nuevo con el sufijo « (2)» y sin atajo.";
     let (i, all) = dialogs::alert(message, info, &buttons, Some("Aplicar a todos"));
     let d = [Decision::Replace, Decision::KeepBoth, Decision::Skip];
     (d.get(i).copied().unwrap_or(Decision::Skip), all)

@@ -26,6 +26,8 @@ pub enum Warning {
     DefaultModel(String),
     /// Un marcador que Zapdos no rellena (`{snippet}`…), tal cual: queda como texto literal.
     UnsupportedMarker(String),
+    /// El atajo ya lo usa otro comando (o el launcher): se importa sin atajo.
+    HotkeyTaken { hotkey: String, owner: String },
 }
 
 /// Lee el JSON entero o nada: cualquier error describe el objeto que falla. El esfuerzo de un
@@ -230,6 +232,9 @@ impl Summary {
                     format!("\n«{title}»: `{id}` no está en Zapdos; usa el modelo predeterminado.")
                 }
                 Warning::UnsupportedMarker(m) => format!("\n«{title}»: `{m}` no se rellenará."),
+                Warning::HotkeyTaken { hotkey, owner } => {
+                    format!("\n«{title}»: `{hotkey}` ya lo usa «{owner}»; se importa sin atajo.")
+                }
             };
         }
         text
@@ -287,6 +292,8 @@ pub fn plan(
             }
             (_, keep) => {
                 if keep == Some(Decision::KeepBoth) {
+                    // La copia, como al duplicar, sin el atajo.
+                    item.hotkey = None;
                     item.title = (2..)
                         .map(|n| format!("{} ({n})", item.title))
                         .find(|t| titles.iter().all(|(taken, _)| taken != t))
@@ -297,6 +304,33 @@ pub fn plan(
                 ids.push(id.clone());
                 titles.push((item.title.clone(), id.clone()));
                 steps.push((id, item));
+            }
+        }
+    }
+    // Los atajos en uso: el launcher y los comandos que no se reemplazan; luego, en orden,
+    // los que se importan. Uno repetido se descarta con aviso.
+    let mut hotkeys: Vec<(String, String)> = std::iter::once((
+        "Launcher".to_string(),
+        config.launcher.effective_hotkey().to_string(),
+    ))
+    .chain(
+        (config.commands.iter())
+            .filter(|c| steps.iter().all(|(id, _)| id != c.id.get_ref()))
+            .filter_map(|c| Some((c.title.clone(), c.hotkey.clone()?))),
+    )
+    .collect();
+    for (_, item) in &mut steps {
+        let Some(hotkey) = item.hotkey.take() else {
+            continue;
+        };
+        match hotkeys.iter().find(|(_, h)| super::same_hotkey(h, &hotkey)) {
+            Some((owner, _)) => item.warnings.push(Warning::HotkeyTaken {
+                hotkey,
+                owner: owner.clone(),
+            }),
+            None => {
+                hotkeys.push((item.title.clone(), hotkey.clone()));
+                item.hotkey = Some(hotkey);
             }
         }
     }
@@ -634,6 +668,84 @@ prompt = "{clipboard}"
             export(&config, Some("nada")).unwrap_err(),
             "No existe el comando `nada`"
         );
+    }
+
+    const WITH_HOTKEYS: &str = r#"[launcher]
+hotkey = "Alt+Space"
+
+[[command]]
+id = "eco"
+title = "Eco"
+hotkey = "Ctrl+Alt+E"
+prompt = "{clipboard}"
+"#;
+
+    /// Importa `items` (nombre, atajo) sobre `WITH_HOTKEYS` respondiendo `answer`: devuelve
+    /// cada comando con su atajo y el resumen.
+    fn import_hotkeys(
+        items: &[(&str, &str)],
+        answer: Decision,
+    ) -> (Vec<(String, Option<String>)>, Summary) {
+        let config = Config::parse(WITH_HOTKEYS).unwrap();
+        let items = (items.iter())
+            .map(|(t, h)| Imported {
+                hotkey: Some(h.to_string()),
+                ..item(t)
+            })
+            .collect();
+        let p = plan(&config, items, |_| (answer, true));
+        let out = Config::parse(&apply(WITH_HOTKEYS, &p).unwrap()).unwrap();
+        let commands = (out.commands.iter())
+            .map(|c| (c.title.clone(), c.hotkey.clone()))
+            .collect();
+        (commands, p.summary().clone())
+    }
+
+    fn with(title: &str, hotkey: Option<&str>) -> (String, Option<String>) {
+        (title.into(), hotkey.map(String::from))
+    }
+
+    #[test]
+    fn conservar_ambos_importa_la_copia_sin_atajo_como_duplicar() {
+        let (commands, s) = import_hotkeys(&[("Eco", "Ctrl+Alt+F")], Decision::KeepBoth);
+        assert_eq!(
+            commands,
+            [with("Eco", Some("Ctrl+Alt+E")), with("Eco (2)", None)]
+        );
+        assert!(s.warnings.is_empty());
+    }
+
+    #[test]
+    fn un_atajo_importado_que_ya_se_usa_se_descarta_con_aviso() {
+        let items = [
+            ("A", "Control+Option+KeyE"),
+            ("B", "Alt+Space"),
+            ("C", "Ctrl+Alt+C"),
+            ("D", "Ctrl+Alt+C"),
+        ];
+        let (commands, s) = import_hotkeys(&items, Decision::Skip);
+        assert_eq!(
+            commands,
+            [
+                with("Eco", Some("Ctrl+Alt+E")),
+                with("A", None),
+                with("B", None),
+                with("C", Some("Ctrl+Alt+C")),
+                with("D", None),
+            ]
+        );
+        assert_eq!(s.imported, 4);
+        assert_eq!(
+            s.text(),
+            "Importados: 4. Reemplazados: 0. Omitidos: 0. Pasados al modelo predeterminado: 0.\n\
+             «A»: `Control+Option+KeyE` ya lo usa «Eco»; se importa sin atajo.\n\
+             «B»: `Alt+Space` ya lo usa «Launcher»; se importa sin atajo.\n\
+             «D»: `Ctrl+Alt+C` ya lo usa «C»; se importa sin atajo."
+        );
+        // Reemplazar libera el atajo del reemplazado.
+        let (commands, s) = import_hotkeys(&[("Eco", "Ctrl+Alt+E")], Decision::Replace);
+        assert_eq!(commands, [with("Eco", Some("Ctrl+Alt+E"))]);
+        assert!(s.warnings.is_empty());
     }
 
     #[test]
