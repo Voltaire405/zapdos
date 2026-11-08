@@ -19,6 +19,7 @@ mod app {
         }};
     }
 
+    mod chat;
     mod editor;
     mod export;
     mod import;
@@ -39,8 +40,10 @@ mod app {
     use tauri_plugin_notification::NotificationExt;
     use zapdos_core::config::{Command, Config, ConfigHandle};
     use zapdos_core::in_flight::{InFlight, Ticket};
-    use zapdos_core::invocation::{Action, FOCUS_POLL, FOCUS_TIMEOUT, Launch, Outcome, Report, Ui};
-    use zapdos_core::llm::{ChatRequest, LlmProvider, NO_KEY, anthropic, connect};
+    use zapdos_core::invocation::{
+        Action, FOCUS_POLL, FOCUS_TIMEOUT, Launch, Outcome, Report, Session, Ui,
+    };
+    use zapdos_core::llm::{ChatRequest, LlmProvider, Message, NO_KEY, anthropic, connect};
     use zapdos_core::log::{MAX_LOG_BYTES, RotatingLog};
     use zapdos_core::ports::{Destination, FocusTracker};
     use zapdos_platform::macos::{MacOs, float_over_fullscreen, into_panel, ports};
@@ -77,10 +80,14 @@ mod app {
             ))
             .manage(InFlight::default())
             .manage(launcher::Picking::default())
+            .manage(chat::Store::default())
             .invoke_handler(tauri::generate_handler![
                 primary,
                 cancel,
                 menu,
+                chat_send,
+                chat_configure,
+                chat::chat_state,
                 launcher::search,
                 launcher::launch,
                 launcher::close_launcher,
@@ -367,15 +374,16 @@ mod app {
         if let Some(d) = MacOs.capture().filter(|d| !is_own(d)) {
             in_flight.send(Action::Retarget(d));
         }
-        REOPENED.store(true, Ordering::Relaxed);
+        BACK_TO_LAUNCHER.store(true, Ordering::Relaxed);
         eprintln!("zapdos: resultado reabierto");
         // Sin `invocation://start`: la vista conserva el texto mientras está oculta.
         present(&app.get_webview_window("main").expect("ventana main"));
         true
     }
 
-    /// La vista de resultado se reabrió: Esc sobre el pendiente vuelve a la búsqueda.
-    static REOPENED: AtomicBool = AtomicBool::new(false);
+    /// Esc vuelve al launcher en vez de ocultar la ventana: la vista se reabrió sobre el
+    /// pendiente o el chat viene del launcher.
+    pub static BACK_TO_LAUNCHER: AtomicBool = AtomicBool::new(false);
 
     fn is_own(d: &Destination) -> bool {
         d.pid == std::process::id() as i32
@@ -405,7 +413,7 @@ mod app {
             notify(app, "Ya hay una invocación en curso");
             return false;
         };
-        REOPENED.store(false, Ordering::Relaxed);
+        BACK_TO_LAUNCHER.store(false, Ordering::Relaxed);
         launcher::EDITING.store(false, Ordering::Relaxed);
         let app = app.clone();
         std::thread::spawn(move || {
@@ -471,14 +479,10 @@ mod app {
         arguments: HashMap<String, String>,
         ticket: Ticket,
     ) -> Result<Report, String> {
-        let llm = llm_for(app, command).inspect_err(|e| eprintln!("zapdos: {e}"))?;
-        let mut ui = WindowUi {
-            app: app.clone(),
-            window: window.clone(),
-            title: command.title.clone(),
-            streaming: ticket.streaming,
-            actions: ticket.actions,
-        };
+        let llm = llm_for(app, command.registry_model().provider)
+            .inspect_err(|e| eprintln!("zapdos: {e}"))?;
+        chat::start(app, command);
+        let mut ui = WindowUi::new(app, window, &command.title, ticket.streaming, ticket.actions);
         let delay = settings::get(app).restore_delay();
         Ok(launch.run(command, arguments, &*llm, &ticket.cancel, delay, &mut ui))
     }
@@ -489,10 +493,8 @@ mod app {
         match &report.outcome {
             // En la ventana, como «Configura tu key»: la notificación pasaba desapercibida.
             Outcome::Empty(marker) => {
+                chat::start_failed(app, title, &marker.empty_message());
                 let _ = window.emit("invocation://start", title);
-                let payload =
-                    serde_json::json!({ "message": marker.empty_message(), "no_key": false });
-                let _ = window.emit("invocation://error", payload);
                 present(window);
             }
             Outcome::Protected => notify(app, PROTECTED),
@@ -501,10 +503,7 @@ mod app {
             }
             Outcome::InputCopied => notify(app, "Entrada copiada al portapapeles"),
             // La vista sigue abierta con el error hasta Esc; sin key, Enter abre Ajustes.
-            Outcome::LlmFailed(e) => {
-                let payload = serde_json::json!({ "message": e, "no_key": e == NO_KEY });
-                let _ = window.emit("invocation://error", payload);
-            }
+            Outcome::LlmFailed(e) => chat::error(app, e),
             Outcome::ClipboardWriteFailed | Outcome::PasteFailed => {
                 notify(app, "No se pudo pegar el resultado")
             }
@@ -517,10 +516,9 @@ mod app {
     /// `NO_KEY` sin tocar la red: la vista de resultado muestra el aviso y Enter abre Ajustes.
     fn llm_for(
         app: &AppHandle,
-        command: &Command,
+        provider: &str,
     ) -> Result<Box<dyn LlmProvider + Send + Sync>, String> {
-        let id = command.registry_model().provider;
-        match zapdos_platform::keychain::read_key(id)? {
+        match zapdos_platform::keychain::read_key(provider)? {
             Some(key) => connect(
                 &anthropic::base_url(),
                 Some(key),
@@ -543,13 +541,34 @@ mod app {
         }
     }
 
-    /// La vista de resultado de la ventana precreada.
+    /// La vista de chat de la ventana precreada.
     struct WindowUi {
         app: AppHandle,
         window: WebviewWindow,
         title: String,
         streaming: Arc<AtomicBool>,
         actions: mpsc::Receiver<Action>,
+        /// `invocation://start` (cambiar a la vista de chat) solo con el primer stream.
+        started: bool,
+    }
+
+    impl WindowUi {
+        fn new(
+            app: &AppHandle,
+            window: &WebviewWindow,
+            title: &str,
+            streaming: Arc<AtomicBool>,
+            actions: mpsc::Receiver<Action>,
+        ) -> Self {
+            WindowUi {
+                app: app.clone(),
+                window: window.clone(),
+                title: title.into(),
+                streaming,
+                actions,
+                started: false,
+            }
+        }
     }
 
     impl Ui for WindowUi {
@@ -557,11 +576,15 @@ mod app {
             self.streaming.store(true, Ordering::Relaxed);
             let title = self.title.clone();
             status_icon::update(&self.app, move |m| m.stream_started(&title));
-            let _ = self.window.emit("invocation://start", &self.title);
-            present(&self.window);
+            if !self.started {
+                self.started = true;
+                let _ = self.window.emit("invocation://start", &self.title);
+                present(&self.window);
+            }
         }
 
         fn delta(&mut self, text: &str) {
+            chat::push_delta(&self.app, text);
             let _ = self.window.emit("invocation://delta", text);
         }
 
@@ -569,11 +592,53 @@ mod app {
             // Ya no está en vuelo: un atajo de comando descarta este resultado pendiente.
             self.streaming.store(false, Ordering::Relaxed);
             status_icon::update(&self.app, |m| m.stream_finished());
-            let _ = self.window.emit("invocation://done", ());
             eprintln!("zapdos: resultado listo");
             // Los comandos `primary`/`cancel` ya ocultaron la ventana.
             self.actions.recv().unwrap_or(Action::Cancel)
         }
+
+        fn messages(&mut self, messages: &[Message]) {
+            chat::set_messages(&self.app, messages);
+        }
+
+        fn error(&mut self, message: &str) {
+            eprintln!("zapdos: turno de chat fallido");
+            chat::error(&self.app, message);
+        }
+
+        fn input(&mut self, input: &str) {
+            chat::set_input(&self.app, input);
+        }
+    }
+
+    /// Quick AI: el chat del launcher (Tab), con su historial vigente o vacío, sobre el destino
+    /// que capturó el launcher. Espera a lo que escriba el usuario.
+    pub fn run_chat(
+        app: &AppHandle,
+        window: &WebviewWindow,
+        launch: Launch,
+        ticket: Ticket,
+    ) -> Result<Report, String> {
+        let resume = chat::resume(app);
+        let model = resume.model;
+        let llm = llm_for(app, model.provider).inspect_err(|e| eprintln!("zapdos: {e}"))?;
+        let mut ui = WindowUi::new(app, window, "Chat", ticket.streaming, ticket.actions);
+        let session = Session {
+            model: model.id,
+            effort: resume.effort.as_deref(),
+            strip_code_fence: false,
+            output: resume.output,
+        };
+        let delay = settings::get(app).restore_delay();
+        Ok(launch.chat(
+            &session,
+            resume.history,
+            resume.input,
+            &*llm,
+            &ticket.cancel,
+            delay,
+            &mut ui,
+        ))
     }
 
     /// Muestra un panel (la ventana main o Ajustes) como ventana clave sin activar Zapdos:
@@ -630,16 +695,41 @@ mod app {
         in_flight.send(Action::Primary);
     }
 
-    /// Esc: cancela el stream o descarta el resultado sin tocar nada. Sobre un resultado
-    /// pendiente reabierto, vuelve a la búsqueda.
+    /// Esc: cancela el stream o descarta el resultado sin tocar nada; el chat se conserva. Si
+    /// la vista viene del launcher (o se reabrió), vuelve a él; si no, oculta la ventana.
     #[tauri::command]
     fn cancel(app: AppHandle, in_flight: tauri::State<InFlight>) {
-        hide(&app);
-        let pending = REOPENED.swap(false, Ordering::Relaxed) && !in_flight.is_streaming();
+        let back = BACK_TO_LAUNCHER.swap(false, Ordering::Relaxed);
+        if !back {
+            hide(&app);
+        }
         in_flight.send(Action::Cancel);
-        if pending {
+        if back {
             launcher::open(&app);
         }
+    }
+
+    /// Un mensaje del usuario en el chat. `Err` si ya no hay una Invocación que lo conteste.
+    #[tauri::command]
+    fn chat_send(in_flight: tauri::State<InFlight>, text: String) -> Result<(), String> {
+        match in_flight.send(Action::Send(text)) {
+            true => Ok(()),
+            false => Err("Ya no hay un chat activo: Esc y Tab para retomarlo".into()),
+        }
+    }
+
+    /// Modelo y esfuerzo de los siguientes turnos del chat: se guardan con el chat (lo retoma
+    /// Tab) y, si hay una Invocación viva, se le avisan.
+    #[tauri::command]
+    fn chat_configure(
+        app: AppHandle,
+        in_flight: tauri::State<InFlight>,
+        model: String,
+        effort: Option<String>,
+    ) -> Result<(), String> {
+        chat::configure(&app, &model, effort.as_deref())?;
+        in_flight.send(Action::Configure { model, effort });
+        Ok(())
     }
 
     /// Menú de acciones (⌘K). Retry deja la ventana abierta con el nuevo stream.
@@ -650,10 +740,11 @@ mod app {
             "copy_response" => Action::CopyResponse,
             "copy_input" => Action::CopyInput,
             "retry" => Action::Retry,
+            "new_chat" => Action::NewChat,
             other => return Err(format!("acción desconocida: {other}")),
         };
         eprintln!("zapdos: menú {action:?}");
-        if action != Action::Retry {
+        if !matches!(action, Action::Retry | Action::NewChat) {
             hide(&app);
         }
         in_flight.send(action);

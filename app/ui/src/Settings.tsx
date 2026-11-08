@@ -5,7 +5,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Icon } from "./Icon";
 import { Shortcuts } from "./Shortcuts";
 
-type Timings = { restore_delay_ms: number; connect_s: number; idle_s: number };
+type Timings = { restore_delay_ms: number; connect_s: number; idle_s: number; chat_ttl_min: number };
 type Model = { id: string; name: string };
 /** Lo que manda Rust: de la key solo si existe, nunca su valor. */
 type View = {
@@ -161,6 +161,7 @@ export function Settings() {
         {timing("restore_delay_ms", "Restaurar el clipboard tras pegar", "ms", 0, 5000)}
         {timing("connect_s", "Timeout de conexión", "s", 1, 120)}
         {timing("idle_s", "Timeout de inactividad del stream", "s", 1, 600)}
+        {timing("chat_ttl_min", "Limpiar el chat tras", "min", 1, 1440)}
         <div className="row end">
           <span className="meta">{saved}</span>
           <button className="primary" onClick={saveTimings}><Icon name="save" />Guardar</button>

@@ -1,19 +1,22 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { Fragment, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import comandos from "./assets/badges/comandos.png";
 import ajustes from "./assets/badges/ajustes.png";
-import { COMMAND_ACTIONS, EXPORT_ROW, IMPORT_ROW, SETTINGS_ROW, SOURCE_LABEL, hints, initial, onKey, opened, typed, type Row, type State } from "./keys";
+import { Glyph } from "./Glyph";
+import { CHAT_ROW, EXPORT_ROW, menuItems, menuTyped, IMPORT_ROW, SETTINGS_ROW, SOURCE_LABEL, hints, initial, onKey, opened, typed, type Row, type State } from "./keys";
 
-/** Búsqueda de comandos. `onOpen` avisa a la raíz; `onLaunch` pasa a la vista de resultado y
- * `onEdit`, al editor de comandos (`null`: uno nuevo; `from`: una copia de ese comando). */
+/** Búsqueda de comandos. `onOpen` avisa a la raíz; `onLaunch` pasa a la vista de resultado,
+ * `onChat` (Tab) al chat con `text` de borrador y `onEdit`, al editor de comandos (`null`: uno nuevo; `from`: una copia de ese comando). */
 export function Launcher({
   onOpen,
   onLaunch,
+  onChat,
   onEdit,
 }: {
   onOpen: () => void;
   onLaunch: (review: boolean) => void;
+  onChat: (text: string) => void;
   onEdit: (id: string | null, from?: string) => void;
 }) {
   const [rows, setRows] = useState<Row[]>([]);
@@ -22,6 +25,7 @@ export function Launcher({
   const input = useRef<HTMLInputElement>(null);
   const fields = useRef<(HTMLInputElement | null)[]>([]);
   const radios = useRef<(HTMLInputElement | null)[]>([]);
+  const menuInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const unlisten = listen<{ rows: Row[]; highlight: string | null }>("launcher://open", (e) => {
@@ -35,9 +39,16 @@ export function Launcher({
   // Tras el render: viniendo de la vista de resultado, el campo aún estaba oculto y no
   // podía recibir el foco. Tab y Enter mueven el foco entre la búsqueda y los argumentos.
   useEffect(() => {
-    const target = state.radio ? radios.current[state.source] : state.field === null ? input.current : fields.current[state.field];
+    const target =
+      state.menu !== null
+        ? menuInput.current
+        : state.radio
+          ? radios.current[state.source]
+          : state.field === null
+            ? input.current
+            : fields.current[state.field];
     target?.focus();
-  }, [opens, state.field, state.radio, state.source]);
+  }, [opens, state.field, state.radio, state.source, state.menu !== null]);
 
   const change = (s: State) => {
     if (s.query !== state.query) invoke<Row[]>("search", { query: s.query }).then(setRows);
@@ -58,6 +69,9 @@ export function Launcher({
     if (fx?.type === "launch") {
       onLaunch(fx.review);
       invoke("launch", { id: fx.id, arguments: fx.arguments, source: fx.source });
+    } else if (fx?.type === "chat") {
+      onChat(fx.text);
+      invoke("launch", { id: CHAT_ROW, arguments: {} });
     } else if (fx?.type === "close") {
       invoke("close_launcher");
     } else if (fx?.type === "settings") {
@@ -100,6 +114,8 @@ export function Launcher({
   return (
     <main>
       <div className="query">
+        {/* El rayo de la app, en un solo color. */}
+        <span className="app-icon" aria-hidden="true" />
         <input
           ref={input}
           className="search"
@@ -151,6 +167,13 @@ export function Launcher({
             onKeyDown={keyDown}
           />
         ))}
+        {/* Con campos, Tab salta entre ellos; sin ellos, avanza al chat. Clic = Tab. */}
+        {!args.length && !sources.length && (
+          <button type="button" className="quick-ai" onMouseDown={(e) => (e.preventDefault(), key("Tab"))}>
+            Quick AI
+            <kbd>⇥</kbd>
+          </button>
+        )}
       </div>
       {/* Qué leerá el comando resaltado: abrir no lee nada. */}
       <div className="context">{rows[state.selected]?.uses}</div>
@@ -178,14 +201,43 @@ export function Launcher({
           </li>
         ))}
       </ul>
+      {/* Menú ⌘K al estilo Raycast: el comando arriba, acciones agrupadas y búsqueda abajo. */}
       {state.menu !== null && (
-        <ul className="menu" role="listbox">
-          {COMMAND_ACTIONS.map((a, i) => (
-            <li key={a.id} role="option" aria-selected={i === state.menu}>
-              {a.label}
-            </li>
-          ))}
-        </ul>
+        <div className="popup" role="dialog" aria-label="Acciones">
+          <div className="popup-title">{rows[state.selected]?.title}</div>
+          <ul role="listbox">
+            {menuItems(state.menuQuery).map((a, i, items) => (
+              <Fragment key={a.id}>
+                {i > 0 && a.group !== items[i - 1].group && <li role="separator" />}
+                <li
+                  role="option"
+                  aria-selected={i === state.menu}
+                  onMouseMove={() => i !== state.menu && setState({ ...state, menu: i })}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    setState({ ...state, menu: i });
+                    setTimeout(() => key("Enter"));
+                  }}
+                >
+                  <Glyph name={a.icon} />
+                  <span className="label">{a.label}</span>
+                  {a.keys?.map((k) => (
+                    <kbd key={k}>{k}</kbd>
+                  ))}
+                </li>
+              </Fragment>
+            ))}
+            {!menuItems(state.menuQuery).length && <li className="empty">Sin resultados</li>}
+          </ul>
+          <input
+            ref={menuInput}
+            spellCheck={false}
+            placeholder="Buscar acciones…"
+            value={state.menuQuery}
+            onChange={(e) => setState(menuTyped(state, e.target.value))}
+            onKeyDown={keyDown}
+          />
+        </div>
       )}
       {state.confirm !== null && (
         <div className="launcher-confirm" role="alertdialog">
@@ -198,20 +250,20 @@ export function Launcher({
           </button>
         </div>
       )}
-      {/* Solo las acciones que la fila resaltada admite; clic = la misma tecla. */}
+      {/* Píldora acrílica al estilo Raycast: la acción de Enter y Acciones (⌘K); clic = la misma tecla. */}
       <footer className="actions">
-        {hints(state, rows).map((h) => (
-          <button
-            key={h.label}
-            type="button"
-            onMouseDown={(e) => (e.preventDefault(), key(h.key, h.meta))}
-          >
-            {h.label}
-            {h.keys.map((k) => (
-              <kbd key={k}>{k}</kbd>
+        {hints(state, rows).length > 0 && (
+          <div className="pill">
+            {hints(state, rows).map((h, i) => (
+              <button key={h.label} type="button" className={i === 0 ? "primary" : ""} onMouseDown={(e) => (e.preventDefault(), key(h.key, h.meta))}>
+                {h.label}
+                {h.keys.map((k) => (
+                  <kbd key={k}>{k}</kbd>
+                ))}
+              </button>
             ))}
-          </button>
-        ))}
+          </div>
+        )}
       </footer>
     </main>
   );

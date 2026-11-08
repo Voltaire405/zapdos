@@ -80,6 +80,10 @@ _Avoid_: respuesta, output, completion
 El único resultado terminado que nadie ha pegado, copiado ni descartado. Sobrevive a que la ventana se oculte y lo reemplaza la siguiente invocación.
 _Avoid_: último resultado, historial
 
+**Chat**:
+La conversación con el modelo que muestra la vista de chat (Quick AI). Un comando es su primer turno; el usuario puede seguir escribiendo con todo el historial. Se retoma desde el launcher con Tab y se limpia tras `chat_ttl_min` minutos sin actividad (5 por defecto, en Ajustes → Tiempos). Un comando nuevo la reemplaza; «Nuevo chat» (⌘N) la vacía y conserva el modelo y el esfuerzo. Su modelo y su esfuerzo de razonamiento se cambian en cualquier momento (⇧⌘M, ⇧⌘U o clic en la cabecera) y valen para los siguientes turnos. Solo vive en memoria.
+_Avoid_: historial, sesión, conversación guardada
+
 **Pegar**:
 Devolver el foco al destino e insertar el resultado en su cursor, de modo que reemplaza la selección si sigue marcada. Después se restaura el clipboard del usuario.
 _Avoid_: reemplazar, inyectar, replace
@@ -94,12 +98,12 @@ _Avoid_: paleta de comandos, spotlight, buscador
 Vista del launcher con el formulario de un comando: nombre, prompt, modelo, esfuerzo de razonamiento, acción primaria y atajo.
 _Avoid_: formulario, create command
 
-**Vista de resultado**:
-Vista de la ventana de Zapdos que muestra el stream y el resultado, con Enter para la acción primaria y ⌘K para el menú de acciones.
-_Avoid_: panel de resultado, panel flotante, popup
+**Vista de chat**:
+Vista de la ventana de Zapdos con el **Chat**: cabecera con atrás, mensajes (el resultado de un comando es el primero) y una barra con el campo de mensaje. Enter con el campo vacío ejecuta la acción primaria sobre la última respuesta; con texto, lo envía. ⌘K abre el menú de acciones. Esc retrocede al launcher (o oculta la ventana si no se llegó desde él) y Tab, desde el launcher, avanza hasta ella.
+_Avoid_: vista de resultado, panel de resultado, panel flotante, popup
 
 **Menú de acciones**:
-Lista que abre ⌘K sobre un resultado: Pegar, Copiar respuesta, Reintentar y Copiar entrada.
+Lista con búsqueda que abre ⌘K sobre el chat: Pegar respuesta, Copiar respuesta, Reintentar y Copiar entrada; y Nuevo chat, Cambiar modelo… y Cambiar esfuerzo de razonamiento…
 _Avoid_: action panel, menú contextual
 
 **Icono de estado**:

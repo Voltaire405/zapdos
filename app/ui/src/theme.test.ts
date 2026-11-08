@@ -56,6 +56,19 @@ for (const bg of ["btn", "btn-hover", "btn-primary", "btn-primary-hover", "btn-d
   });
 }
 
+// Menús emergentes: acrílico claro sobre el panel (peor caso: escritorio blanco).
+const acrylic = over(parse(token("acrylic")), panel);
+for (const fg of ["fg", "muted"]) {
+  test(`--${fg} sobre el acrílico de los menús cumple AA`, () => {
+    const c = contrast(parse(token(fg)), acrylic);
+    assert.ok(c >= 4.5, `${c.toFixed(2)}:1`);
+  });
+}
+test("--fg sobre la opción resaltada del acrílico cumple AA", () => {
+  const c = contrast(parse(token("fg")), over(parse(token("acrylic-selected")), acrylic));
+  assert.ok(c >= 4.5, `${c.toFixed(2)}:1`);
+});
+
 test("el contraste se mide de verdad: blanco sobre blanco no pasa", () => {
   assert.ok(contrast(white, white) < 1.01);
 });

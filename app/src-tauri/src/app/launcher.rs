@@ -28,6 +28,8 @@ const SETTINGS_TITLE: &str = "Ajustes";
 /// La fila fija «Crear comando»: abre el editor vacío (`CREATE_ROW` en `keys.ts`).
 const CREATE_ROW: &str = "zapdos:crear";
 const CREATE_TITLE: &str = "Crear comando";
+/// Tab: no es una fila, sino el id que manda `launch` para abrir el chat (`CHAT_ROW` en `keys.ts`).
+const CHAT_ROW: &str = "zapdos:chat";
 /// La fila fija «Importar comandos»: el panel de abrir archivo (`app::import`).
 const IMPORT_ROW: &str = "zapdos:importar";
 const IMPORT_TITLE: &str = "Importar comandos";
@@ -186,6 +188,17 @@ fn pick_and_run(
     let Ok(Some((id, arguments, source))) = choice.recv() else {
         return;
     };
+    if id == CHAT_ROW {
+        super::BACK_TO_LAUNCHER.store(true, Ordering::Relaxed);
+        match super::run_chat(app, &window, launch, ticket) {
+            Ok(r) => report(app, &window, "Chat", &r),
+            Err(e) => {
+                hide(app);
+                notify(app, &e);
+            }
+        }
+        return;
+    }
     if id == IMPORT_ROW {
         hide(app);
         return super::import::run(app, None);
@@ -215,6 +228,7 @@ fn pick_and_run(
         }
     };
     super::status_icon::update(app, |m| m.push_recent(&id, &command.title));
+    super::BACK_TO_LAUNCHER.store(true, Ordering::Relaxed);
     let r = match run_launch(app, &window, command, launch, arguments, ticket) {
         Ok(r) => r,
         Err(e) => {

@@ -188,8 +188,8 @@ pub fn save_settings(app: AppHandle, settings: Settings) -> Result<Settings, Str
     }
     *app.state::<Current>().0.lock().unwrap() = s;
     eprintln!(
-        "zapdos: ajustes guardados restore_ms={} connect_s={} idle_s={}",
-        s.restore_delay_ms, s.connect_s, s.idle_s
+        "zapdos: ajustes guardados restore_ms={} connect_s={} idle_s={} chat_min={}",
+        s.restore_delay_ms, s.connect_s, s.idle_s, s.chat_ttl_min
     );
     Ok(s)
 }
@@ -394,6 +394,7 @@ pub fn debug(app: &AppHandle, order: &str) {
                 restore_delay_ms: ms.parse().unwrap_or(d.restore_delay_ms),
                 connect_s: c.parse().unwrap_or(d.connect_s),
                 idle_s: i.parse().unwrap_or(d.idle_s),
+                ..d
             };
             let _ = save_settings(app, s);
         }

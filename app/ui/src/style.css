@@ -13,6 +13,9 @@
   --accent: #f4bc35;
   --selected: rgb(244 188 53 / 0.18);
   --error: #ff6961;
+  /* Menús emergentes (acrílico claro) y su opción resaltada. */
+  --acrylic: rgb(84 84 90 / 0.6);
+  --acrylic-selected: rgb(255 255 255 / 0.12);
   --radius: 12px;
   /* Superficies acrílicas de Ajustes (tarjetas y botones): tintes translúcidos; el texto de los
      botones es siempre --fg (theme.test.ts mide el contraste sobre el peor fondo). */
@@ -93,40 +96,67 @@ footer {
   border-top: 1px solid var(--line);
   font-size: 12px;
 }
-/* Barra de acciones al estilo Raycast: botón sin borde con sus teclas en cápsulas. */
+/* Pie al estilo Raycast: una píldora acrílica abajo a la derecha con la acción de Enter y
+   Acciones (⌘K); las teclas en cápsulas con borde. */
 footer.actions {
   display: flex;
-  flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 4px;
-  padding: 6px 10px;
+  padding: 8px 10px 10px;
+  border-top: none;
+  min-height: 34px;
+}
+footer.actions .pill {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--acrylic);
+  -webkit-backdrop-filter: blur(30px) saturate(1.8);
+  backdrop-filter: blur(30px) saturate(1.8);
+  border: 1px solid rgb(255 255 255 / 0.14);
 }
 footer.actions button {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  height: 28px;
+  padding: 0 8px 0 12px;
+  border-radius: 999px;
   background: none;
   border-color: transparent;
   color: var(--muted);
-  padding: 2px 6px;
+  font-size: 13px;
 }
-footer.actions button:hover {
-  background: var(--chip);
+footer.actions button.primary {
   color: var(--fg);
+  font-weight: 500;
 }
-footer.actions kbd {
-  min-width: 18px;
+footer.actions button kbd:first-of-type {
+  margin-left: 4px;
+}
+footer.actions button:hover:not(:disabled) {
+  background: var(--acrylic-selected);
+  color: var(--fg);
+  border-color: transparent;
+}
+footer.actions kbd,
+.popup kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
   padding: 0 4px;
   box-sizing: border-box;
-  text-align: center;
-  border-radius: 4px;
-  background: var(--chip);
-  color: var(--fg);
+  border: 1px solid rgb(255 255 255 / 0.28);
+  border-radius: 5px;
+  background: none;
+  color: var(--muted);
+  font-size: 11px;
 }
-.result {
-  flex: 1;
-  overflow-y: auto;
-  padding: 0 16px;
+footer.actions .glyph {
+  width: 14px;
+  height: 14px;
 }
 .error {
   color: var(--error);
@@ -138,21 +168,31 @@ pre {
   position: absolute;
   right: 12px;
   bottom: 44px;
-  min-width: 200px;
+  min-width: 220px;
   margin: 0;
-  padding: 4px;
+  padding: 6px;
   list-style: none;
-  background: rgb(36 36 40);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  box-shadow: 0 8px 24px rgb(0 0 0 / 0.25);
+}
+/* Acrílico claro de Raycast: vidrio translúcido, más claro que el panel, con desenfoque. */
+.menu,
+.popup {
+  background: var(--acrylic);
+  -webkit-backdrop-filter: blur(30px) saturate(1.8);
+  backdrop-filter: blur(30px) saturate(1.8);
+  border: 1px solid rgb(255 255 255 / 0.14);
+  border-radius: 14px;
+  box-shadow:
+    0 16px 40px rgb(0 0 0 / 0.35),
+    inset 0 1px 0 rgb(255 255 255 / 0.06);
 }
 .menu li {
   padding: 6px 10px;
-  border-radius: 5px;
+  border-radius: 8px;
   cursor: default;
 }
-.menu li[aria-selected="true"],
+.menu li[aria-selected="true"] {
+  background: var(--acrylic-selected);
+}
 .rows li.selected {
   background: var(--selected);
   box-shadow: inset 2px 0 var(--accent);
@@ -168,12 +208,22 @@ pre {
   padding-right: 10px;
   border-bottom: 1px solid var(--line);
 }
+.query {
+  padding-left: 16px;
+}
+.app-icon {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  background: var(--muted);
+  mask: url("./rayo.png") center / contain no-repeat;
+}
 .search {
   flex: 1;
   min-width: 0;
   font: inherit;
   font-size: 18px;
-  padding: 14px 16px;
+  padding: 14px 6px;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -456,72 +506,471 @@ pre {
 .query .argument.marked {
   border-color: var(--error);
 }
+/* Editor de comandos al estilo Raycast: el prompt a la izquierda, las opciones a la derecha
+   en controles de píldora, y la píldora de guardar abajo. */
 .editor {
   position: relative;
 }
-.editor header {
+.editor-head {
   display: flex;
   align-items: center;
-  gap: 6px;
-}
-.editor .back {
-  padding: 0 8px;
+  gap: 8px;
+  padding: 8px 14px 0;
+  color: var(--muted);
 }
 .editor .form {
   flex: 1;
-  overflow-y: auto;
-  padding: 10px 16px;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  gap: 18px;
+  padding: 6px 22px 0;
+}
+.editor .column {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
+  min-width: 0;
+}
+.editor .prompt-column {
+  gap: 6px;
 }
 .editor label,
 .editor .field {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
   color: var(--muted);
   font-size: 12px;
 }
-.editor input,
-.editor textarea {
-  font-size: 14px;
-  color: var(--fg);
+.prompt-box {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
 }
 .editor textarea {
+  flex: 1;
+  min-height: 0;
   font: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--fg);
   background: var(--chip);
   border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 12px 34px;
+  resize: none;
+  outline: none;
+}
+.editor textarea:focus,
+.editor .control:focus,
+.editor .control:focus-visible {
+  border-color: var(--accent);
+  outline: none;
+}
+.marker-button {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  padding: 1px 7px;
   border-radius: 6px;
-  padding: 6px 10px;
-  resize: vertical;
+  background: none;
+  border-color: rgb(255 255 255 / 0.2);
+  color: var(--muted);
+  font: 12px ui-monospace, Menlo, monospace;
+}
+.editor .help {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.editor .help code {
+  color: var(--accent);
+}
+.editor .error {
+  margin: 0;
+  font-size: 12px;
+}
+/* Campos de la derecha: altura y forma comunes (texto, desplegable y grabador). */
+.editor .control,
+.editor .recorder {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 32px;
+  box-sizing: border-box;
+  padding: 0 12px;
+  border-radius: 10px;
+  background: var(--chip);
+  border: 1px solid var(--line);
+  color: var(--fg);
+  font-size: 13px;
+  text-align: left;
 }
 .editor .invalid {
   border-color: var(--error);
 }
-.choice {
+.editor .hotkey {
   display: flex;
-  flex-wrap: wrap;
+  align-items: center;
   gap: 4px;
 }
-.choice [aria-checked="true"] {
-  border-color: var(--accent);
-  background: var(--selected);
+.editor .hotkey .recorder {
+  flex: 1;
+  width: auto;
 }
+.editor .recorder.recording {
+  border-color: var(--accent);
+}
+.dropdown {
+  position: relative;
+}
+.dropdown .control .label {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dropdown .control .glyph:last-child {
+  color: var(--muted);
+}
+.dropdown-list {
+  position: absolute;
+  inset: calc(100% + 4px) 0 auto 0;
+  width: auto;
+  z-index: 5;
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+}
+.dropdown-list .label {
+  flex: 1;
+}
+/* El menú de marcadores del prompt, sobre el propio campo. */
 .editor .markers {
-  position: static;
-  align-self: flex-start;
+  right: auto;
+  left: 10px;
+  bottom: 36px;
+  z-index: 5;
+}
+.editor footer.actions {
+  padding-top: 10px;
 }
 .editor .confirm,
 .launcher-confirm {
   position: absolute;
-  inset: auto 12px 44px;
-  padding: 10px 12px;
-  background: rgb(36 36 40);
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  inset: auto 12px 54px;
+  z-index: 6;
+  padding: 12px 14px;
+  background: var(--acrylic);
+  -webkit-backdrop-filter: blur(30px) saturate(1.8);
+  backdrop-filter: blur(30px) saturate(1.8);
+  border: 1px solid rgb(255 255 255 / 0.14);
+  border-radius: 14px;
+  box-shadow: 0 16px 40px rgb(0 0 0 / 0.35);
 }
 /* En Ajustes las tarjetas cubren el centro: el rayo se sube un poco para que se vea igual. */
 #root:has(.settings)::before {
   opacity: 0.09;
+}
+
+/* Chat (Quick AI y resultado de un comando): cabecera con atrás, mensajes y barra inferior. */
+.chat-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  line-height: 1.25;
+}
+.chat-title {
+  font-weight: 600;
+}
+.chat-model {
+  font-size: 12px;
+  color: var(--muted);
+}
+.icon-button,
+.round {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  padding: 0;
+  background: none;
+  border-color: transparent;
+}
+.icon-button {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  font-size: 22px;
+  line-height: 1;
+  color: var(--muted);
+}
+.icon-button:hover:not(:disabled) {
+  background: var(--chip);
+  color: var(--fg);
+  border-color: transparent;
+}
+.chat-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 16px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  scroll-behavior: smooth;
+}
+.chat-empty {
+  margin: auto;
+  text-align: center;
+}
+.chat-empty h1 {
+  margin: 0 0 4px;
+  font-size: 22px;
+}
+.chat-empty p {
+  margin: 0;
+  color: var(--muted);
+}
+.chat-user {
+  align-self: flex-end;
+  max-width: 80%;
+}
+.chat-user span {
+  display: inline-block;
+  padding: 5px 12px;
+  border-radius: 14px;
+  background: var(--chip);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.chat-answer {
+  overflow-wrap: anywhere;
+}
+.chat-answer > :first-child {
+  margin-top: 0;
+}
+.chat-answer > :last-child {
+  margin-bottom: 0;
+}
+.chat-answer pre,
+.chat-answer code {
+  font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.chat-answer pre {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgb(0 0 0 / 0.25);
+}
+.chat-answer :not(pre) > code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--chip);
+}
+.chat-answer.streaming > :last-child::after {
+  content: "▍";
+  margin-left: 1px;
+  color: var(--accent);
+  animation: blink 1s steps(2, start) infinite;
+}
+.thinking {
+  margin: 0;
+  color: var(--muted);
+}
+@keyframes blink {
+  to {
+    visibility: hidden;
+  }
+}
+.chat-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px 10px;
+}
+.round {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  font-size: 17px;
+  background: var(--chip);
+  color: var(--muted);
+}
+.round:hover:not(:disabled) {
+  color: var(--fg);
+}
+.chat-input {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 34px;
+  padding: 0 14px;
+  box-sizing: border-box;
+  border-radius: 17px;
+  background: var(--chip);
+  border: 1px solid var(--line);
+}
+.chat-input:focus-within {
+  border-color: var(--accent);
+}
+.chat-input input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+}
+.chat-input input::placeholder {
+  color: var(--muted);
+}
+.chat-hint {
+  flex: none;
+  font-size: 12px;
+  color: var(--fg);
+}
+.chat-hint kbd {
+  display: inline-block;
+  min-width: 18px;
+  margin-left: 4px;
+  padding: 0 4px;
+  box-sizing: border-box;
+  text-align: center;
+  border-radius: 4px;
+  background: var(--chip);
+}
+
+/* «Quick AI ⇥» al final de la búsqueda, como en Raycast. */
+.quick-ai {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding: 2px 4px 2px 8px;
+  background: none;
+  border-color: transparent;
+  color: var(--muted);
+  font-size: 15px;
+}
+.quick-ai kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 30px;
+  height: 26px;
+  box-sizing: border-box;
+  border: 1px solid var(--muted);
+  border-radius: 7px;
+  color: var(--muted);
+}
+.quick-ai:hover:not(:disabled) {
+  color: var(--fg);
+  border-color: transparent;
+}
+.quick-ai:hover kbd {
+  color: var(--fg);
+  border-color: var(--fg);
+}
+
+/* Modelo y esfuerzo junto al título: cada uno abre su selector. */
+.chat-model {
+  display: flex;
+  gap: 6px;
+}
+.chat-model button {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+}
+.chat-model button:hover:not(:disabled) {
+  color: var(--fg);
+}
+/* Menú emergente del chat (⌘K, modelo, esfuerzo): grupos, iconos, atajos y búsqueda abajo. */
+.popup {
+  position: absolute;
+  right: 12px;
+  bottom: 54px;
+  width: 360px;
+  max-height: calc(100% - 70px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.popup-title {
+  padding: 10px 16px 2px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.popup ul {
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  overflow-y: auto;
+}
+.popup li[role="option"] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 9px;
+  cursor: default;
+}
+.popup li[aria-selected="true"] {
+  background: var(--acrylic-selected);
+}
+.popup li[role="separator"] {
+  height: 1px;
+  margin: 6px 4px;
+  background: rgb(255 255 255 / 0.12);
+}
+.popup li.empty {
+  padding: 8px 10px;
+  color: var(--muted);
+}
+.popup .label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.popup .hint {
+  color: var(--muted);
+}
+.popup kbd {
+  margin-left: -6px;
+}
+.popup .hint + kbd,
+.popup .label + kbd {
+  margin-left: 0;
+}
+.popup input {
+  border: 0;
+  border-top: 1px solid rgb(255 255 255 / 0.12);
+  border-radius: 0;
+  background: transparent;
+  padding: 11px 16px;
+  outline: none;
+}
+.popup input::placeholder {
+  color: var(--muted);
+}
+.glyph {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.chat-model .effort {
+  opacity: 0.75;
 }

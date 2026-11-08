@@ -32,19 +32,44 @@ export type State = {
   values: string[];
   /** Los campos vacíos sin default que bloquearon Enter. */
   marked: number[];
-  /** Índice en `COMMAND_ACTIONS` del menú ⌘K abierto sobre la fila; `null` = cerrado. */
+  /** Índice en `menuItems(menuQuery)` del menú ⌘K abierto sobre la fila; `null` = cerrado. */
   menu: number | null;
+  /** Lo escrito en la búsqueda del menú ⌘K. */
+  menuQuery: string;
   /** El comando que Eliminar pide confirmar; `null` = sin preguntar. */
   confirm: string | null;
 };
 
-/** Menú ⌘K sobre un comando: `id` es también el tipo del efecto que produce Enter. */
-export const COMMAND_ACTIONS = [
-  { id: "edit", label: "Editar" },
-  { id: "duplicate", label: "Duplicar" },
-  { id: "export", label: "Exportar" },
-  { id: "delete", label: "Eliminar" },
-] as const;
+/** Una acción del menú ⌘K: icono (`Glyph`), atajo y grupo (los grupos se separan con una línea). */
+export type MenuItem = {
+  id: "run" | "review" | "edit" | "duplicate" | "export" | "delete" | "settings";
+  label: string;
+  icon: string;
+  keys?: string[];
+  group: number;
+};
+
+/** Menú ⌘K sobre un comando, al estilo Raycast: ejecutar, gestionar el comando, eliminar y Ajustes. */
+export const COMMAND_ACTIONS: MenuItem[] = [
+  { id: "run", label: "Ejecutar", icon: "play", keys: ["↵"], group: 0 },
+  { id: "review", label: "Ejecutar sin acción", icon: "eye", keys: ["⌘", "↵"], group: 0 },
+  { id: "edit", label: "Editar", icon: "edit", group: 1 },
+  { id: "duplicate", label: "Duplicar", icon: "copy", group: 1 },
+  { id: "export", label: "Exportar", icon: "export", group: 1 },
+  { id: "delete", label: "Eliminar", icon: "trash", group: 2 },
+  { id: "settings", label: "Ajustes", icon: "settings", keys: ["⌘", ","], group: 3 },
+];
+
+/** Las acciones del menú que coinciden con lo escrito en su búsqueda. */
+export function menuItems(query: string): MenuItem[] {
+  const q = query.trim().toLowerCase();
+  return COMMAND_ACTIONS.filter((a) => a.label.toLowerCase().includes(q));
+}
+
+/** Lo escrito en la búsqueda del menú ⌘K: resalta la primera coincidencia. */
+export function menuTyped(s: State, text: string): State {
+  return { ...s, menuQuery: text, menu: 0 };
+}
 
 export type Key = { key: string; meta: boolean; ctrl: boolean; shift: boolean };
 
@@ -59,10 +84,14 @@ export type Effect =
   /** Ya confirmado. */
   | { type: "delete"; id: string }
   | { type: "import" }
+  /** Tab sobre una fila sin campos: abre el chat con lo escrito en la búsqueda como borrador. */
+  | { type: "chat"; text: string }
   /** Guarda en un JSON ese comando; `id: null` = todos. */
   | { type: "export"; id: string | null }
   | null;
 
+/** Id que manda `launch` para abrir el chat (`launcher::CHAT_ROW` en Rust). No es una fila. */
+export const CHAT_ROW = "zapdos:chat";
 /** Id de la fila fija «Ajustes» (`launcher::SETTINGS_ROW` en Rust). */
 export const SETTINGS_ROW = "zapdos:ajustes";
 /** Id de la fila fija «Crear comando» (`launcher::CREATE_ROW` en Rust). */
@@ -84,6 +113,7 @@ export const initial: State = {
   values: [],
   marked: [],
   menu: null,
+  menuQuery: "",
   confirm: null,
 };
 
@@ -112,26 +142,14 @@ const ENTER_LABEL: Record<string, string> = {
   [EXPORT_ROW]: "Exportar",
 };
 
-/** Las acciones que `onKey` atendería ahora: el pie no anuncia teclas que no hacen nada. */
+/** El pie, al estilo Raycast: la acción de Enter y, sobre un comando, Acciones (⌘K). El resto vive
+ * en el menú ⌘K. Con el menú o una confirmación abiertos, nada: tienen sus propias teclas. */
 export function hints(s: State, rows: Row[]): Hint[] {
-  if (s.confirm !== null) return [];
-  if (s.menu !== null) {
-    return [
-      { label: "Elegir", keys: ["↵"], key: "Enter" },
-      { label: "Cerrar menú", keys: ["esc"], key: "Escape" },
-    ];
-  }
+  if (s.confirm !== null || s.menu !== null) return [];
   const row = rows[s.selected];
-  const command = !!row?.model;
   const out: Hint[] = [];
   if (row) out.push({ label: ENTER_LABEL[row.id] ?? "Ejecutar", keys: ["↵"], key: "Enter" });
-  if (command) out.push({ label: "Sin acción", keys: ["⌘", "↵"], key: "Enter", meta: true });
-  if (row?.arguments.length) out.push({ label: "Argumentos", keys: ["⇥"], key: "Tab" });
-  else if (row?.sources.length) out.push({ label: "Fuente", keys: ["⇥"], key: "Tab" });
-  if (command && s.field === null && !s.radio) out.push({ label: "Acciones", keys: ["⌘", "K"], key: "k", meta: true });
-  if (row?.id !== SETTINGS_ROW) out.push({ label: "Ajustes", keys: ["⌘", ","], key: ",", meta: true });
-  const esc = s.field !== null || s.radio ? "Volver" : s.query ? "Limpiar" : "Cerrar";
-  out.push({ label: esc, keys: ["esc"], key: "Escape" });
+  if (row?.model && s.field === null && !s.radio) out.push({ label: "Acciones", keys: ["⌘", "K"], key: "k", meta: true });
   return out;
 }
 
@@ -150,18 +168,32 @@ export function onKey(s: State, rows: Row[], k: Key): { state: State; effect: Ef
     if (k.key === "Escape") return done(closed);
     return done(s);
   }
+  // Ejecutar el comando resaltado (Enter, ⌘Enter o desde el menú): sin un argumento obligatorio,
+  // lo marca y le da el foco.
+  const launch = (st: State, review: boolean) => {
+    const value = (i: number) => st.values[i] ?? "";
+    const marked = args.flatMap((a, i) => (!value(i) && a.default === null ? [i] : []));
+    if (marked.length) return done({ ...st, marked, field: marked[0], radio: false });
+    const values = Object.fromEntries(args.map((a, i) => [a.name, value(i)]));
+    const source = sources[st.source] ?? null;
+    return done(st, { type: "launch", id: row.id, arguments: values, source, review });
+  };
   if (s.menu !== null) {
-    const n = COMMAND_ACTIONS.length;
-    const closed = { ...s, menu: null };
-    if (k.key === "ArrowDown") return done({ ...s, menu: Math.min(s.menu + 1, n - 1) });
+    const items = menuItems(s.menuQuery);
+    const closed = { ...s, menu: null, menuQuery: "" };
+    if (k.key === "ArrowDown") return done({ ...s, menu: Math.min(s.menu + 1, Math.max(items.length - 1, 0)) });
     if (k.key === "ArrowUp") return done({ ...s, menu: Math.max(s.menu - 1, 0) });
     if (k.key === "Escape" || cmdK) return done(closed);
     if (k.key === "Enter") {
-      const action = COMMAND_ACTIONS[s.menu].id;
+      const action = items[s.menu]?.id;
+      if (!action) return done(s);
+      if (action === "run" || action === "review") return launch(closed, action === "review");
+      if (action === "settings") return done(closed, { type: "settings" });
       if (action === "delete") return done({ ...closed, confirm: row.id });
       return done(closed, { type: action, id: row.id });
     }
-    return done(s);
+    // El resto lo escribe la búsqueda del menú.
+    return { state: s, effect: null, handled: false };
   }
   // Solo sobre un comando (las filas fijas no tienen modelo) y desde la búsqueda.
   if (cmdK) return done(row?.model && s.field === null && !s.radio ? { ...s, menu: 0 } : s);
@@ -188,7 +220,8 @@ export function onKey(s: State, rows: Row[], k: Key): { state: State; effect: Ef
       ...(sources.length ? (["source"] as const) : []),
       ...args.map((_, i) => i),
     ];
-    if (stops.length < 2) return done(s);
+    // Sin campos entre los que saltar, Tab avanza al chat.
+    if (stops.length < 2) return done(s, k.shift ? null : { type: "chat", text: s.query });
     const at = stops.indexOf(s.radio ? "source" : s.field);
     const next = stops[(at + (k.shift ? stops.length - 1 : 1)) % stops.length];
     return done({ ...s, field: typeof next === "number" ? next : null, radio: next === "source" });
@@ -197,14 +230,7 @@ export function onKey(s: State, rows: Row[], k: Key): { state: State; effect: Ef
   if (k.key === "Enter" && row?.id === SETTINGS_ROW) return done(s, { type: "settings" });
   if (k.key === "Enter" && row?.id === IMPORT_ROW) return done(s, { type: "import" });
   if (k.key === "Enter" && row?.id === EXPORT_ROW) return done(s, { type: "export", id: null });
-  if (k.key === "Enter" && row) {
-    const value = (i: number) => s.values[i] ?? "";
-    const marked = args.flatMap((a, i) => (!value(i) && a.default === null ? [i] : []));
-    if (marked.length) return done({ ...s, marked, field: marked[0] });
-    const values = Object.fromEntries(args.map((a, i) => [a.name, value(i)]));
-    const source = sources[s.source] ?? null;
-    return done(s, { type: "launch", id: row.id, arguments: values, source, review: k.meta });
-  }
+  if (k.key === "Enter" && row) return launch(s, k.meta);
   if (k.key === "Enter") return done(s);
   return { state: s, effect: null, handled: false };
 }
