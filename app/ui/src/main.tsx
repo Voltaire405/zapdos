@@ -53,6 +53,10 @@ function Root() {
     setDraft((d) => ({ text, n: d.n + 1 }));
     setView("result");
   }, []);
+  // La marca de agua: el icono completo en el launcher, el badge de comandos en el resto.
+  useEffect(() => {
+    document.getElementById("root")!.dataset.bg = view === "launcher" ? "" : "comandos";
+  }, [view]);
   return (
     <>
       <div hidden={view !== "launcher"}>
@@ -66,7 +70,13 @@ function Root() {
   );
 }
 
-createRoot(document.getElementById("root")!).render(
+// Ajustes y Notas llevan su propio badge; la ventana principal lo fija en `Root`.
+const root = document.getElementById("root")!;
+if (location.hash.startsWith("#settings")) root.dataset.bg = "ajustes";
+else if (location.hash.startsWith("#notes")) root.dataset.bg = "notas";
+else root.dataset.win = "main";
+
+createRoot(root).render(
   <StrictMode>
     {location.hash.startsWith("#settings") ? (
       <Settings />

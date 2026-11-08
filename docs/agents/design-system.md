@@ -32,4 +32,4 @@ La navegación de Raycast: **Tab avanza** (launcher → chat) y **Esc retrocede*
 
 ## Al cambiar la UI
 
-Pantalla nueva o rediseñada: compárala con su equivalente en Raycast (pide la captura si no la tienes), cumple cada regla de arriba y deja verdes `pnpm --dir app/ui test` (incluye el contraste) y `pnpm --dir app/ui build`. La ventana mide 680×420: comprueba que todo cabe sin desplazar el contenido fijo.
+Pantalla nueva o rediseñada: compárala con su equivalente en Raycast (pide la captura si no la tienes), cumple cada regla de arriba y deja verdes `pnpm --dir app/ui test` (incluye el contraste) y `pnpm --dir app/ui build`. La ventana del launcher mide 760×480 (esquinas de 24px, como Raycast): comprueba que todo cabe sin desplazar el contenido fijo.

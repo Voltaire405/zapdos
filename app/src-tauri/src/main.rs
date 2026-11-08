@@ -692,7 +692,7 @@ mod app {
         let effects = EffectsBuilder::new()
             .effect(Effect::HudWindow)
             .state(EffectState::Active)
-            .radius(12.0) // el de la main; sin él, el material tiene esquinas vivas
+            .radius(12.0) // el de Ajustes y Notes (la main usa 24, en tauri.conf); sin él, el material tiene esquinas vivas
             .build();
         let builder =
             tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::App(url.into()))

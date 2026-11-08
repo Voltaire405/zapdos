@@ -41,6 +41,13 @@ for (const fg of ["fg", "muted", "accent"]) {
   });
 }
 
+// Lo decorativo de la cabecera del launcher (placeholder, icono, Quick AI) es más tenue a propósito:
+// 3:1 (WCAG 1.4.11), no AA.
+test("--faint sobre el panel cumple 3:1 sobre un fondo blanco", () => {
+  const c = contrast(over(parse(token("faint")), panel), panel);
+  assert.ok(c >= 3, `${c.toFixed(2)}:1`);
+});
+
 test("--fg sobre la fila seleccionada cumple AA", () => {
   const c = contrast(parse(token("fg")), selected);
   assert.ok(c >= 4.5, `${c.toFixed(2)}:1`);

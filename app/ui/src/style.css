@@ -7,7 +7,12 @@
   --panel: rgb(28 28 31 / 0.8);
   --fg: #f5f5f7;
   --muted: #c7c7cc;
+  /* Lo más tenue de la cabecera del launcher (placeholder, icono, Quick AI): decorativo, pide 3:1
+     y no AA (theme.test.ts); lo escrito por el usuario sigue en --fg. */
+  --faint: rgb(199 199 204 / 0.62);
   --line: rgb(255 255 255 / 0.1);
+  /* Borde de la ventana: el hilo claro de Raycast. */
+  --edge: rgb(255 255 255 / 0.16);
   --chip: rgb(255 255 255 / 0.08);
   /* Dorado del rayo del logo. */
   --accent: #f4bc35;
@@ -52,22 +57,39 @@ body {
   height: 100%;
   box-sizing: border-box;
   background: var(--panel);
-  border: 1px solid var(--line);
+  border: 1px solid var(--edge);
   border-radius: var(--radius);
   overflow: hidden;
   position: relative;
   isolation: isolate;
 }
-/* Marca de agua: el rayo del logo, centrado tras el contenido (z-index -1 dentro de #root). */
+/* La ventana principal (launcher, chat, editor) es más grande y más redonda que Ajustes y Notes;
+   el radio nativo de su vibrancy va en tauri.conf.json. */
+#root[data-win="main"] {
+  --radius: 24px;
+}
+/* Marca de agua centrada tras el contenido (z-index -1 dentro de #root): el icono completo en el
+   launcher y el badge de su categoría en el resto (`data-bg`, lo pone main.tsx). */
+#root {
+  --watermark: url("./assets/logo.png");
+}
+#root[data-bg="comandos"] {
+  --watermark: url("./assets/watermarks/comandos.png");
+}
+#root[data-bg="ajustes"] {
+  --watermark: url("./assets/watermarks/ajustes.png");
+}
+#root[data-bg="notas"] {
+  --watermark: url("./assets/watermarks/notas.png");
+}
 #root::before {
   content: "";
   position: absolute;
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  background: var(--accent);
-  opacity: 0.06;
-  mask: url("./rayo.png") center / min(60%, 60vh) no-repeat;
+  background: var(--watermark) center / min(60%, 60vh) no-repeat;
+  opacity: 0.08;
 }
 :focus-visible {
   outline: 2px solid var(--accent);
@@ -229,7 +251,7 @@ pre {
   flex: none;
   width: 22px;
   height: 22px;
-  background: var(--muted);
+  background: var(--faint);
   mask: url("./rayo.png") center / contain no-repeat;
 }
 .search {
@@ -259,14 +281,28 @@ pre {
   overflow-y: auto;
   list-style: none;
   margin: 0;
-  padding: 6px;
+  padding: 6px 8px;
+}
+/* Como Raycast: la lista sigue bajo la píldora del pie y se desvanece en vez de cortarse. El
+   relleno de abajo deja la última fila entera sobre la píldora al final del scroll. */
+.rows {
+  padding-bottom: 72px;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 72px), transparent);
+}
+.rows ~ footer.actions {
+  position: absolute;
+  inset: auto 0 0;
+  pointer-events: none;
+}
+.rows ~ footer.actions .pill {
+  pointer-events: auto;
 }
 .rows li {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 7px 10px;
-  border-radius: 6px;
+  padding: 8px 10px;
+  border-radius: 12px;
 }
 .rows .icon {
   width: 22px;
@@ -518,8 +554,9 @@ pre {
 .settings .guide p {
   margin: 0 0 10px;
 }
-.search::placeholder {
-  color: var(--muted);
+.search::placeholder,
+.query .argument::placeholder {
+  color: var(--faint);
 }
 .query .argument {
   width: 120px;
@@ -893,7 +930,7 @@ pre {
   padding: 2px 4px 2px 8px;
   background: none;
   border-color: transparent;
-  color: var(--muted);
+  color: var(--faint);
   font-size: 15px;
 }
 .quick-ai kbd {
@@ -902,9 +939,9 @@ pre {
   min-width: 30px;
   height: 26px;
   box-sizing: border-box;
-  border: 1px solid var(--muted);
+  border: 1px solid var(--faint);
   border-radius: 7px;
-  color: var(--muted);
+  color: var(--faint);
 }
 .quick-ai:hover:not(:disabled) {
   color: var(--fg);

@@ -117,7 +117,7 @@ im.save(sys.argv[2])" "$fondo" "$OUT/fondo-$fondo.png"
   osa 'tell application "Preview" to set bounds of front window to {0, 0, 1920, 1080}' >/dev/null 2>&1 || true
   sleep 0.5
   z --icono=launcher; sleep 1
-  shot "launcher-${fondo}" 680
+  shot "launcher-${fondo}" 760
   z --icono=launcher; sleep 0.5
   osa 'tell application "Preview" to close front window' >/dev/null 2>&1 || true
 done
@@ -125,7 +125,7 @@ done
 say "Vista de resultado"
 printf 'Un texto largo que resumir.' | pbcopy
 z --icono=recent:resumir; sleep 2
-shot resultado 680
+shot resultado 760
 z --icono=cancel; sleep 0.5
 
 say "Ajustes"
