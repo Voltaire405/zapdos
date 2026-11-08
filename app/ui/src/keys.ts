@@ -36,6 +36,9 @@ export type Effect =
   | { type: "settings" }
   | null;
 
+/** Id de la fila fija «Ajustes» (`launcher::SETTINGS_ROW` en Rust). */
+export const SETTINGS_ROW = "zapdos:ajustes";
+
 export const initial: State = { query: "", selected: 0, field: null, values: [], marked: [] };
 
 /** Al abrir: el atajo de un comando con argumentos lo resalta con el foco en su primer campo. */
@@ -78,6 +81,7 @@ export function onKey(s: State, rows: Row[], k: Key): { state: State; effect: Ef
     const next = (at % n) - 1;
     return done({ ...s, field: next < 0 ? null : next });
   }
+  if (k.key === "Enter" && row?.id === SETTINGS_ROW) return done(s, { type: "settings" });
   if (k.key === "Enter" && row) {
     const value = (i: number) => s.values[i] ?? "";
     const marked = args.flatMap((a, i) => (!value(i) && a.default === null ? [i] : []));

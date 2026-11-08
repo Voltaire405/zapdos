@@ -21,16 +21,40 @@ pub fn connect(
     Ok(Box::new(anthropic::Anthropic::new(base_url, key, timeouts)))
 }
 
-/// «Probar» de Ajustes: `GET {base_url}/models` con la key, sin gastar tokens. El error es
-/// el mismo mensaje corto que el de una Invocación (`send`).
-pub fn probe(base_url: &str, key: Option<String>, timeouts: Timeouts) -> Result<(), String> {
-    let key = key.ok_or(NO_KEY)?;
+/// Resultado de comprobar una key con `GET /v1/models`.
+#[derive(Debug, PartialEq, Eq)]
+pub enum KeyCheck {
+    Valid,
+    /// 401: no se guarda.
+    Invalid,
+    /// Sin red u otro error: se guarda igual. Lleva el motivo corto de `send`, nunca el cuerpo.
+    Unchecked(String),
+}
+
+impl KeyCheck {
+    /// El texto que ve el usuario en Ajustes.
+    pub fn message(&self) -> String {
+        match self {
+            KeyCheck::Valid => "Key válida".into(),
+            KeyCheck::Invalid => "Key inválida (401)".into(),
+            KeyCheck::Unchecked(why) => format!("No se pudo comprobar ({why})"),
+        }
+    }
+}
+
+/// Comprueba `key` listando los modelos, sin gastar tokens.
+pub fn check_key(base_url: &str, key: &str, timeouts: Timeouts) -> KeyCheck {
     let url = format!("{}/models", base_url.trim_end_matches('/'));
     let http = http_client(timeouts)
         .get(url)
         .header("x-api-key", key)
         .header("anthropic-version", anthropic::VERSION);
-    send(http).map(|_| ())
+    match send(http) {
+        Ok(_) => KeyCheck::Valid,
+        Err(e) if e.starts_with("key inválida") => KeyCheck::Invalid,
+        Err(e) if e == "sin conexión" => KeyCheck::Unchecked("sin red".into()),
+        Err(e) => KeyCheck::Unchecked(e),
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -616,12 +640,11 @@ mod tests {
     }
 
     #[test]
-    fn probar_anthropic_lista_los_modelos_con_su_key_sin_gastar_tokens() {
+    fn una_key_aceptada_por_get_models_es_valida_sin_gastar_tokens() {
         let (base_url, server) = fake_server::serve_once("200 OK", "{}");
-        assert_eq!(
-            probe(&base_url, Some("sk-prueba".into()), Timeouts::default()),
-            Ok(())
-        );
+        let check = check_key(&base_url, "sk-prueba", Timeouts::default());
+        assert_eq!(check, KeyCheck::Valid);
+        assert_eq!(check.message(), "Key válida");
         let got = server.join().unwrap();
         assert_eq!(got.request_line, "GET /v1/models HTTP/1.1");
         assert!(got.headers.contains(&"x-api-key: sk-prueba".to_string()));
@@ -632,20 +655,35 @@ mod tests {
     }
 
     #[test]
-    fn probar_con_key_invalida_da_el_error_mapeado() {
+    fn un_401_es_key_invalida_y_el_mensaje_no_lleva_el_cuerpo_ni_la_key() {
         let (base_url, _server) =
-            fake_server::serve_once("401 Unauthorized", "{\"error\":\"sk-prueba\"}");
-        assert_eq!(
-            probe(&base_url, Some("sk-prueba".into()), Timeouts::default()),
-            Err("key inválida (401)".into())
-        );
+            fake_server::serve_once("401 Unauthorized", "{\"error\":\"sk-ant-FAKE9xQz\"}");
+        let check = check_key(&base_url, "sk-ant-FAKE9xQz", Timeouts::default());
+        assert_eq!(check, KeyCheck::Invalid);
+        assert_eq!(check.message(), "Key inválida (401)");
     }
 
     #[test]
-    fn probar_sin_key_falla_sin_llamar_a_la_red() {
+    fn sin_conexion_la_key_queda_sin_comprobar() {
+        // Un puerto recién liberado: nadie escucha.
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let base_url = format!("http://127.0.0.1:{port}/v1");
+        let check = check_key(&base_url, "sk-ant-FAKE9xQz", Timeouts::default());
+        assert_eq!(check.message(), "No se pudo comprobar (sin red)");
+        assert!(!format!("{check:?}").contains("FAKE9xQz"));
+    }
+
+    #[test]
+    fn otro_error_del_proveedor_tambien_queda_sin_comprobar() {
+        let (base_url, _server) = fake_server::serve_once("503 Service Unavailable", "");
+        let check = check_key(&base_url, "k", Timeouts::default());
         assert_eq!(
-            probe("http://127.0.0.1:9/v1", None, Timeouts::default()).unwrap_err(),
-            NO_KEY
+            check.message(),
+            "No se pudo comprobar (proveedor caído (503))"
         );
     }
 
