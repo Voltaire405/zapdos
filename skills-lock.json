@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "skills": {
+    "codex-imagegen": {
+      "source": "gettalon/codex-imagegen",
+      "sourceType": "github",
+      "skillPath": "skills/codex-imagegen/SKILL.md",
+      "computedHash": "4c0e324e22b19a7b65e11f284e56aeb7a3515db1588f67e6a1792dcbdde41a3e"
+    }
+  }
+}

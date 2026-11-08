@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
+  "name": "codex-imagegen",
+  "version": "0.1.0",
+  "description": "Generate or edit raster images through Codex's built-in image tool, driven by the installed codex CLI under the user's ChatGPT login. No API key needed.",
+  "author": {
+    "name": "hunter"
+  },
+  "license": "MIT",
+  "keywords": ["openai", "codex", "image-generation", "mcp", "claude-code"],
+  "skills": ["./"]
+}
