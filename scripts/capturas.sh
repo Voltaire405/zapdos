@@ -43,10 +43,16 @@ title = "Resumir"
 hotkey = "Ctrl+Alt+R"
 prompt = "Resume: {clipboard}"
 
+# Uno por cada tipo de entrada, para que la captura muestre los badges de la lista.
 [[command]]
 id = "traducir"
-title = "Traducir al inglés"
-prompt = "Traduce: {clipboard}"
+title = "Traducir"
+prompt = "Traduce al {argument name=\"idioma\"}: {selection}"
+
+[[command]]
+id = "corregir"
+title = "Corregir"
+prompt = "Corrige: {selection|clipboard}"
 
 # El servidor falso no responde a los prompts con LENTO: el stream queda en vuelo.
 [[command]]
