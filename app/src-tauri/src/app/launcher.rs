@@ -10,6 +10,7 @@ use crate::hotkey::symbols;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
@@ -85,10 +86,19 @@ pub fn toggle(app: &AppHandle, config: Arc<Config>, pressed: Instant) {
         close_launcher(app.clone(), app.state());
         return hide(app);
     }
-    if !reopen(app) {
-        start(app, config, pressed, None);
+    if reopen(app) {
+        return;
     }
+    // El editor sigue montado aunque el panel se ocultara: se vuelve a él con su borrador.
+    if EDITING.load(Ordering::Relaxed) {
+        return present(&window);
+    }
+    start(app, config, pressed, None);
 }
+
+/// El editor de comandos ocupa la ventana (desde `leave_launcher` hasta la siguiente
+/// Invocación, que también es la que reabre el launcher al guardar o volver).
+pub static EDITING: AtomicBool = AtomicBool::new(false);
 
 /// Abre el launcher (Esc sobre un resultado pendiente reabierto).
 pub fn open(app: &AppHandle) {
@@ -264,6 +274,7 @@ impl Picker {
 /// que la Invocación deje de estar en vuelo y los atajos de comando sigan funcionando.
 #[tauri::command]
 pub fn leave_launcher(state: tauri::State<Picking>) {
+    EDITING.store(true, Ordering::Relaxed);
     if let Some(p) = state.0.lock().unwrap().take() {
         let _ = p.choice.send(None);
     }

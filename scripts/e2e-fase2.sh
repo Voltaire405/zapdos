@@ -657,6 +657,18 @@ check_editor() {
     "$APP/Contents/MacOS/zapdos" --launcher-key=Meta+k; sleep 0.3
     "$APP/Contents/MacOS/zapdos" --launcher-key=Enter
     if wait_count "editor id=gritar" $((editors + 1)) 5; then
+      # Clic fuera oculta el panel; el atajo del launcher vuelve al mismo editor, sin
+      # abrir otro launcher ni otro editor.
+      local blurred keys; blurred=$(count "oculta al perder el foco")
+      osa 'tell application "Finder" to activate' >/dev/null
+      wait_count "oculta al perder el foco" $((blurred + 1)) 3 || true
+      keys=$(count "ventana key=true"); launcher
+      if wait_count "ventana key=true" $((keys + 1)) 5 && sleep 0.5 \
+         && [[ "$(count "launcher visible_ms")" == $((opened + 1)) && "$(count "editor id=")" == $((editors + 1)) ]]; then
+        row "El atajo vuelve al editor" "✅" "$(grep 'ventana key=' "$LOG" | tail -1)"
+      else
+        row "El atajo vuelve al editor" "❌" "$(grep -E 'launcher visible_ms|editor id=|ventana key=' "$LOG" | tail -2 | tr '\n' ' ')"
+      fi
       sleep 0.5; key 53                  # Esc
       if wait_count "launcher visible_ms" $((opened + 2)) 5; then
         row "⌘K → Editar y Esc" "✅" "$(grep 'editor id=' "$LOG" | tail -1)"

@@ -364,6 +364,7 @@ mod app {
             return false;
         };
         REOPENED.store(false, Ordering::Relaxed);
+        launcher::EDITING.store(false, Ordering::Relaxed);
         let app = app.clone();
         std::thread::spawn(move || {
             let in_flight = app.state::<InFlight>();
