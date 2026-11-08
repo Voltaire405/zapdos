@@ -2,7 +2,7 @@
 
 use crate::models::{self, MODELS, Model};
 use serde::Deserialize;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -82,31 +82,135 @@ fn default_model() -> &'static Model {
 }
 
 /// Un hueco del prompt que se rellena al ejecutar el comando.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Marker {
     Selection,
     Clipboard,
-    /// El argumento que el usuario escribe en el launcher.
-    Argument,
+    /// Un argumento que el usuario escribe en el launcher.
+    Argument(Argument),
 }
+
+/// `{argument name="…" default="…"}`, con la sintaxis de Raycast.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Argument {
+    pub name: String,
+    /// Valor si el campo queda vacío; sin él, vacío bloquea la ejecución.
+    pub default: Option<String>,
+}
+
+/// El nombre de `{argument}` sin `name` (el argumento único de la v1).
+const BARE_ARGUMENT: &str = "argumento";
 
 impl Marker {
     /// El aviso cuando el marcador queda vacío (no se llama al proveedor).
-    pub fn empty_message(self) -> &'static str {
+    pub fn empty_message(&self) -> String {
         match self {
-            Marker::Selection => "No hay texto seleccionado",
-            Marker::Clipboard => "El clipboard no tiene texto",
-            Marker::Argument => "Falta el argumento",
+            Marker::Selection => "No hay texto seleccionado".into(),
+            Marker::Clipboard => "El clipboard no tiene texto".into(),
+            Marker::Argument(a) => format!("Falta el argumento «{}»", a.name),
+        }
+    }
+
+    /// El marcador cuyo contenido entre llaves es `inner`; `None` si no es uno admitido.
+    fn parse(inner: &str) -> Option<Marker> {
+        match inner {
+            "selection" => return Some(Marker::Selection),
+            "clipboard" => return Some(Marker::Clipboard),
+            "argument" => {
+                return Some(Marker::Argument(Argument {
+                    name: BARE_ARGUMENT.into(),
+                    default: None,
+                }));
+            }
+            _ => {}
+        }
+        // `argument` seguido de atributos `clave="valor"`; los que no son `name` ni
+        // `default` (p. ej. `options`) se ignoran.
+        let mut rest = inner.strip_prefix("argument ")?;
+        let (mut name, mut default) = (None, None);
+        loop {
+            rest = rest.trim_start();
+            if rest.is_empty() {
+                break;
+            }
+            let (key, after) = rest.split_once("=\"")?;
+            let (value, after) = after.split_once('"')?;
+            match key {
+                "name" => name = Some(value.to_string()),
+                "default" => default = Some(value.to_string()),
+                _ => {}
+            }
+            rest = after;
+        }
+        Some(Marker::Argument(Argument {
+            name: name.filter(|n| !n.is_empty())?,
+            default,
+        }))
+    }
+
+    /// Mismo hueco: un argumento repetido comparte valor aunque no repita su `default`.
+    fn same(&self, other: &Marker) -> bool {
+        match (self, other) {
+            (Marker::Argument(a), Marker::Argument(b)) => a.name == b.name,
+            _ => self == other,
         }
     }
 }
 
-/// Los marcadores con su sintaxis en el prompt.
-const MARKERS: [(&str, Marker); 3] = [
-    ("{selection}", Marker::Selection),
-    ("{clipboard}", Marker::Clipboard),
-    ("{argument}", Marker::Argument),
-];
+/// Un trozo del prompt: texto literal o un marcador.
+enum Piece<'a> {
+    Text(&'a str),
+    Marker(Marker),
+}
+
+/// Parte el prompt en una sola pasada: lo que no es un marcador admitido queda literal.
+fn pieces(template: &str) -> Vec<Piece<'_>> {
+    let mut out = Vec::new();
+    let mut rest = template;
+    while let Some(start) = rest.find('{') {
+        let marker = braced(&rest[start..]).and_then(|inner| Some((inner, Marker::parse(inner)?)));
+        match marker {
+            Some((inner, marker)) => {
+                out.push(Piece::Text(&rest[..start]));
+                out.push(Piece::Marker(marker));
+                rest = &rest[start + inner.len() + 2..];
+            }
+            None => {
+                out.push(Piece::Text(&rest[..=start]));
+                rest = &rest[start + 1..];
+            }
+        }
+    }
+    out.push(Piece::Text(rest));
+    out
+}
+
+/// El contenido de `{…}` al inicio de `s`, en una sola línea y sin otra `{` dentro.
+fn braced(s: &str) -> Option<&str> {
+    let end = s[1..].find(['{', '}', '\n'])? + 1;
+    (s.as_bytes()[end] == b'}').then(|| &s[1..end])
+}
+
+/// Los marcadores con forma de Raycast (`{snippet}`, `{browser-tab name="…"}`) que Zapdos
+/// no rellena: quedan como texto literal. En orden y sin repetir.
+pub fn unsupported_markers(prompt: &str) -> Vec<&str> {
+    let mut found: Vec<&str> = Vec::new();
+    for (start, _) in prompt.match_indices('{') {
+        let Some(inner) = braced(&prompt[start..]) else {
+            continue;
+        };
+        let word = inner.split(' ').next().unwrap_or_default();
+        let looks_like = word.starts_with(|c: char| c.is_ascii_lowercase())
+            && word
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+        let text = &prompt[start..start + inner.len() + 2];
+        if looks_like && Marker::parse(inner).is_none() && !found.contains(&text) {
+            found.push(text);
+        }
+    }
+    found
+}
 
 /// Acción primaria de Enter.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -457,49 +561,70 @@ fn set_value(table: &mut dyn toml_edit::TableLike, key: &str, new: toml_edit::Va
 pub struct Inputs {
     pub selection: Option<String>,
     pub clipboard: Option<String>,
-    pub argument: Option<String>,
+    /// Lo escrito en los campos del launcher, por nombre de argumento.
+    pub arguments: HashMap<String, String>,
 }
 
 impl Inputs {
-    /// El valor de `marker`; `None` si está vacío.
-    pub fn get(&self, marker: Marker) -> Option<&str> {
-        match marker {
+    /// El valor de `marker` (un argumento vacío toma su `default`); `None` si está vacío.
+    pub fn get<'a>(&'a self, marker: &'a Marker) -> Option<&'a str> {
+        let value = match marker {
             Marker::Selection => self.selection.as_deref(),
             Marker::Clipboard => self.clipboard.as_deref(),
-            Marker::Argument => self.argument.as_deref(),
-        }
-        .filter(|s| !s.is_empty())
+            Marker::Argument(a) => (self.arguments.get(&a.name).map(String::as_str))
+                .filter(|s| !s.is_empty())
+                .or(a.default.as_deref()),
+        };
+        value.filter(|s| !s.is_empty())
     }
 }
 
 impl Command {
     /// Los marcadores del prompt, en orden y sin repetir.
     pub fn markers(&self) -> Vec<Marker> {
-        let mut found = Vec::new();
-        render(self.prompt.get_ref(), |m| {
-            if !found.contains(&m) {
+        let mut found: Vec<Marker> = Vec::new();
+        for piece in pieces(self.prompt.get_ref()) {
+            if let Piece::Marker(m) = piece
+                && !found.iter().any(|f| f.same(&m))
+            {
                 found.push(m);
             }
-            ""
-        });
+        }
         found
     }
 
-    /// Los marcadores que quedan vacíos con `inputs`.
-    pub fn missing(&self, inputs: &Inputs) -> Vec<Marker> {
-        let mut missing = self.markers();
-        missing.retain(|&m| inputs.get(m).is_none());
-        missing
+    /// Los argumentos del prompt, en orden y sin repetir.
+    pub fn arguments(&self) -> Vec<Argument> {
+        (self.markers().into_iter())
+            .filter_map(|m| match m {
+                Marker::Argument(a) => Some(a),
+                _ => None,
+            })
+            .collect()
     }
 
     /// El prompt con sus marcadores rellenos, o el primer marcador vacío (no se envía).
+    /// El texto insertado no se vuelve a interpretar.
     pub fn render_prompt(&self, inputs: &Inputs) -> Result<String, Marker> {
-        if let Some(&m) = self.missing(inputs).first() {
-            return Err(m);
+        let markers = self.markers();
+        if let Some(m) = markers.iter().find(|m| inputs.get(m).is_none()) {
+            return Err(m.clone());
         }
-        Ok(render(self.prompt.get_ref(), |m| {
-            inputs.get(m).unwrap_or_default()
-        }))
+        let mut out = String::new();
+        for piece in pieces(self.prompt.get_ref()) {
+            match piece {
+                Piece::Text(t) => out.push_str(t),
+                // El primero con ese nombre: un argumento repetido usa su `default`.
+                Piece::Marker(m) => {
+                    let first = markers
+                        .iter()
+                        .find(|f| f.same(&m))
+                        .expect("está en markers");
+                    out.push_str(inputs.get(first).unwrap_or_default());
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// El modelo del registro que usa: el suyo o el predeterminado.
@@ -511,29 +636,6 @@ impl Command {
     pub fn effort(&self) -> Option<&str> {
         self.effort.as_ref().map(|e| e.get_ref().as_str())
     }
-}
-
-/// Sustituye los marcadores en una sola pasada: el texto insertado no se vuelve a
-/// interpretar. Cualquier otro texto entre llaves queda literal.
-fn render<'a>(template: &str, mut value: impl FnMut(Marker) -> &'a str) -> String {
-    let mut out = String::with_capacity(template.len());
-    let mut rest = template;
-    while let Some(start) = rest.find('{') {
-        out.push_str(&rest[..start]);
-        rest = &rest[start..];
-        match MARKERS.iter().find(|(syntax, _)| rest.starts_with(syntax)) {
-            Some((syntax, marker)) => {
-                out.push_str(value(*marker));
-                rest = &rest[syntax.len()..];
-            }
-            None => {
-                out.push('{');
-                rest = &rest[1..];
-            }
-        }
-    }
-    out.push_str(rest);
-    out
 }
 
 #[cfg(test)]
@@ -874,7 +976,7 @@ prompt = "{clipboard}"
         Inputs {
             selection: Some(selection.into()),
             clipboard: Some(clipboard.into()),
-            argument: None,
+            ..Inputs::default()
         }
     }
 
@@ -883,7 +985,68 @@ prompt = "{clipboard}"
         let cmd = command("{clipboard} y {selection}, otra vez {clipboard}");
         assert_eq!(cmd.markers(), [Marker::Clipboard, Marker::Selection]);
         assert_eq!(command("Sin marcadores").markers(), []);
-        assert_eq!(command("{argument}").markers(), [Marker::Argument]);
+    }
+
+    fn arg(name: &str, default: Option<&str>) -> Marker {
+        Marker::Argument(Argument {
+            name: name.into(),
+            default: default.map(Into::into),
+        })
+    }
+
+    #[test]
+    fn los_argumentos_con_nombre_salen_en_orden_sin_repetir_y_con_su_default() {
+        let cmd = command(
+            r#"{argument name="tono" default="formal"} {selection} {argument name="texto"} {argument name="tono"}"#,
+        );
+        assert_eq!(
+            cmd.markers(),
+            [
+                arg("tono", Some("formal")),
+                Marker::Selection,
+                arg("texto", None)
+            ]
+        );
+        // `{argument}` sin nombre es un argumento más (el de la v1).
+        assert_eq!(command("{argument}").markers(), [arg("argumento", None)]);
+    }
+
+    #[test]
+    fn los_marcadores_no_admitidos_quedan_literales_y_se_reportan() {
+        let prompt = r#"{snippet name="firma"} {browser-tab} {"json": 1} {snippet name="firma"} {argument sin-comillas} {selection}"#;
+        let cmd = command(prompt);
+        assert_eq!(cmd.markers(), [Marker::Selection]);
+        assert_eq!(
+            unsupported_markers(prompt),
+            [
+                r#"{snippet name="firma"}"#,
+                "{browser-tab}",
+                "{argument sin-comillas}"
+            ]
+        );
+        let inputs = Inputs {
+            selection: Some("sel".into()),
+            ..Inputs::default()
+        };
+        assert_eq!(
+            cmd.render_prompt(&inputs).unwrap(),
+            r#"{snippet name="firma"} {browser-tab} {"json": 1} {snippet name="firma"} {argument sin-comillas} sel"#
+        );
+    }
+
+    #[test]
+    fn cada_argumento_se_rellena_por_nombre_y_el_vacio_usa_su_default() {
+        let cmd =
+            command(r#"{argument name="a"}+{argument name="b" default="B"}+{argument name="a"}"#);
+        let mut inputs = Inputs::default();
+        inputs.arguments.insert("a".into(), "uno".into());
+        assert_eq!(cmd.render_prompt(&inputs).unwrap(), "uno+B+uno");
+        inputs.arguments.insert("b".into(), "dos".into());
+        assert_eq!(cmd.render_prompt(&inputs).unwrap(), "uno+dos+uno");
+        // Vacío y sin `default`: no hay prompt y se nombra el argumento.
+        inputs.arguments.insert("a".into(), String::new());
+        assert_eq!(cmd.render_prompt(&inputs), Err(arg("a", None)));
+        assert_eq!(arg("a", None).empty_message(), "Falta el argumento «a»");
     }
 
     #[test]
@@ -910,10 +1073,6 @@ prompt = "{clipboard}"
         assert_eq!(
             cmd.render_prompt(&inputs("sel", "")),
             Err(Marker::Clipboard)
-        );
-        assert_eq!(
-            cmd.missing(&Inputs::default()),
-            [Marker::Selection, Marker::Clipboard]
         );
         // Ya no hay respaldo: con selección, el clipboard no cuenta si el prompt no lo pide.
         assert_eq!(
