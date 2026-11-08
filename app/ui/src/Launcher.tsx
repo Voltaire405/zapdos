@@ -4,7 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { COMMAND_ACTIONS, EXPORT_ROW, IMPORT_ROW, initial, onKey, opened, typed, type Row, type State } from "./keys";
 
 /** Búsqueda de comandos. `onOpen` avisa a la raíz; `onLaunch` pasa a la vista de resultado y
- * `onEdit`, al editor de comandos (`null`: uno nuevo). */
+ * `onEdit`, al editor de comandos (`null`: uno nuevo; `from`: una copia de ese comando). */
 export function Launcher({
   onOpen,
   onLaunch,
@@ -12,7 +12,7 @@ export function Launcher({
 }: {
   onOpen: () => void;
   onLaunch: (review: boolean) => void;
-  onEdit: (id: string | null) => void;
+  onEdit: (id: string | null, from?: string) => void;
 }) {
   const [rows, setRows] = useState<Row[]>([]);
   const [state, setState] = useState<State>(initial);
@@ -40,6 +40,7 @@ export function Launcher({
     setState(s);
   };
 
+  const key = (k: string) => keyDownRef.current({ key: k, metaKey: false, ctrlKey: false, preventDefault: () => {} } as KeyboardEvent);
   const keyDown = (e: KeyboardEvent) => {
     const r = onKey(state, rows, { key: e.key, meta: e.metaKey, ctrl: e.ctrlKey, shift: e.shiftKey });
     if (!r.handled) return;
@@ -55,6 +56,14 @@ export function Launcher({
       invoke("open_settings");
     } else if (fx?.type === "edit") {
       onEdit(fx.id);
+    } else if (fx?.type === "duplicate") {
+      onEdit(null, fx.id);
+    } else if (fx?.type === "delete") {
+      // Rust borra, rearma los atajos y devuelve las filas sin el comando.
+      invoke<Row[]>("delete_command", { id: fx.id, query: r.state.query }).then((rows) => {
+        setRows(rows);
+        setState({ ...r.state, selected: Math.min(r.state.selected, Math.max(rows.length - 1, 0)) });
+      });
     } else if (fx?.type === "import") {
       // Rust cierra el launcher y abre el panel de abrir archivo; no hay vista de resultado.
       invoke("launch", { id: IMPORT_ROW, arguments: {} });
@@ -136,6 +145,17 @@ export function Launcher({
             </li>
           ))}
         </ul>
+      )}
+      {state.confirm !== null && (
+        <div className="launcher-confirm" role="alertdialog">
+          <p>¿Eliminar «{rows.find((r) => r.id === state.confirm)?.title}»? No se puede deshacer.</p>
+          <button type="button" onMouseDown={(e) => (e.preventDefault(), key("Enter"))}>
+            Eliminar
+          </button>{" "}
+          <button type="button" onMouseDown={(e) => (e.preventDefault(), key("Escape"))}>
+            Cancelar
+          </button>
+        </div>
       )}
       <footer>↵ Ejecutar ⌘↵ Sin acción ⇥ Argumentos ⌘K Acciones ⌘, Ajustes Esc Cerrar</footer>
     </main>

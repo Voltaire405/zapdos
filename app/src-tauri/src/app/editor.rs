@@ -5,7 +5,9 @@
 use super::{applied, current_config, launcher, recorder};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
-use zapdos_core::config::{ConfigHandle, Draft, Output, create_command, update_command};
+use zapdos_core::config::{
+    ConfigHandle, Draft, Output, create_command, duplicate_command, update_command,
+};
 use zapdos_core::models::{self, MODELS};
 
 #[derive(Serialize)]
@@ -35,18 +37,40 @@ impl From<&'static models::Model> for ModelInfo {
     }
 }
 
-/// El comando `id` para editarlo, o uno vacío (`None`: «Crear comando»).
+/// El comando `id` para editarlo, una copia de `from` sin atajo (Duplicar, sin guardar aún)
+/// o uno vacío (los dos `None`: «Crear comando»).
 #[tauri::command]
-pub fn editor_state(app: AppHandle, id: Option<String>) -> Result<View, String> {
+pub fn editor_state(
+    app: AppHandle,
+    id: Option<String>,
+    from: Option<String>,
+) -> Result<View, String> {
     let config = current_config(&app).ok_or("No hay una configuración válida")?;
     if cfg!(debug_assertions) {
-        eprintln!("zapdos: editor id={}", id.as_deref().unwrap_or("nuevo"));
+        let copy = from
+            .as_deref()
+            .map_or(String::new(), |f| format!(" copia={f}"));
+        eprintln!(
+            "zapdos: editor id={}{copy}",
+            id.as_deref().unwrap_or("nuevo")
+        );
     }
-    let draft = match &id {
-        Some(id) => (config.command(id))
-            .ok_or_else(|| format!("El comando `{id}` no existe"))?
-            .draft(),
-        None => Draft {
+    let existing = |id: &str| {
+        (config.command(id))
+            .map(|c| c.draft())
+            .ok_or_else(|| format!("El comando `{id}` no existe"))
+    };
+    let draft = match (&id, &from) {
+        (Some(id), _) => existing(id)?,
+        (None, Some(from)) => {
+            let original = existing(from)?;
+            Draft {
+                title: format!("{} (copia)", original.title),
+                hotkey: None,
+                ..original
+            }
+        }
+        (None, None) => Draft {
             title: String::new(),
             prompt: String::new(),
             model: None,
@@ -67,16 +91,17 @@ pub fn editor_state(app: AppHandle, id: Option<String>) -> Result<View, String> 
     })
 }
 
-/// ⌘Enter: crea (`id` vacío) o actualiza el comando y vuelve al launcher con la config
-/// nueva. Con el toml inválido en disco no escribe nada y el error trae la línea. `async`:
-/// rearmar los atajos necesita el hilo principal libre.
+/// ⌘Enter: crea (`id` vacío; copia de `from` si duplica) o actualiza el comando y vuelve al
+/// launcher con la config nueva. Con el toml inválido en disco no escribe nada y el error
+/// trae la línea. `async`: rearmar los atajos necesita el hilo principal libre.
 #[tauri::command]
 pub async fn save_command(
     app: AppHandle,
     id: Option<String>,
+    from: Option<String>,
     draft: Draft,
 ) -> Result<String, String> {
-    let r = save(&app, id, &draft);
+    let r = save(&app, id, from, &draft);
     match &r {
         Ok(id) => {
             eprintln!("zapdos: comando guardado id={id}");
@@ -87,7 +112,12 @@ pub async fn save_command(
     r
 }
 
-fn save(app: &AppHandle, id: Option<String>, draft: &Draft) -> Result<String, String> {
+fn save(
+    app: &AppHandle,
+    id: Option<String>,
+    from: Option<String>,
+    draft: &Draft,
+) -> Result<String, String> {
     let handle = app
         .try_state::<ConfigHandle>()
         .ok_or("No se encontró commands.toml")?;
@@ -96,12 +126,16 @@ fn save(app: &AppHandle, id: Option<String>, draft: &Draft) -> Result<String, St
         recorder::validate_command(app, &config, id.as_deref().unwrap_or(""), hotkey)?;
     }
     let mut saved = id.clone().unwrap_or_default();
-    let written = handle.edit(|src| match &id {
-        Some(id) => update_command(src, id, draft),
-        None => create_command(src, draft).map(|(out, created)| {
+    let written = handle.edit(|src| {
+        let created = match (&id, &from) {
+            (Some(id), _) => return update_command(src, id, draft),
+            (None, Some(from)) => duplicate_command(src, from, draft),
+            (None, None) => create_command(src, draft),
+        };
+        created.map(|(out, created)| {
             saved = created;
             out
-        }),
+        })
     })?;
     if let Some(config) = written {
         applied(app, &config);
@@ -125,6 +159,9 @@ pub fn debug(app: &AppHandle, order: &str) {
     let app = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(300));
-        let _ = tauri::async_runtime::block_on(save_command(app, id, draft));
+        // Sin editor en la UI, un error no lo deja abierto: se vuelve al launcher, como ←.
+        if tauri::async_runtime::block_on(save_command(app.clone(), id, None, draft)).is_err() {
+            launcher::open(&app);
+        }
     });
 }

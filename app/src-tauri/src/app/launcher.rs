@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::Shortcut;
-use zapdos_core::config::{Argument, Config};
+use zapdos_core::config::{Argument, Config, ConfigHandle};
 use zapdos_core::in_flight::Ticket;
 use zapdos_core::invocation::{FOCUS_POLL, FOCUS_TIMEOUT};
 use zapdos_core::invocation::{Launch, Outcome};
@@ -101,6 +101,16 @@ pub fn toggle(app: &AppHandle, config: Arc<Config>, pressed: Instant) {
 /// El editor de comandos ocupa la ventana (desde `leave_launcher` hasta la siguiente
 /// Invocación, que también es la que reabre el launcher al guardar o volver).
 pub static EDITING: AtomicBool = AtomicBool::new(false);
+
+/// El editor tiene cambios sin guardar: los atajos de comando se ignoran (no lo sustituyen
+/// por la vista de resultado) mientras `EDITING` siga en pie.
+pub static UNSAVED: AtomicBool = AtomicBool::new(false);
+
+/// El editor avisa cada vez que su borrador pasa a tener (o deja de tener) cambios.
+#[tauri::command]
+pub fn editor_dirty(dirty: bool) {
+    UNSAVED.store(dirty, Ordering::Relaxed);
+}
 
 /// Abre el launcher (Esc sobre un resultado pendiente reabierto).
 pub fn open(app: &AppHandle) {
@@ -303,6 +313,7 @@ impl Picker {
 #[tauri::command]
 pub fn leave_launcher(state: tauri::State<Picking>) {
     EDITING.store(true, Ordering::Relaxed);
+    UNSAVED.store(false, Ordering::Relaxed);
     if let Some(p) = state.0.lock().unwrap().take() {
         let _ = p.choice.send(None);
     }
@@ -331,6 +342,43 @@ pub fn launch(state: tauri::State<Picking>, id: String, arguments: HashMap<Strin
     if let Some(p) = state.0.lock().unwrap().take() {
         let _ = p.choice.send(Some((id, arguments)));
     }
+}
+
+/// ⌘K → Eliminar, ya confirmado: borra el comando del toml (su atajo se suelta al rearmar) y
+/// devuelve las filas de `query` sin él; el launcher sigue abierto. `async`: rearmar los
+/// atajos necesita el hilo principal libre.
+#[tauri::command]
+pub async fn delete_command(app: AppHandle, id: String, query: String) -> Result<Vec<Row>, String> {
+    let handle = app
+        .try_state::<ConfigHandle>()
+        .ok_or("No se encontró commands.toml")?;
+    let written = handle.edit(|src| zapdos_core::config::delete_command(src, &id));
+    let config = match written {
+        Ok(written) => written.or_else(|| current_config(&app)),
+        Err(e) => {
+            eprintln!("zapdos: comando sin eliminar: {e}");
+            notify(&app, &format!("No se pudo eliminar el comando: {e}"));
+            return Err(e);
+        }
+    };
+    eprintln!("zapdos: comando eliminado id={id}");
+    if let Some(config) = &config {
+        super::applied(&app, config);
+    }
+    let state = app.state::<Picking>();
+    let mut picking = state.0.lock().unwrap();
+    let Some(picker) = picking.as_mut() else {
+        return Ok(vec![]);
+    };
+    if let Some(config) = config {
+        picker.config = config;
+    }
+    let rows = picker.rows(&query);
+    if cfg!(debug_assertions) {
+        let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+        eprintln!("zapdos: launcher filas={}", ids.join(","));
+    }
+    Ok(rows)
 }
 
 /// Esc con la búsqueda vacía o el atajo con la ventana visible.

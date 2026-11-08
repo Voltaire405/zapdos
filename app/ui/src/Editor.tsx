@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { Recorder } from "./HotkeyRecorder";
 import {
   EFFORTS,
@@ -32,9 +33,9 @@ function Choice<T>({ options, value, onChange }: { options: [T, string][]; value
   );
 }
 
-/** Editor de comandos: `id` null crea uno nuevo. ⌘Enter guarda (Rust vuelve al launcher);
- * Esc o ← vuelven, con confirmación si hay cambios. */
-export function Editor({ id, onBack }: { id: string | null; onBack: () => void }) {
+/** Editor de comandos: `id` null crea uno nuevo (`from`: una copia de ese comando). ⌘Enter
+ * guarda (Rust vuelve al launcher); Esc o ← vuelven, con confirmación si hay cambios. */
+export function Editor({ id, from, onBack }: { id: string | null; from?: string; onBack: () => void }) {
   const [view, setView] = useState<View>();
   const [draft, setDraft] = useState<Draft>();
   const [label, setLabel] = useState<string | null>(null);
@@ -47,24 +48,40 @@ export function Editor({ id, onBack }: { id: string | null; onBack: () => void }
   const title = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    invoke<View>("editor_state", { id })
+    invoke<View>("editor_state", { id, from })
       .then((v) => (setView(v), setDraft(v.draft), setLabel(v.hotkey_label)))
       .catch((e) => setError(String(e)));
-  }, [id]);
+  }, [id, from]);
   useEffect(() => title.current?.focus(), [view]);
+  // Con cambios sin guardar, Rust ignora los atajos de comando: no descartan el borrador.
+  const dirty = !!view && JSON.stringify(draft) !== JSON.stringify(view.draft);
+  useEffect(() => void invoke("editor_dirty", { dirty }), [dirty]);
+  // Solo en depuración (e2e): `--editor-key=<tecla>` y `--editor-set=<json>` entran como
+  // el teclado y los campos, porque System Events no escribe en el panel.
+  const keyDownRef = useRef<(e: KeyboardEvent) => void>(() => {});
+  useEffect(() => {
+    const unlisten = [
+      listen<string>("debug://editor-key", ({ payload }) => {
+        const meta = payload.startsWith("Meta+");
+        const key = meta ? payload.slice(5) : payload;
+        keyDownRef.current({ key, metaKey: meta, ctrlKey: false, defaultPrevented: false, preventDefault: () => {} } as KeyboardEvent);
+      }),
+      listen<string>("debug://editor-set", ({ payload }) => setDraft((d) => d && { ...d, ...JSON.parse(payload) })),
+    ];
+    return () => unlisten.forEach((p) => p.then((f) => f()));
+  }, []);
 
   if (!view || !draft) return <main className="editor">{error && <p className="error">{error}</p>}</main>;
 
   const set = (patch: Partial<Draft>) => setDraft({ ...draft, ...patch });
   const invalid = tried ? missing(draft) : [];
-  const dirty = JSON.stringify(draft) !== JSON.stringify(view.draft);
   const back = () => (dirty ? setConfirm(true) : onBack());
 
   const save = async () => {
     setTried(true);
     if (missing(draft).length) return;
     try {
-      await invoke("save_command", { id, draft });
+      await invoke("save_command", { id, from, draft });
     } catch (e) {
       setError(String(e));
     }
@@ -128,6 +145,7 @@ export function Editor({ id, onBack }: { id: string | null; onBack: () => void }
       else back();
     }
   };
+  keyDownRef.current = keyDown;
 
   const onHotkey = async (hotkey: string) => {
     const r = await invoke<Applied>("check_hotkey", { target: id ?? "", hotkey });
@@ -145,7 +163,7 @@ export function Editor({ id, onBack }: { id: string | null; onBack: () => void }
         <button type="button" className="back" aria-label="Volver al launcher" onClick={back}>
           ←
         </button>{" "}
-        {id ? "Editar comando" : "Crear comando"}
+        {id ? "Editar comando" : from ? "Duplicar comando" : "Crear comando"}
       </header>
       <section className="form">
         <label>

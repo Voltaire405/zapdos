@@ -133,8 +133,9 @@ function ResultView({ active, review }: { active: boolean; review: boolean }) {
 /// Una ventana, tres vistas: el launcher, el editor de comandos y la vista de resultado.
 function Root() {
   const [view, setView] = useState<"launcher" | "editor" | "result">("result");
-  // El comando del editor (`null`: nuevo) y cuántas veces se abrió, para montarlo de cero.
-  const [editing, setEditing] = useState<{ id: string | null; n: number }>({ id: null, n: 0 });
+  // El comando del editor (`null`: nuevo; `from`: copia de ese) y cuántas veces se abrió,
+  // para montarlo de cero.
+  const [editing, setEditing] = useState<{ id: string | null; from?: string; n: number }>({ id: null, n: 0 });
   const [review, setReview] = useState(false);
   const launched = useRef(false);
   const onOpen = useCallback(() => setView("launcher"), []);
@@ -152,9 +153,9 @@ function Root() {
     if (view === "result") (document.activeElement as HTMLElement | null)?.blur();
   }, [view]);
   // El launcher deja de elegir; guardar o volver lo reabren con la configuración nueva.
-  const onEdit = useCallback((id: string | null) => {
+  const onEdit = useCallback((id: string | null, from?: string) => {
     invoke("leave_launcher");
-    setEditing((e) => ({ id, n: e.n + 1 }));
+    setEditing((e) => ({ id, from, n: e.n + 1 }));
     setView("editor");
   }, []);
   const onBack = useCallback(() => {
@@ -171,7 +172,7 @@ function Root() {
       <div hidden={view !== "launcher"}>
         <Launcher onOpen={onOpen} onLaunch={onLaunch} onEdit={onEdit} />
       </div>
-      {view === "editor" && <Editor key={editing.n} id={editing.id} onBack={onBack} />}
+      {view === "editor" && <Editor key={editing.n} id={editing.id} from={editing.from} onBack={onBack} />}
       <div hidden={view !== "result"}>
         <ResultView active={view === "result"} review={view === "result" && review} />
       </div>
