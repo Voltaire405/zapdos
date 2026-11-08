@@ -36,7 +36,7 @@ mod app {
     use zapdos_core::config::{Command, Config, ConfigHandle};
     use zapdos_core::in_flight::{InFlight, Ticket};
     use zapdos_core::invocation::{Action, FOCUS_POLL, FOCUS_TIMEOUT, Launch, Outcome, Report, Ui};
-    use zapdos_core::llm::{LlmProvider, anthropic, connect};
+    use zapdos_core::llm::{ChatRequest, LlmProvider, NO_KEY, anthropic, connect};
     use zapdos_core::log::{MAX_LOG_BYTES, RotatingLog};
     use zapdos_core::ports::{Destination, FocusTracker};
     use zapdos_platform::macos::{MacOs, float_over_fullscreen, into_panel, ports};
@@ -412,15 +412,34 @@ mod app {
     }
 
     /// Conecta con el proveedor del modelo del comando, con la key del llavero.
-    /// Los timeouts son los de Ajustes en este momento.
+    /// Los timeouts son los de Ajustes en este momento. Sin key, un proveedor que falla con
+    /// `NO_KEY` sin tocar la red: la vista de resultado muestra el aviso y Enter abre Ajustes.
     fn llm_for(
         app: &AppHandle,
         command: &Command,
     ) -> Result<Box<dyn LlmProvider + Send + Sync>, String> {
         let id = command.registry_model().provider;
-        let key = zapdos_platform::keychain::read_key(id)?;
-        connect(&anthropic::base_url(), key, settings::get(app).timeouts())
-            .map_err(|e| format!("{e} (llavero: service zapdos, account {id})"))
+        match zapdos_platform::keychain::read_key(id)? {
+            Some(key) => connect(
+                &anthropic::base_url(),
+                Some(key),
+                settings::get(app).timeouts(),
+            ),
+            None => Ok(Box::new(NoKey)),
+        }
+    }
+
+    struct NoKey;
+
+    impl LlmProvider for NoKey {
+        fn stream(
+            &self,
+            _: &ChatRequest,
+            _: &AtomicBool,
+            _: &mut dyn FnMut(&str),
+        ) -> Result<String, String> {
+            Err(NO_KEY.into())
+        }
     }
 
     /// La vista de resultado de la ventana precreada.
