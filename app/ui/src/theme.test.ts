@@ -83,7 +83,7 @@ for (const fg of ["link", "syn-keyword", "syn-string", "syn-number", "syn-commen
   });
 }
 test("--fg sobre la selección y las coincidencias de Notes cumple AA", () => {
-  for (const bg of ["text-selection", "match-selected"]) {
+  for (const bg of ["text-selection", "match", "match-selected"]) {
     // Sobre el panel (texto normal), que es más claro que el bloque de código.
     const c = contrast(parse(token("fg")), over(parse(token(bg)), panel));
     assert.ok(c >= 4.5, `${bg}: ${c.toFixed(2)}:1`);
