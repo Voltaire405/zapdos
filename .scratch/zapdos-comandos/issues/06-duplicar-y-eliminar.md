@@ -10,7 +10,7 @@ Los comandos de ejemplo borrados no reaparecen.
 
 **Blocked by:** 05
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] `config` duplica y borra comandos preservando comentarios. Borrar el último comando deja un toml válido.
 - [x] e2e mediante gancho: al duplicar, el comando aparece con el nombre correcto y sin atajo; tras eliminar, su atajo no hace nada y el comando no está en el launcher.
