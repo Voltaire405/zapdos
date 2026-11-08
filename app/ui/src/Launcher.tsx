@@ -126,6 +126,12 @@ export function Launcher({
             key={r.id}
             className={i === state.selected ? "selected" : ""}
             onMouseMove={() => i !== state.selected && setState({ ...state, selected: i })}
+            // Clic = resaltar y Enter; sin robar el foco al campo de búsqueda.
+            onMouseDown={(e) => {
+              e.preventDefault();
+              setState({ ...state, selected: i });
+              setTimeout(() => key("Enter"));
+            }}
           >
             <span className="icon">{r.title.charAt(0).toUpperCase()}</span>
             <span className="title">{r.title}</span>
