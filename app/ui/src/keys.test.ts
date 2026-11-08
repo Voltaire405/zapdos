@@ -11,8 +11,9 @@ const row = (id: string, state: Row["state"], argument = false): Row => ({
   model: "m",
   state,
   argument,
+  uses: "",
 });
-const rows = [row("fix", "ready"), row("ask", "needs_argument", true), row("sel", "disabled")];
+const rows = [row("fix", "ready"), row("ask", "needs_argument", true), row("sel", "ready")];
 const key = (key: string, mods: { meta?: boolean; ctrl?: boolean } = {}) => ({
   key,
   meta: !!mods.meta,
@@ -44,7 +45,8 @@ test("Enter ejecuta; ⌘Enter ejecuta sin acción primaria; una fila deshabilita
     argument: null,
     review: true,
   });
-  assert.equal(onKey({ ...initial, selected: 2 }, rows, key("Enter")).effect, null);
+  // Abrir no lee nada: ninguna fila se deshabilita; un marcador vacío se avisa al ejecutar.
+  assert.equal(onKey({ ...initial, selected: 2 }, rows, key("Enter")).effect?.type, "launch");
 });
 
 test("Tab abre el argumento y Enter lo envía con el comando", () => {

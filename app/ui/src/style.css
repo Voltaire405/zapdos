@@ -143,9 +143,6 @@ pre {
   padding: 7px 10px;
   border-radius: 6px;
 }
-.rows li.disabled {
-  opacity: 0.45;
-}
 .rows .icon {
   width: 22px;
   height: 22px;
