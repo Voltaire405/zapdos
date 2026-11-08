@@ -1,6 +1,6 @@
-//! Ajustes (ticket 13): la ventana `settings`, las keys en el llavero, los tiempos de la
-//! Invocación y el permiso de Accesibilidad. El WebView manda una key para guardarla, pero
-//! nunca la recibe: solo `has_key`.
+//! Ajustes (tickets 13 y 04): la ventana `settings`, la sección «IA» (key de Anthropic en el
+//! llavero y modelo predeterminado), los tiempos de la Invocación y el permiso de
+//! Accesibilidad. El WebView manda una key para guardarla, pero nunca la recibe: solo `has_key`.
 
 use super::status_icon;
 use super::{applied, config_path, current_config, hide};
@@ -13,12 +13,13 @@ use tauri::{
 };
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_opener::OpenerExt;
-use zapdos_core::config::{ConfigHandle, set_status_icon_visible};
+use zapdos_core::config::{ConfigHandle, set_default_model, set_status_icon_visible};
 use zapdos_core::debug_env;
-use zapdos_core::llm::{anthropic, probe};
+use zapdos_core::llm::{KeyCheck, anthropic, check_key};
+use zapdos_core::models::{DEFAULT_MODEL, MODELS};
 use zapdos_core::ports::Permissions;
 use zapdos_core::settings::Settings;
-use zapdos_platform::keychain::{account, has_key, read_key};
+use zapdos_platform::keychain::{account, has_key};
 use zapdos_platform::macos::MacOs;
 
 const WINDOW: &str = "settings";
@@ -53,7 +54,11 @@ pub fn load(app: &AppHandle) {
 /// Lo que ve el WebView. Sin campo para la key: solo si existe.
 #[derive(Serialize)]
 pub struct View {
-    providers: Vec<ProviderRow>,
+    /// Account del llavero (`anthropic`, o la del gancho de depuración).
+    account: String,
+    has_key: bool,
+    models: Vec<ModelRow>,
+    default_model: String,
     config_path: String,
     settings: Settings,
     trusted: bool,
@@ -63,24 +68,13 @@ pub struct View {
 }
 
 #[derive(Serialize)]
-struct ProviderRow {
-    id: String,
-    kind: &'static str,
-    base_url: String,
-    requires_key: bool,
-    has_key: bool,
+struct ModelRow {
+    id: &'static str,
+    name: &'static str,
 }
 
 /// El proveedor de los modelos del registro (ADR-0004).
 const PROVIDER: &str = "anthropic";
-
-/// Comprueba que `id` es la account del proveedor (la fila que muestra Ajustes).
-fn check_provider(id: &str) -> Result<(), String> {
-    match id == account(PROVIDER) {
-        true => Ok(()),
-        false => Err(format!("no hay ningún proveedor `{id}`")),
-    }
-}
 
 fn trusted() -> bool {
     match debug_env(AX_FILE_ENV) {
@@ -93,16 +87,21 @@ fn trusted() -> bool {
 pub fn settings_state(app: AppHandle) -> View {
     let config = current_config(&app);
     let visible = config.as_ref().is_none_or(|c| c.status_icon.visible);
-    // ponytail: la fila única de Anthropic hasta la sección «IA» (ticket 04).
-    let providers = vec![ProviderRow {
-        id: account(PROVIDER),
-        kind: PROVIDER,
-        base_url: anthropic::base_url(),
-        requires_key: true,
-        has_key: has_key(PROVIDER),
-    }];
+    let default_model = config
+        .as_ref()
+        .and_then(|c| c.default_model.as_ref().map(|m| m.get_ref().clone()))
+        .unwrap_or_else(|| DEFAULT_MODEL.to_string());
     let view = View {
-        providers,
+        account: account(PROVIDER),
+        has_key: has_key(PROVIDER),
+        models: MODELS
+            .iter()
+            .map(|m| ModelRow {
+                id: m.id,
+                name: m.name,
+            })
+            .collect(),
+        default_model,
         config_path: config_path(&app).map_or_else(String::new, |p| p.display().to_string()),
         settings: get(&app),
         trusted: trusted(),
@@ -110,27 +109,21 @@ pub fn settings_state(app: AppHandle) -> View {
         autostart: app.autolaunch().is_enabled().unwrap_or(false),
     };
     if cfg!(debug_assertions) {
-        // Resumen para el e2e (qué proveedores tienen key y el permiso), en el orden de
-        // los campos: `json!` los ordenaría.
-        #[derive(Serialize)]
-        struct Key<'a> {
-            id: &'a str,
-            has_key: bool,
-        }
+        // Resumen para el e2e (key, modelo y permiso), en el orden de los campos: `json!`
+        // los ordenaría.
         #[derive(Serialize)]
         struct Summary<'a> {
-            providers: Vec<Key<'a>>,
+            account: &'a str,
+            has_key: bool,
+            default_model: &'a str,
             trusted: bool,
             visible: bool,
             autostart: bool,
         }
         let summary = Summary {
-            providers: (view.providers.iter())
-                .map(|p| Key {
-                    id: &p.id,
-                    has_key: p.has_key,
-                })
-                .collect(),
+            account: &view.account,
+            has_key: view.has_key,
+            default_model: &view.default_model,
             trusted: view.trusted,
             visible: view.visible,
             autostart: view.autostart,
@@ -141,35 +134,55 @@ pub fn settings_state(app: AppHandle) -> View {
     view
 }
 
-/// Guarda la key del proveedor en el llavero.
+/// «Guardar» en IA: comprueba la key con `GET /v1/models` y la guarda en el llavero salvo si
+/// es inválida (401); sin red se guarda igual. Devuelve el mensaje para el usuario, nunca la
+/// key. Fuera del hilo principal: la petición bloquea hasta el timeout.
 #[tauri::command]
-pub fn save_key(id: String, key: String) -> Result<(), String> {
-    check_provider(&id)?;
-    let key = key.trim();
-    if key.is_empty() {
-        return Err("la key está vacía".into());
-    }
-    zapdos_platform::keychain::save_key(PROVIDER, key)?;
-    eprintln!("zapdos: key guardada para {id}");
-    Ok(())
-}
-
-/// «Probar»: lista los modelos con la key del llavero y los timeouts vigentes. Fuera del
-/// hilo principal: la petición bloquea hasta el timeout.
-#[tauri::command]
-pub async fn test_key(app: AppHandle, id: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || probe_key(&app, &id))
+pub async fn save_key(app: AppHandle, key: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || check_and_save(&app, &key))
         .await
         .map_err(|e| e.to_string())?
 }
 
-fn probe_key(app: &AppHandle, id: &str) -> Result<String, String> {
-    check_provider(id)?;
-    let key = read_key(PROVIDER)?;
-    let r = probe(&anthropic::base_url(), key, get(app).timeouts())
-        .map(|()| "Conexión correcta".to_string());
-    eprintln!("zapdos: probar {id}: {}", r.as_ref().unwrap_or_else(|e| e));
+fn check_and_save(app: &AppHandle, key: &str) -> Result<String, String> {
+    let key = key.trim();
+    if key.is_empty() {
+        return Err("la key está vacía".into());
+    }
+    let check = check_key(&anthropic::base_url(), key, get(app).timeouts());
+    let r = match check {
+        KeyCheck::Invalid => Err(check.message()),
+        _ => zapdos_platform::keychain::save_key(PROVIDER, key).map(|()| check.message()),
+    };
+    eprintln!(
+        "zapdos: guardar key {}: {}",
+        account(PROVIDER),
+        r.as_ref().unwrap_or_else(|e| e)
+    );
     r
+}
+
+/// «Borrar» en IA.
+#[tauri::command]
+pub fn delete_key() -> Result<(), String> {
+    zapdos_platform::keychain::delete_key(PROVIDER)?;
+    eprintln!("zapdos: key borrada de {}", account(PROVIDER));
+    Ok(())
+}
+
+/// IA → modelo predeterminado: escribe `default_model` en `commands.toml` y lo aplica.
+#[tauri::command]
+pub fn save_default_model(app: AppHandle, model: String) -> Result<(), String> {
+    let config = app
+        .try_state::<ConfigHandle>()
+        .ok_or("No se encontró commands.toml")?
+        .edit(|src| set_default_model(src, &model))
+        .map_err(|e| format!("No se pudo guardar commands.toml: {e}"))?;
+    if let Some(config) = config {
+        applied(&app, &config);
+    }
+    eprintln!("zapdos: modelo predeterminado {model}");
+    Ok(())
 }
 
 #[tauri::command]
@@ -302,12 +315,13 @@ fn keep_alive(app: &AppHandle, window: &WebviewWindow) {
     });
 }
 
-/// ⌘, en el launcher: lo cierra (el guard restaura el clipboard) y abre Ajustes.
+/// ⌘, o la fila «Ajustes» del launcher, y Enter sobre «Configura tu key» (`section = ia`):
+/// cierra el launcher (el guard restaura el clipboard), oculta la ventana y abre Ajustes.
 #[tauri::command]
-pub fn open_settings(app: AppHandle) {
+pub fn open_settings(app: AppHandle, section: Option<String>) {
     super::launcher::close_launcher(app.clone(), app.state());
     hide(&app);
-    open(&app, None);
+    open(&app, section.as_deref());
 }
 
 /// Sondea el permiso cada `AX_POLL`: sin él, `attention` en el icono; al arrancar sin él,
@@ -345,8 +359,8 @@ fn permission_changed(app: &AppHandle, last: Option<bool>) -> bool {
 }
 
 /// Solo en depuración (`zapdos --settings=<orden>`, reenviado por single-instance): el e2e
-/// conduce Ajustes sin teclado. Órdenes: `open[:sección]`, `save_key:<id>:<key>`,
-/// `test_key:<id>`, `timings:<ms>:<connect_s>:<idle_s>`, `open_accessibility`, `close`
+/// conduce Ajustes sin teclado. Órdenes: `open[:sección]`, `save_key:<key>`, `delete_key`,
+/// `default_model:<id>`, `timings:<ms>:<connect_s>:<idle_s>`, `open_accessibility`, `close`
 /// (como Esc o ⌘W), `visible:<0|1>` y `autostart:<0|1>` (los interruptores de General).
 pub fn debug(app: &AppHandle, order: &str) {
     let mut parts = order.splitn(3, ':');
@@ -354,14 +368,19 @@ pub fn debug(app: &AppHandle, order: &str) {
     let app = app.clone();
     match (cmd, a, b) {
         (Some("open"), section, _) => open(&app, section),
-        (Some("save_key"), Some(id), Some(key)) => {
-            if let Err(e) = save_key(id.into(), key.into()) {
-                eprintln!("zapdos: guardar key {id}: {e}");
+        (Some("save_key"), Some(key), _) => {
+            let key = key.to_string();
+            std::thread::spawn(move || check_and_save(&app, &key));
+        }
+        (Some("delete_key"), _, _) => {
+            if let Err(e) = delete_key() {
+                eprintln!("zapdos: borrar key: {e}");
             }
         }
-        (Some("test_key"), Some(id), _) => {
-            let id = id.to_string();
-            std::thread::spawn(move || probe_key(&app, &id));
+        (Some("default_model"), Some(model), _) => {
+            if let Err(e) = save_default_model(app, model.into()) {
+                eprintln!("zapdos: modelo predeterminado: {e}");
+            }
         }
         (Some("timings"), Some(ms), Some(rest)) => {
             let (c, i) = rest.split_once(':').unwrap_or((rest, ""));
@@ -390,6 +409,10 @@ pub fn debug(app: &AppHandle, order: &str) {
                 let _ = w.close();
             }
         }
-        _ => eprintln!("zapdos: orden de ajustes desconocida: {order}"),
+        // Solo el nombre: los argumentos pueden llevar una key.
+        _ => eprintln!(
+            "zapdos: orden de ajustes desconocida: {}",
+            cmd.unwrap_or("")
+        ),
     }
 }
