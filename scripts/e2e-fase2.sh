@@ -477,6 +477,72 @@ else
 fi
 close_doc
 
+# Ticket 07: importar el JSON de Raycast del usuario. El hook `--importar=<ruta>` sustituye
+# al panel de abrir archivo y `--conflicto=<reemplazar|ambos|omitir>` a la pregunta.
+import_json() { # ruta, conflicto, patrón esperado en el log
+  local n; n=$(count "^zapdos: importación ")
+  "$APP/Contents/MacOS/zapdos" --importar="$1" --conflicto="$2"
+  wait_count "^zapdos: importación " $((n + 1)) 10 || true
+  grep '^zapdos: importación ' "$LOG" | tail -1 | grep -q "$3"
+}
+say "Importar improve-writing.json y ejecutarlo desde el launcher"
+SAMPLE="$PWD/crates/zapdos-core/fixtures/improve-writing.json"
+if import_json "$SAMPLE" omitir "importados=1 reemplazados=0 omitidos=0 predeterminado=1 avisos=1" \
+   && grep -q '^id = "improve-writing"' "$TOML" && grep -q '^title = "Improve Writing"' "$TOML"; then
+  row "Importar el ejemplo" "✅" "$(grep '^zapdos: importación ' "$LOG" | tail -1)"
+else
+  row "Importar el ejemplo" "❌" "$(grep '^zapdos: importación ' "$LOG" | tail -1); $(tail -1 "$LOG")"
+fi
+wait_until 5 grep -q "id = \"improve-writing\"" "$TOML" || true
+sleep 1.5                              # recarga en caliente (la edición ya recargó)
+new_doc "hola zapdos, esto es una prueva de redaccion"
+ready=$(count "resultado listo"); reports=$(count "^zapdos: app=")
+launcher
+if wait_key 3; then
+  pick improve-writing
+  if wait_count "resultado listo" $((ready + 1)) 60 && wait_key 3; then
+    key 36                             # Return pega (outputBehavior open-in-raycast → Pegar)
+    wait_count "^zapdos: app=" $((reports + 1)) 10 || true
+    sleep 1.5
+  fi
+  got=$(doc_text); rep=$(last_report)
+  if [[ "$rep" == *resultado=Pasted* && -n "$got" && "$got" != "hola zapdos, esto es una prueva de redaccion" ]]; then
+    row "Ejecutar el importado" "✅" "«${got:0:40}» — $rep"
+  else
+    row "Ejecutar el importado" "❌ («${got:0:40}»)" "$rep"
+  fi
+else
+  row "Ejecutar el importado" "❌" "el launcher no apareció con foco; $(tail -1 "$LOG")"
+fi
+close_doc
+cp "$TOML" "$OUT/antes-de-conflictos.toml"
+if import_json "$SAMPLE" omitir "importados=0 reemplazados=0 omitidos=1" && cmp -s "$TOML" "$OUT/antes-de-conflictos.toml"; then
+  row "Conflicto: omitir" "✅" "commands.toml sin cambios"
+else
+  row "Conflicto: omitir" "❌" "$(grep '^zapdos: importación ' "$LOG" | tail -1)"
+fi
+if import_json "$SAMPLE" ambos "importados=1 reemplazados=0 omitidos=0" \
+   && grep -q '^title = "Improve Writing (2)"' "$TOML" && grep -q '^id = "improve-writing-2"' "$TOML"; then
+  row "Conflicto: conservar ambos" "✅" "«Improve Writing (2)»"
+else
+  row "Conflicto: conservar ambos" "❌" "$(grep '^zapdos: importación ' "$LOG" | tail -1)"
+fi
+if import_json "$SAMPLE" reemplazar "importados=0 reemplazados=1 omitidos=0" \
+   && [[ "$(grep -c '^title = "Improve Writing' "$TOML")" == 2 ]]; then
+  row "Conflicto: reemplazar" "✅" "$(grep '^zapdos: importación ' "$LOG" | tail -1)"
+else
+  row "Conflicto: reemplazar" "❌" "$(grep '^zapdos: importación ' "$LOG" | tail -1)"
+fi
+cp "$TOML" "$OUT/antes-del-error.toml"
+printf '[{"title": "Bien", "prompt": "{selection}"}, {"prompt": "sin título"}]' > "$OUT/sin-title.json"
+printf '[{"title": ' > "$OUT/invalido.json"
+if import_json "$PWD/$OUT/sin-title.json" omitir "rechazada" && import_json "$PWD/$OUT/invalido.json" omitir "rechazada" \
+   && cmp -s "$TOML" "$OUT/antes-del-error.toml"; then
+  row "Importar JSON inválido" "✅" "rechazados sin title y JSON roto; commands.toml sin cambios"
+else
+  row "Importar JSON inválido" "❌" "$(grep '^zapdos: importación ' "$LOG" | tail -1)"
+fi
+
 # 7. ⌘K → Copy Response.
 say "⌘K → Copy Response"
 new_doc "hola zapdos"
