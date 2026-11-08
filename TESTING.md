@@ -22,7 +22,7 @@ El permiso de Accesibilidad y la key del llavero valen para la instancia de desa
 
 ## Historial del portapapeles
 
-`cargo test -p zapdos-core clipboard` cubre la clasificación (texto, enlace, correo, imagen, archivo), lo que se salta (tipos secretos o temporales), la deduplicación, la caducidad (7 días, 500, salvo fijadas) y el formato en disco; `pnpm --dir app/ui test` (`clipboardState.test.ts`), el filtro, las secciones, la información y que cada atajo anunciado tenga su acción.
+`cargo test -p zapdos-core clipboard` cubre la clasificación (texto, enlace, correo, imagen, archivo), lo que se salta (tipos secretos o temporales), la deduplicación, la caducidad (7 días, 500, salvo fijadas) y el formato en disco; `pnpm --dir app/ui test` (`clipboardState.test.ts`), el filtro, las secciones, la información y que cada atajo anunciado tenga su acción. Pegar una entrada (o su texto plano) lo cubre `cargo test -p zapdos-core paste`, el mismo módulo que pega el resultado de una Invocación: se queda en el clipboard, sin marca transitoria en el texto plano, protegido sin tocar nada y, si la ventana no suelta el teclado o siguen pulsados los modificadores, solo copia.
 
 En la app (instancia de desarrollo; usa la carpeta `clipboard/` real, así que guarda antes tu clipboard con `pbpaste`), con `--launcher-key` (que llega a la vista visible):
 

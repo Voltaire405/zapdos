@@ -3,6 +3,7 @@
 
 use crate::config::{Command, Inputs, Marker, Output};
 use crate::llm::{ChatRequest, LlmProvider, Message, Role};
+use crate::paste::{self, Pasting, Payload, RestoreGuard, protected};
 use crate::ports::*;
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
@@ -30,15 +31,6 @@ pub const PROTECTED_APPS: [&str; 4] = [
     "com.apple.loginwindow",
     "com.apple.UserNotificationCenter",
 ];
-
-/// Destino protegido: entrada segura activa o un diálogo del sistema al frente.
-fn protected(p: &Ports, destination: &Destination) -> bool {
-    p.focus.secure_input()
-        || destination
-            .bundle_id
-            .as_deref()
-            .is_some_and(|b| PROTECTED_APPS.contains(&b))
-}
 
 pub struct Ports<'a> {
     pub focus: &'a dyn FocusTracker,
@@ -138,6 +130,11 @@ pub trait Ui {
     /// El resultado está completo: espera la acción del usuario.
     /// Si es `Primary` con pegado, la ventana ya debe estar oculta al volver.
     fn decide(&mut self) -> Action;
+    /// Antes de pegar: oculta la ventana y dice si soltó el teclado. El destino sigue al
+    /// frente mientras Zapdos lo tiene, así que la app activa no basta para saberlo.
+    fn yield_keyboard(&mut self) -> bool {
+        true
+    }
     /// El historial cambió: con el mensaje del usuario al empezar un turno (la respuesta
     /// viene en streaming) y completo al terminarlo.
     fn messages(&mut self, _messages: &[Message]) {}
@@ -208,25 +205,6 @@ impl fmt::Display for Report {
 
 /// Retardo por defecto entre el ⌘V y la restauración del clipboard (rango útil: 200–400 ms).
 pub const RESTORE_DELAY: Duration = Duration::from_millis(300);
-
-/// Restaura el snapshot al salir de ámbito, también ante errores o pánicos.
-/// `snapshot = None` lo desarma: copiar deja el resultado en el clipboard.
-struct RestoreGuard<'a> {
-    clipboard: &'a dyn ClipboardStore,
-    snapshot: Option<ClipboardSnapshot>,
-    delay: Duration,
-}
-
-impl Drop for RestoreGuard<'_> {
-    fn drop(&mut self) {
-        let Some(snapshot) = self.snapshot.take() else {
-            return;
-        };
-        // El destino lee el clipboard de forma asíncrona tras el ⌘V: se espera antes de restaurar.
-        thread::sleep(self.delay);
-        self.clipboard.restore(&snapshot);
-    }
-}
 
 /// Respaldo: simula ⌘C y detecta la copia por el `change_token`, no por el contenido.
 fn read_by_copy(p: &Ports, report: &mut Report) -> Option<String> {
@@ -346,32 +324,15 @@ fn read_selection(
     Some(text)
 }
 
-/// Escribe `text` en el clipboard y simula ⌘V; el guard restaura tras `restore_delay`.
-fn paste(
-    p: &Ports,
-    report: &mut Report,
-    restore: &mut RestoreGuard,
-    text: &str,
-    restore_delay: Duration,
-) {
-    let start = Instant::now();
-    let released = p.keyboard.wait_modifiers_released(MODIFIER_TIMEOUT);
-    report.modifiers_released = Some(released);
-    report.outcome = if !released {
-        // ⌘V con otro modificador sería otro atajo: se copia y se avisa, sin restaurar.
-        restore.snapshot = None;
-        copy(p, text, Outcome::CopiedModifiersHeld)
-    } else if !p.clipboard.write_text(text) {
-        Outcome::ClipboardWriteFailed
-    } else {
-        restore.delay = restore_delay;
-        if p.keyboard.paste() {
-            Outcome::Pasted
-        } else {
-            Outcome::PasteFailed
+impl Report {
+    /// Vuelca lo que pasó al pegar; los tiempos, solo si se llegó a medirlos.
+    fn pasted(&mut self, pasting: Pasting) -> Outcome {
+        if pasting.modifiers_released.is_some() {
+            self.modifiers_released = pasting.modifiers_released;
         }
-    };
-    report.paste = Some(start.elapsed());
+        self.paste = pasting.elapsed.or(self.paste);
+        pasting.outcome
+    }
 }
 
 /// La Invocación de un comando: captura de lo que piden sus marcadores → `ui.show` → LLM (deltas a `ui`) → `ui.decide`
@@ -477,15 +438,20 @@ impl<'a> Launch<'a> {
             inputs,
             ..
         } = self;
-        // Sin copia simulada no hubo snapshot: se toma antes de pegar.
-        let restore = &mut captured.restore;
-        restore
-            .snapshot
-            .get_or_insert_with(|| p.clipboard.snapshot());
-        match inputs.selection {
-            Some(text) => paste(p, &mut report, restore, &transform(text), restore_delay),
-            None => report.outcome = Outcome::Empty(Marker::Selection),
-        }
+        report.outcome = match inputs.selection {
+            Some(text) => {
+                // El snapshot de antes de la copia simulada; sin ella, el de antes de pegar.
+                let payload = Payload::Result {
+                    text: &transform(text),
+                    restore: captured.restore.snapshot.take(),
+                    delay: restore_delay,
+                };
+                let pasting =
+                    paste::to_destination(p, &captured.destination, payload, &mut || true);
+                report.pasted(pasting)
+            }
+            None => Outcome::Empty(Marker::Selection),
+        };
         report
     }
 
@@ -746,26 +712,18 @@ impl<'a, 'p> Conversation<'a, 'p> {
                     let Some(text_ok) = &text else { continue };
                     if action == Action::Primary && self.session.output == Output::Copy {
                         copy(p, text_ok, Outcome::Copied)
-                    // El reabierto pudo apuntar a un diálogo, o el foco cayó en una contraseña.
-                    } else if protected(p, &self.destination) {
-                        Outcome::Protected
-                    } else if return_focus(p, &self.destination) {
-                        let mut restore = RestoreGuard {
-                            clipboard: p.clipboard,
-                            snapshot: Some(p.clipboard.snapshot()),
-                            delay: Duration::ZERO,
-                        };
-                        paste(
-                            p,
-                            &mut self.report,
-                            &mut restore,
-                            text_ok,
-                            self.restore_delay,
-                        );
-                        return self.report;
                     } else {
-                        // Nunca se pega en otra ventana.
-                        copy(p, text_ok, Outcome::CopiedFocusLost)
+                        // El reabierto pudo apuntar a un diálogo, o el foco cayó en una contraseña.
+                        let payload = Payload::Result {
+                            text: text_ok,
+                            restore: None,
+                            delay: self.restore_delay,
+                        };
+                        let pasting =
+                            paste::to_destination(p, &self.destination, payload, &mut || {
+                                ui.yield_keyboard()
+                            });
+                        self.report.pasted(pasting)
                     }
                 }
             };
@@ -798,21 +756,6 @@ fn stream(
     }
 }
 
-/// Devuelve el foco al destino y espera a que sea la app activa (hasta `FOCUS_TIMEOUT`).
-pub fn return_focus(p: &Ports, destination: &Destination) -> bool {
-    let start = Instant::now();
-    loop {
-        p.focus.restore(destination);
-        if p.focus.capture().is_some_and(|d| d.pid == destination.pid) {
-            return true;
-        }
-        if start.elapsed() >= FOCUS_TIMEOUT {
-            return false;
-        }
-        thread::sleep(FOCUS_POLL);
-    }
-}
-
 /// Copia sin marca transitoria: lo copiado se queda en el clipboard.
 fn copy(p: &Ports, text: &str, ok: Outcome) -> Outcome {
     if p.clipboard.copy_text(text) {
@@ -838,19 +781,19 @@ fn post_process(text: &str, strip_code_fence: bool) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::cell::RefCell;
     use std::sync::atomic::Ordering;
 
     const TEXT: &str = "public.utf8-plain-text";
-    const TRANSIENT: &str = "org.nspasteboard.TransientType";
+    pub(crate) const TRANSIENT: &str = "org.nspasteboard.TransientType";
     /// pid del destino y de Zapdos en los fakes.
-    const DESTINATION: i32 = 42;
+    pub(crate) const DESTINATION: i32 = 42;
     const ZAPDOS: i32 = 99;
 
     /// Clipboard con texto enriquecido e imagen: lo que el usuario tenía copiado.
-    fn original() -> ClipboardSnapshot {
+    pub(crate) fn original() -> ClipboardSnapshot {
         vec![
             vec![
                 (TEXT.into(), b"original".to_vec()),
@@ -860,36 +803,38 @@ mod tests {
         ]
     }
 
-    struct Fakes {
-        selection: Option<String>,
+    pub(crate) struct Fakes {
+        pub(crate) selection: Option<String>,
         /// Lo que deja en el clipboard un ⌘C simulado; `None` = la app no copia nada.
-        copied: Option<String>,
-        clipboard: RefCell<ClipboardSnapshot>,
-        token: RefCell<u64>,
-        copies: RefCell<u32>,
-        paste_ok: bool,
+        pub(crate) copied: Option<String>,
+        pub(crate) clipboard: RefCell<ClipboardSnapshot>,
+        pub(crate) token: RefCell<u64>,
+        pub(crate) copies: RefCell<u32>,
+        pub(crate) paste_ok: bool,
         /// Si falla la escritura del resultado (la copia simulada escribe igual).
-        write_ok: bool,
+        pub(crate) write_ok: bool,
         /// Texto que había en el clipboard en cada ⌘V.
-        pasted: RefCell<Vec<Option<String>>>,
+        pub(crate) pasted: RefCell<Vec<Option<String>>>,
         /// pid de la app activa: el destino al empezar, Zapdos mientras se ve la ventana.
-        frontmost: RefCell<i32>,
+        pub(crate) frontmost: RefCell<i32>,
         /// Si `restore` devuelve el foco al destino.
-        focus_returns: bool,
+        pub(crate) focus_returns: bool,
         /// Lecturas por accesibilidad intentadas.
-        ax_reads: RefCell<u32>,
-        cache: StrategyCache,
-        bundle_id: RefCell<&'static str>,
+        pub(crate) ax_reads: RefCell<u32>,
+        pub(crate) cache: StrategyCache,
+        pub(crate) bundle_id: RefCell<&'static str>,
         /// Entrada segura del SO activa (campo de contraseña, diálogo de credenciales).
-        secure_input: RefCell<bool>,
+        pub(crate) secure_input: RefCell<bool>,
         /// Si el usuario suelta los modificadores antes del timeout.
-        modifiers_released: bool,
+        pub(crate) modifiers_released: bool,
         /// Lecturas del clipboard (texto o snapshot).
-        clipboard_reads: RefCell<u32>,
+        pub(crate) clipboard_reads: RefCell<u32>,
+        /// Si la ventana de Zapdos suelta el teclado antes de pegar.
+        pub(crate) keyboard_yields: bool,
     }
 
     impl Fakes {
-        fn with_selection(s: Option<&str>) -> Self {
+        pub(crate) fn with_selection(s: Option<&str>) -> Self {
             Fakes {
                 selection: s.map(String::from),
                 copied: None,
@@ -907,6 +852,7 @@ mod tests {
                 secure_input: RefCell::new(false),
                 modifiers_released: true,
                 clipboard_reads: RefCell::new(0),
+                keyboard_yields: true,
             }
         }
     }
@@ -1409,6 +1355,9 @@ mod tests {
                 false => self.actions.remove(0),
             }
         }
+        fn yield_keyboard(&mut self) -> bool {
+            self.fakes.keyboard_yields
+        }
     }
 
     fn invoke_with(f: &Fakes, llm: &FakeLlm, extra: &str, action: Action) -> (Report, Vec<String>) {
@@ -1466,6 +1415,21 @@ mod tests {
         let (e, _) = invoke_with(&f, &llm, "", Action::Primary);
         assert!(f.pasted.borrow().is_empty());
         // Copia normal, sin la marca transitoria, y sin restaurar el clipboard anterior.
+        assert_eq!(
+            *f.clipboard.borrow(),
+            [vec![(TEXT.to_string(), b"Hola".to_vec())]]
+        );
+        assert_eq!(e.outcome, Outcome::CopiedFocusLost);
+    }
+
+    #[test]
+    fn si_la_ventana_no_suelta_el_teclado_se_copia_y_no_se_pega() {
+        // El panel no activa la app: el destino sigue al frente aunque Zapdos tenga el teclado.
+        let mut f = Fakes::with_selection(Some("ola"));
+        f.keyboard_yields = false;
+        let llm = FakeLlm::replying(Ok("Hola"));
+        let (e, _) = invoke_with(&f, &llm, "", Action::Primary);
+        assert!(f.pasted.borrow().is_empty());
         assert_eq!(
             *f.clipboard.borrow(),
             [vec![(TEXT.to_string(), b"Hola".to_vec())]]
@@ -1543,7 +1507,7 @@ mod tests {
         assert_eq!(e.outcome, Outcome::Pasted);
     }
 
-    fn ports(f: &Fakes) -> Ports<'_> {
+    pub(crate) fn ports(f: &Fakes) -> Ports<'_> {
         Ports {
             focus: f,
             selection: f,

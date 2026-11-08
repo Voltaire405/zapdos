@@ -216,8 +216,10 @@ fn pick_and_run(
         return super::notes::toggle(app);
     }
     if id == CLIPBOARD_ROW {
-        yield_keyboard(&window); // si no lo suelta, `deliver` se queda en copiar
-        return super::clipboard::deliver(app, launch.destination(), &arguments);
+        let destination = launch.destination();
+        return super::clipboard::deliver(app, destination, &arguments, &mut || {
+            yield_keyboard(&window)
+        });
     }
     if id == IMPORT_ROW {
         hide(app);
@@ -261,7 +263,7 @@ fn pick_and_run(
 
 /// Antes de la copia simulada: oculta el panel y espera (hasta `FOCUS_TIMEOUT`) a que
 /// ninguna ventana de Zapdos sea la clave, para que el ⌘C llegue al destino. `false` si no.
-fn yield_keyboard(window: &tauri::WebviewWindow) -> bool {
+pub(crate) fn yield_keyboard(window: &tauri::WebviewWindow) -> bool {
     hide(window.app_handle());
     let t = Instant::now();
     let windows = || window.app_handle().webview_windows().into_values();

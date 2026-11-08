@@ -645,6 +645,10 @@ mod app {
             self.actions.recv().unwrap_or(Action::Cancel)
         }
 
+        fn yield_keyboard(&mut self) -> bool {
+            launcher::yield_keyboard(&self.window)
+        }
+
         fn messages(&mut self, messages: &[Message]) {
             chat::set_messages(&self.app, messages);
         }

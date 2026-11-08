@@ -9,6 +9,7 @@ pub mod llm;
 pub mod log;
 pub mod models;
 pub mod notes;
+pub mod paste;
 pub mod ports;
 pub mod settings;
 

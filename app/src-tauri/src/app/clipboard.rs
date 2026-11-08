@@ -9,8 +9,9 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 use zapdos_core::clipboard::{self, Entry, Store};
-use zapdos_core::invocation::{MODIFIER_TIMEOUT, return_focus};
-use zapdos_core::ports::{ClipboardStore, Destination, FocusTracker, KeyboardSimulator};
+use zapdos_core::invocation::Outcome;
+use zapdos_core::paste::{self, Payload};
+use zapdos_core::ports::{ClipboardStore, Destination, FocusTracker};
 use zapdos_platform::macos::{MacOs, file_path, own_change, png, ports};
 
 /// Cada cuánto se mira el `changeCount` del clipboard.
@@ -102,11 +103,19 @@ pub fn toggle(app: &AppHandle) {
     }
 }
 
-/// Enter (pegar), ⇧Enter (pegar como texto plano) o ⌘Enter (copiar) sobre una entrada, ya con
-/// la ventana oculta y el teclado devuelto al destino. Como en Raycast, lo pegado se queda en el
-/// clipboard y la entrada sube a la primera.
-pub fn deliver(app: &AppHandle, destination: &Destination, args: &HashMap<String, String>) {
-    let Some(id) = args.get("entry") else { return };
+/// Enter (pegar), ⇧Enter (pegar como texto plano) o ⌘Enter (copiar) sobre una entrada.
+/// `yield_keyboard` oculta la ventana y dice si soltó el teclado. Como en Raycast, lo pegado se
+/// queda en el clipboard y la entrada sube a la primera.
+pub fn deliver(
+    app: &AppHandle,
+    destination: &Destination,
+    args: &HashMap<String, String>,
+    yield_keyboard: &mut dyn FnMut() -> bool,
+) {
+    let Some(id) = args.get("entry") else {
+        yield_keyboard();
+        return;
+    };
     let action = args.get("action").map_or("paste", String::as_str);
     let plain = action == "plain";
     let read = with_store(app, |s| {
@@ -118,30 +127,44 @@ pub fn deliver(app: &AppHandle, destination: &Destination, args: &HashMap<String
         Ok(snapshot)
     });
     let Ok(snapshot) = read else {
+        yield_keyboard();
         return notify(app, "La entrada ya no está en el historial");
     };
-    let written = if plain {
-        clipboard::plain_text(&snapshot).is_some_and(|t| MacOs.copy_text(&t))
-    } else {
-        ClipboardStore::restore(&MacOs, &snapshot)
+    let text = plain.then(|| clipboard::plain_text(&snapshot));
+    let outcome = match &text {
+        Some(None) => {
+            yield_keyboard();
+            Outcome::ClipboardWriteFailed
+        }
+        _ if action == "copy" => {
+            yield_keyboard();
+            match ClipboardStore::restore(&MacOs, &snapshot) {
+                true => Outcome::Copied,
+                false => Outcome::ClipboardWriteFailed,
+            }
+        }
+        Some(Some(t)) => {
+            paste::to_destination(&ports(), destination, Payload::Text(t), yield_keyboard).outcome
+        }
+        None => {
+            paste::to_destination(
+                &ports(),
+                destination,
+                Payload::Snapshot(&snapshot),
+                yield_keyboard,
+            )
+            .outcome
+        }
     };
-    eprintln!("zapdos: portapapeles {action} entrada={id}");
-    if !written {
-        return notify(app, "No se pudo escribir en el portapapeles");
-    }
-    if action == "copy" {
-        return;
-    }
-    let ports = ports();
-    if MacOs.secure_input() {
-        return notify(app, super::PROTECTED);
-    }
-    // ⇧Enter o ⌘Enter aún pulsados harían de ⌘V otro atajo: se queda copiado.
-    if !return_focus(&ports, destination) || !MacOs.wait_modifiers_released(MODIFIER_TIMEOUT) {
-        return notify(app, "Copiado al portapapeles");
-    }
-    if !MacOs.paste() {
-        notify(app, "No se pudo pegar");
+    eprintln!("zapdos: portapapeles {action} entrada={id} resultado={outcome:?}");
+    match outcome {
+        Outcome::Protected => notify(app, super::PROTECTED),
+        Outcome::CopiedFocusLost | Outcome::CopiedModifiersHeld => {
+            notify(app, "Copiado al portapapeles")
+        }
+        Outcome::ClipboardWriteFailed => notify(app, "No se pudo escribir en el portapapeles"),
+        Outcome::PasteFailed => notify(app, "No se pudo pegar"),
+        _ => {}
     }
 }
 
