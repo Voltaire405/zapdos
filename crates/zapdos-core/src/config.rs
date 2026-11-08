@@ -544,20 +544,63 @@ pub fn create_command(src: &str, draft: &Draft) -> Result<(String, String), Stri
         .or_insert(Item::ArrayOfTables(ArrayOfTables::new()))
         .as_array_of_tables_mut()
         .ok_or("`command` no es una lista de tablas")?;
-    let taken: HashSet<&str> = commands
-        .iter()
-        .filter_map(|t| t.get("id")?.as_str())
-        .collect();
-    let base = slug(&draft.title);
-    let id = std::iter::once(base.clone())
-        .chain((2..).map(|n| format!("{base}-{n}")))
-        .find(|id| !taken.contains(id.as_str()))
-        .expect("los sufijos no se acaban");
+    let id = fresh_id(commands, &draft.title);
     let mut table = Table::new();
     table.insert("id", toml_edit::value(id.as_str()));
     write_draft(&mut table, draft)?;
     commands.push(table);
     Ok((doc.to_string(), id))
+}
+
+/// Un id del título que no use ningún comando: `base`, `base-2`, `base-3`…
+fn fresh_id(commands: &toml_edit::ArrayOfTables, title: &str) -> String {
+    let taken: HashSet<&str> = commands
+        .iter()
+        .filter_map(|t| t.get("id")?.as_str())
+        .collect();
+    let base = slug(title);
+    std::iter::once(base.clone())
+        .chain((2..).map(|n| format!("{base}-{n}")))
+        .find(|id| !taken.contains(id.as_str()))
+        .expect("los sufijos no se acaban")
+}
+
+/// Añade al final una copia del comando `from` con los campos del editor y un id nuevo:
+/// lo que el editor no edita (`keywords`…) se copia con sus comentarios.
+pub fn duplicate_command(src: &str, from: &str, draft: &Draft) -> Result<(String, String), String> {
+    use toml_edit::{DocumentMut, Item};
+    let mut doc: DocumentMut = src.parse().map_err(|e| format!("{e}"))?;
+    let commands = doc
+        .get_mut("command")
+        .and_then(Item::as_array_of_tables_mut)
+        .ok_or_else(|| format!("el comando `{from}` no existe"))?;
+    let mut table = (commands.iter())
+        .find(|t| t.get("id").and_then(Item::as_str) == Some(from))
+        .ok_or_else(|| format!("el comando `{from}` no existe"))?
+        .clone();
+    let id = fresh_id(commands, &draft.title);
+    // Los comentarios de encima del original son suyos; el id nuevo, sin su comentario.
+    table.decor_mut().clear();
+    table.set_position(None);
+    table.insert("id", toml_edit::value(id.as_str()));
+    write_draft(&mut table, draft)?;
+    commands.push(table);
+    Ok((doc.to_string(), id))
+}
+
+/// Quita el comando `id` y los comentarios de encima de su tabla; el resto no cambia.
+pub fn delete_command(src: &str, id: &str) -> Result<String, String> {
+    use toml_edit::{DocumentMut, Item};
+    let mut doc: DocumentMut = src.parse().map_err(|e| format!("{e}"))?;
+    let commands = doc
+        .get_mut("command")
+        .and_then(Item::as_array_of_tables_mut)
+        .ok_or_else(|| format!("el comando `{id}` no existe"))?;
+    let index = (commands.iter())
+        .position(|t| t.get("id").and_then(Item::as_str) == Some(id))
+        .ok_or_else(|| format!("el comando `{id}` no existe"))?;
+    commands.remove(index);
+    Ok(doc.to_string())
 }
 
 /// Reescribe el comando `id` con los campos del editor; el id no cambia (recientes y atajos).
@@ -931,6 +974,65 @@ mod tests {
             assert_eq!(std::fs::read_to_string(&path).unwrap(), VALID);
         }
         std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn duplicar_copia_el_comando_al_final_con_los_campos_del_editor_y_un_id_nuevo() {
+        let src = VALID.replace("keywords = [", "# sinónimos\nkeywords = [");
+        let mut d = Config::parse(&src).unwrap().command("fix").unwrap().draft();
+        d.title = "Corregir (copia)".into();
+        d.hotkey = None;
+        let (out, id) = duplicate_command(&src, "fix", &d).unwrap();
+        assert_eq!(id, "corregir-copia");
+        // El original y el resto del archivo no cambian; la copia va detrás del último.
+        assert!(out.starts_with(&src), "{out}");
+        let c = Config::parse(&out).unwrap();
+        let copy = c.command("corregir-copia").unwrap();
+        assert_eq!(copy.draft(), d);
+        assert_eq!(
+            copy.keywords,
+            ["ortografía"],
+            "lo que no edita el editor se copia"
+        );
+        assert!(
+            out.ends_with("# sinónimos\nkeywords = [\"ortografía\"]\nstrip_code_fence = true\n"),
+            "{out}"
+        );
+        let (_, id) = duplicate_command(&out, "fix", &d).unwrap();
+        assert_eq!(id, "corregir-copia-2");
+        assert!(duplicate_command(&src, "nada", &d).is_err());
+    }
+
+    #[test]
+    fn borrar_quita_solo_ese_comando_y_borrar_el_ultimo_deja_un_toml_valido() {
+        let out = delete_command(COMMENTED, "fix").unwrap();
+        assert_eq!(
+            out,
+            "# Mis atajos\n[launcher]\nhotkey = \"Alt+Space\"   # el de siempre\n\n[[command]]\nid = \"eco\"\ntitle = \"Eco\"\n"
+        );
+        let out = delete_command(&out, "eco").unwrap();
+        let c = Config::parse(&out).unwrap();
+        assert!(c.commands.is_empty());
+        assert_eq!(c.launcher.effective_hotkey(), "Alt+Space");
+        assert!(out.contains("# el de siempre"), "{out}");
+        assert!(delete_command(&out, "eco").is_err());
+    }
+
+    #[test]
+    fn un_ejemplo_borrado_no_vuelve_al_sembrar_otra_vez() {
+        let dir = std::env::temp_dir().join(format!("zapdos-reseed-{}", std::process::id()));
+        let path = dir.join("commands.toml");
+        seed(&path).unwrap();
+        let live = ConfigHandle::new(path.clone());
+        live.edit(|src| delete_command(src, "explicar")).unwrap();
+        seed(&path).unwrap(); // arrancar otra vez
+        let config = live
+            .reload()
+            .unwrap()
+            .unwrap_or_else(|| live.current().unwrap());
+        assert!(config.command("explicar").is_none());
+        assert_eq!(config.commands.len(), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     fn draft(title: &str, prompt: &str) -> Draft {
