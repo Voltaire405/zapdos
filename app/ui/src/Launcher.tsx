@@ -78,6 +78,7 @@ export function Launcher({
   const keyDownRef = useRef(keyDown);
   keyDownRef.current = keyDown;
   useEffect(() => {
+    if (!import.meta.env.DEV && import.meta.env.TAURI_ENV_DEBUG !== "true") return;
     const unlisten = listen<string>("debug://launcher-key", ({ payload }) => {
       const meta = payload.startsWith("Meta+");
       const key = meta ? payload.slice(5) : payload;

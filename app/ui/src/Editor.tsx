@@ -60,6 +60,7 @@ export function Editor({ id, from, onBack }: { id: string | null; from?: string;
   // el teclado y los campos, porque System Events no escribe en el panel.
   const keyDownRef = useRef<(e: KeyboardEvent) => void>(() => {});
   useEffect(() => {
+    if (!import.meta.env.DEV && import.meta.env.TAURI_ENV_DEBUG !== "true") return;
     const unlisten = [
       listen<string>("debug://editor-key", ({ payload }) => {
         const meta = payload.startsWith("Meta+");
