@@ -6,6 +6,7 @@ import { Dropdown } from "./Dropdown";
 import { Glyph } from "./Glyph";
 import { Pref } from "./Pref";
 import { Shortcuts } from "./Shortcuts";
+import logo from "./assets/logo.png";
 
 type Timings = { restore_delay_ms: number; connect_s: number; idle_s: number; chat_ttl_min: number };
 type Model = { id: string; name: string };
@@ -175,7 +176,7 @@ function Advanced({ view, timings, setTimings }: { view: View; timings: Timings;
 function About({ version }: { version: string }) {
   return (
     <div className="about">
-      <span className="app-icon" aria-hidden="true" />
+      <img src={logo} alt="" />
       <h1>Zapdos</h1>
       <p>Version {version}</p>
       <p className="muted">© Micromegasoft 2026. All Rights Reserved.</p>

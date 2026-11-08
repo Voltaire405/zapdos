@@ -337,9 +337,9 @@ pre {
   gap: 6px;
   text-align: center;
 }
-.about .app-icon {
-  width: 72px;
-  height: 72px;
+.about img {
+  width: 96px;
+  height: 96px;
   margin-bottom: 10px;
 }
 .about h1 {

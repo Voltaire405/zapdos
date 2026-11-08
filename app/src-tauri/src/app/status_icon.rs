@@ -8,7 +8,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::image::Image;
-use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{AboutMetadataBuilder, CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Listener, Manager};
 use tauri_plugin_autostart::ManagerExt;
@@ -17,6 +17,8 @@ use zapdos_core::config::Config;
 use zapdos_core::in_flight::InFlight;
 use zapdos_core::invocation::Action;
 
+/// Texto legal de «Acerca de» (el panel nativo y la pestaña de Ajustes, `Settings.tsx`).
+const COPYRIGHT: &str = "© Micromegasoft 2026. All Rights Reserved.";
 const ID: &str = "zapdos";
 
 /// Estado del icono; prioridad `attention > running > paused > idle`.
@@ -330,7 +332,17 @@ fn apply(app: &AppHandle, model: &Model) -> tauri::Result<()> {
                 *on,
                 None::<&str>,
             )?)?,
-            Kind::About => menu.append(&PredefinedMenuItem::about(app, Some(label), None)?)?,
+            Kind::About => {
+                // En inglés y con la empresa, como el de Raycast; la versión la pone el bundle.
+                let about = AboutMetadataBuilder::new()
+                    .name(Some("Zapdos"))
+                    .copyright(Some(COPYRIGHT))
+                    .icon(Some(Image::from_bytes(include_bytes!(
+                        "../../icons/128x128@2x.png"
+                    ))?))
+                    .build();
+                menu.append(&PredefinedMenuItem::about(app, Some(label), Some(about))?)?
+            }
             Kind::Separator => menu.append(&PredefinedMenuItem::separator(app)?)?,
         }
     }
