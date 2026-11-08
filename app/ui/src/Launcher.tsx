@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { initial, onKey, typed, type Row, type State } from "./keys";
+import { IMPORT_ROW, initial, onKey, typed, type Row, type State } from "./keys";
 
 /** Búsqueda de comandos. `onOpen` avisa a la raíz; `onLaunch` pasa a la vista de resultado. */
 export function Launcher({ onOpen, onLaunch }: { onOpen: () => void; onLaunch: (review: boolean) => void }) {
@@ -41,6 +41,9 @@ export function Launcher({ onOpen, onLaunch }: { onOpen: () => void; onLaunch: (
       invoke("close_launcher");
     } else if (fx?.type === "settings") {
       invoke("open_settings");
+    } else if (fx?.type === "import") {
+      // Rust cierra el launcher y abre el panel de abrir archivo; no hay vista de resultado.
+      invoke("launch", { id: IMPORT_ROW, argument: null });
     }
   };
 
@@ -69,9 +72,11 @@ export function Launcher({ onOpen, onLaunch }: { onOpen: () => void; onLaunch: (
             <span className="icon">{r.title.charAt(0).toUpperCase()}</span>
             <span className="title">{r.title}</span>
             {r.hotkey && <kbd>{r.hotkey}</kbd>}
-            <span className="meta">
-              {r.provider}/{r.model}
-            </span>
+            {r.model && (
+              <span className="meta">
+                {r.provider}/{r.model}
+              </span>
+            )}
           </li>
         ))}
       </ul>
