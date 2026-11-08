@@ -99,6 +99,9 @@ body {
 #root[data-bg="notas"] {
   --watermark: url("./assets/watermarks/notas.png");
 }
+#root[data-bg="portapapeles"] {
+  --watermark: url("./assets/watermarks/portapapeles.png");
+}
 #root::before {
   content: "";
   position: absolute;

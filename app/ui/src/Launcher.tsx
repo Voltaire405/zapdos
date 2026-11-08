@@ -4,12 +4,13 @@ import { listen } from "@tauri-apps/api/event";
 import comandos from "./assets/badges/comandos.png";
 import ajustes from "./assets/badges/ajustes.png";
 import notas from "./assets/badges/notas.png";
+import portapapeles from "./assets/badges/portapapeles.png";
 import { glyphsUrl } from "./Glyph";
 import { Popup } from "./Popup";
-import { CHAT_ROW, EXPORT_ROW, menuItems, menuTyped, IMPORT_ROW, NOTES_ROW, SETTINGS_ROW, SOURCE_LABEL, USES, hints, initial, onKey, opened, typed, type Row, type State } from "./keys";
+import { CHAT_ROW, CLIPBOARD_ROW, EXPORT_ROW, menuItems, menuTyped, IMPORT_ROW, NOTES_ROW, SETTINGS_ROW, SOURCE_LABEL, USES, hints, initial, onKey, opened, typed, type Row, type State } from "./keys";
 
 /** El badge de cada fila fija que tiene uno propio; el resto, el de comandos. */
-const BADGES: Record<string, string> = { [SETTINGS_ROW]: ajustes, [NOTES_ROW]: notas };
+const BADGES: Record<string, string> = { [SETTINGS_ROW]: ajustes, [NOTES_ROW]: notas, [CLIPBOARD_ROW]: portapapeles };
 
 /** Las variables del ::after del nombre: los iconos de todas sus entradas en una sola máscara. */
 const usesStyle = (uses: string[]) => {

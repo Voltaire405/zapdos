@@ -66,9 +66,10 @@ function Root() {
     setDraft((d) => ({ text, n: d.n + 1 }));
     setView("result");
   }, []);
-  // La marca de agua: el icono completo en el launcher, el badge de comandos en el resto.
+  // La marca de agua: el icono completo en el launcher, el del historial en su vista y el badge de
+  // comandos en el resto.
   useEffect(() => {
-    document.getElementById("root")!.dataset.bg = view === "launcher" ? "" : "comandos";
+    document.getElementById("root")!.dataset.bg = view === "launcher" ? "" : view === "clipboard" ? "portapapeles" : "comandos";
   }, [view]);
   return (
     <>
