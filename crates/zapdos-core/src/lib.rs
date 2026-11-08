@@ -1,5 +1,6 @@
 //! Núcleo de Zapdos: sin dependencias de SO ni de Tauri.
 
+pub mod clipboard;
 pub mod config;
 pub mod in_flight;
 pub mod invocation;
