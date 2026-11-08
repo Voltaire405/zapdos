@@ -14,11 +14,5 @@ Single-context: un `GLOSSARY.md` + `docs/adr/` en la raíz. See `docs/agents/dom
 
 ### Pruebas
 
-Cada nivel, en su momento; los e2e siempre bajo el candado `/usr/bin/lockf -k /private/tmp/zapdos-e2e.lock <script>` (comparten app, bundle id y teclado):
-
-- **Tras cada commit:** `cargo test`, `pnpm --dir app/ui test` y `pnpm --dir app/ui build`.
-- **Al cerrar un ticket:** una vez, `./scripts/e2e-fase2.sh <grupo…>` con los grupos que toca (lista en `TESTING.md` y en la cabecera del script).
-- **Antes de fusionar a la rama de integración:** una vez, la suite completa: `./scripts/e2e-fase2.sh` y `./scripts/e2e-icono.sh`.
-- **Al tocar la apertura del launcher o el panel:** además, `./scripts/e2e-latencia.sh`.
-
-Verde = el script sale con 0 y `target/<e2e>/resultado.md` no tiene ❌.
+- **En cada entrega, el suite liviano:** `cargo test`, `pnpm --dir app/ui test` y `pnpm --dir app/ui build`. Es toda la comprobación local; el usuario prueba la app y reporta lo que falle.
+- **Los e2e (`scripts/e2e-*.sh`, controlan el sistema), a discreción:** solo si la complejidad del cambio lo amerita, y acotados a lo que ese cambio agrega (un grupo o un caso, lista en `TESTING.md`). Son desechables: el caso escrito para comprobar el cambio puede borrarse después. Siempre bajo el candado `/usr/bin/lockf -k /private/tmp/zapdos-e2e.lock <script>` (comparten app, bundle id y teclado). Verde = el script sale con 0 y `target/<e2e>/resultado.md` no tiene ❌.
