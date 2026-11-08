@@ -189,6 +189,7 @@ Manual (sin script):
 
 - Revocar de verdad el permiso de Zapdos en Ajustes del Sistema con la app abierta: el icono pasa a `attention` en ≤ 5 s.
 - Pegar la key real con ⌘V en IA y guardarla: «Key válida».
+- ⌘, y ↓/Return sobre la fila «Ajustes» con el teclado real (el e2e usa `--launcher-key`).
 - Un retardo de restauración editado se nota en la siguiente Invocación.
 
 ## Fase 2 — grabador de atajos (ticket 14)

@@ -339,6 +339,11 @@ hk() { # nombre, destino:atajo, estado esperado
 }
 before=$(cat "$TOML")
 osa 'tell application "Finder" to activate' >/dev/null; sleep 0.5
+# Control: antes del cambio, ⌥Space abre el launcher (y lo cierra).
+n=$(lines); key 49 "option down"
+line=$(wait_log "$n" 'launcher visible_ms' 30)
+key 49 "option down"; wait_log "$n" 'ventana oculta' 30 >/dev/null
+row "⌥Space abre el launcher" "$([[ -n "$line" ]] && echo ✅ || echo ❌)" "${line:-$(tail -1 "$LOG")}"
 hk "Launcher → ⌃⌥J" launcher:Ctrl+Alt+J ok
 expected=$(printf '%s' "$before" | sed 's/^hotkey = "Alt+Space"$/hotkey = "Ctrl+Alt+J"/')
 [[ "$(cat "$TOML")" == "$expected" ]] && row "TOML: solo cambia el valor" "✅" "comentarios intactos" \
