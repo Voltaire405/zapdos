@@ -2,7 +2,9 @@ import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Icon } from "./Icon";
+import { Dropdown } from "./Dropdown";
+import { Glyph } from "./Glyph";
+import { Pref } from "./Pref";
 import { Shortcuts } from "./Shortcuts";
 
 type Timings = { restore_delay_ms: number; connect_s: number; idle_s: number; chat_ttl_min: number };
@@ -20,7 +22,57 @@ type View = {
   autostart: boolean;
 };
 
-const scrollTo = (section: string) => section && document.getElementById(section)?.scrollIntoView();
+/** Pestañas de la barra superior, al estilo de los Ajustes de Raycast (⌘1…⌘4). */
+const TABS = [
+  { id: "general", label: "General", icon: "settings" },
+  { id: "ia", label: "IA", icon: "sparkles" },
+  { id: "atajos", label: "Atajos", icon: "keyboard" },
+  { id: "avanzado", label: "Avanzado", icon: "sliders" },
+] as const;
+type Tab = (typeof TABS)[number]["id"];
+
+/** La pestaña de una sección de `open_settings` (Rust abre `permisos`, `ia`, `atajos`…). */
+function tabOf(section: string): Tab | null {
+  if (section === "permisos") return "general";
+  if (section === "comandos" || section === "tiempos") return "avanzado";
+  return TABS.find((t) => t.id === section)?.id ?? null;
+}
+
+function General({ view, reload }: { view: View; reload: () => void }) {
+  const [msg, setMsg] = useState("");
+  // Se aplican al instante; el estado mostrado es siempre el que devuelve Rust.
+  const setVisible = (visible: boolean) =>
+    invoke("set_menu_bar_visible", { visible }).then(() => (setMsg(""), reload()), (e) => setMsg(String(e)));
+  const setAutostart = (on: boolean) => invoke("set_autostart", { on }).then(reload);
+  return (
+    <>
+      <Pref label="Barra de menús" note={msg || "Con un aviso pendiente, el icono se muestra igualmente."}>
+        <label className="switch">
+          <input type="checkbox" role="switch" checked={view.visible} onChange={(e) => setVisible(e.target.checked)} />
+          Mostrar el icono
+        </label>
+      </Pref>
+      <Pref label="Inicio">
+        <label className="switch">
+          <input type="checkbox" role="switch" checked={view.autostart} onChange={(e) => setAutostart(e.target.checked)} />
+          Iniciar con la sesión
+        </label>
+      </Pref>
+      <Pref
+        label="Accesibilidad"
+        note={view.trusted ? undefined : "Zapdos la necesita para leer la selección y pegar el resultado. Actívala para «Zapdos» en Privacidad y seguridad → Accesibilidad."}
+      >
+        <span className={"badge" + (view.trusted ? " ok" : " warn")}>{view.trusted ? "Concedido" : "Pendiente"}</span>
+        {!view.trusted && (
+          <button className="primary" onClick={() => invoke("open_accessibility")}>
+            <Glyph name="external" />
+            Abrir Ajustes del Sistema
+          </button>
+        )}
+      </Pref>
+    </>
+  );
+}
 
 /** IA: la key de Anthropic (se comprueba al guardar) y el modelo predeterminado. */
 function Ai({ view, reload }: { view: View; reload: () => void }) {
@@ -38,134 +90,135 @@ function Ai({ view, reload }: { view: View; reload: () => void }) {
     invoke("save_default_model", { model }).then(() => (setMsg(""), reload()), (e) => setMsg(String(e)));
   return (
     <>
-      <div className="field">
-        <span className="name">Key de Anthropic</span>
+      <Pref label="Key de Anthropic" note={msg || `Se guarda en el llavero del sistema (service «zapdos», account «${view.account}»).`}>
         <span className={"badge" + (view.has_key ? " ok" : "")}>{view.has_key ? "Guardada" : "Sin key"}</span>
-      </div>
-      <div className="row">
+        {view.has_key && (
+          <button className="danger" onClick={remove}>
+            <Glyph name="trash" />
+            Borrar
+          </button>
+        )}
+      </Pref>
+      <Pref label={view.has_key ? "Reemplazar key" : "Nueva key"}>
         <input
+          className="grow"
           type="password"
           autoComplete="off"
-          placeholder={view.has_key ? "Pega una key nueva para reemplazarla" : "Pega tu key (sk-ant-…)"}
+          aria-label={view.has_key ? "Reemplazar key" : "Nueva key"}
+          placeholder={view.has_key ? "Pega una key nueva" : "Pega tu key (sk-ant-…)"}
           value={key}
           onChange={(e) => setKey(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && key.trim() && save()}
         />
-        <button className="primary" disabled={!key.trim()} onClick={save}><Icon name="save" />Guardar</button>
-        {view.has_key && <button className="danger" onClick={remove}><Icon name="trash" />Borrar</button>}
-      </div>
-      {msg && <p className="meta">{msg}</p>}
-      <label className="field">
-        <span className="name">Modelo predeterminado</span>
-        <select value={view.default_model} onChange={(e) => setModel(e.target.value)}>
-          {view.models.map((m) => (
-            <option key={m.id} value={m.id}>{m.name}</option>
-          ))}
-        </select>
-      </label>
-      <p className="meta">La key se guarda en el llavero del sistema (service «zapdos», account «{view.account}»).</p>
+        <button className="primary" disabled={!key.trim()} onClick={save}>
+          <Glyph name="check" />
+          Guardar
+        </button>
+      </Pref>
+      <Pref label="Modelo predeterminado" note="Lo usan el chat y los comandos que no eligen uno.">
+        <div className="grow">
+          <Dropdown
+            label="Modelo predeterminado"
+            options={view.models.map((m) => ({ value: m.id, label: m.name, icon: "cube" }))}
+            value={view.default_model}
+            onChange={setModel}
+          />
+        </div>
+      </Pref>
     </>
   );
 }
 
-/** Ventana de Ajustes (`index.html#settings:<sección>`). */
+function Advanced({ view, timings, setTimings }: { view: View; timings: Timings; setTimings: (t: Timings) => void }) {
+  const [saved, setSaved] = useState("");
+  const save = () =>
+    invoke<Timings>("save_settings", { settings: timings }).then((s) => (setTimings(s), setSaved("Guardado: se aplica a la siguiente invocación")));
+  const timing = (k: keyof Timings, label: string, unit: string, min: number, max: number) => (
+    <Pref label={label}>
+      <input
+        type="number"
+        aria-label={label}
+        min={min}
+        max={max}
+        value={timings[k]}
+        onChange={(e) => (setSaved(""), setTimings({ ...timings, [k]: Number(e.target.value) }))}
+      />
+      <span className="unit">{unit}</span>
+    </Pref>
+  );
+  return (
+    <>
+      <Pref label="commands.toml" note={<span className="path">{view.config_path}</span>}>
+        <button onClick={() => invoke("open_config")}>
+          <Glyph name="edit" />
+          Abrir en editor
+        </button>
+      </Pref>
+      <div className="pref-divider" />
+      {timing("restore_delay_ms", "Restaurar el clipboard tras pegar", "ms", 0, 5000)}
+      {timing("connect_s", "Timeout de conexión", "s", 1, 120)}
+      {timing("idle_s", "Timeout de inactividad", "s", 1, 600)}
+      {timing("chat_ttl_min", "Limpiar el chat tras", "min", 1, 1440)}
+      <Pref label="" note={saved}>
+        <button className="primary" onClick={save}>
+          <Glyph name="check" />
+          Guardar tiempos
+        </button>
+      </Pref>
+    </>
+  );
+}
+
+/** Ventana de Ajustes (`index.html#settings:<sección>`): una pestaña a la vez. */
 export function Settings() {
   const [view, setView] = useState<View>();
-  const [t, setT] = useState<Timings>();
-  const [saved, setSaved] = useState("");
-  const [generalMsg, setGeneralMsg] = useState("");
+  const [timings, setTimings] = useState<Timings>();
+  const [tab, setTab] = useState<Tab>(() => tabOf(location.hash.split(":")[1] ?? "") ?? "general");
   const reload = useCallback(() => {
-    invoke<View>("settings_state").then((v) => (setView(v), setT(v.settings)));
+    invoke<View>("settings_state").then((v) => (setView(v), setTimings(v.settings)));
   }, []);
   useEffect(() => {
     reload();
-    const first = location.hash.split(":")[1] ?? "";
-    setTimeout(() => scrollTo(first), 100);
-    const unlisten = listen<string>("settings://open", (e) => (reload(), scrollTo(e.payload)));
-    // Sin semáforo: Esc o ⌘W cierran. El grabador de atajos se queda sus teclas (preventDefault).
+    const unlisten = listen<string>("settings://open", (e) => {
+      reload();
+      const t = tabOf(e.payload);
+      if (t) setTab(t);
+    });
+    // Esc o ⌘W cierran; ⌘1…⌘4 cambian de pestaña. El grabador de atajos y los desplegables se
+    // quedan sus teclas (preventDefault).
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       const plain = !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;
-      if (!e.defaultPrevented && ((e.key === "Escape" && plain) || (e.key === "w" && e.metaKey))) {
+      const n = Number(e.key);
+      if ((e.key === "Escape" && plain) || (e.key === "w" && e.metaKey)) {
         e.preventDefault();
         getCurrentWindow().close();
+      } else if (e.metaKey && n >= 1 && n <= TABS.length) {
+        e.preventDefault();
+        setTab(TABS[n - 1].id);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => (window.removeEventListener("keydown", onKey), void unlisten.then((f) => f()));
   }, [reload]);
-  if (!view || !t) return null;
-  const num = (k: keyof Timings) => (e: React.ChangeEvent<HTMLInputElement>) => setT({ ...t, [k]: Number(e.target.value) });
-  const saveTimings = () =>
-    invoke<Timings>("save_settings", { settings: t }).then((s) => (setT(s), setSaved("Guardado: se aplica a la siguiente invocación")));
-
-  // Se aplican al instante; el estado mostrado es siempre el que devuelve Rust.
-  const setVisible = (visible: boolean) =>
-    invoke("set_menu_bar_visible", { visible }).then(() => (setGeneralMsg(""), reload()), (e) => setGeneralMsg(String(e)));
-  const setAutostart = (on: boolean) => invoke("set_autostart", { on }).then(reload);
-
-  const timing = (k: keyof Timings, name: string, unit: string, min: number, max: number) => (
-    <label className="field">
-      <span className="name">{name}</span>
-      <span className="unit">
-        <input type="number" min={min} max={max} value={t[k]} onChange={num(k)} />
-        <span className="u">{unit}</span>
-      </span>
-    </label>
-  );
+  if (!view || !timings) return null;
 
   return (
     <div className="settings">
-      {/* Sin barra de título visible: esta franja arrastra la ventana. */}
-      <div className="titlebar" data-tauri-drag-region />
-      <h1>Ajustes</h1>
-      <section id="general">
-        <h2>General</h2>
-        <label className="field">
-          <span className="name">Mostrar en la barra de menús</span>
-          <input type="checkbox" role="switch" checked={view.visible} onChange={(e) => setVisible(e.target.checked)} />
-        </label>
-        <p className="meta">Con un aviso pendiente, el icono se muestra igualmente.</p>
-        <label className="field">
-          <span className="name">Iniciar con la sesión</span>
-          <input type="checkbox" role="switch" checked={view.autostart} onChange={(e) => setAutostart(e.target.checked)} />
-        </label>
-        {generalMsg && <p className="meta">{generalMsg}</p>}
-      </section>
-      <section id="permisos">
-        <h2>
-          Permiso de Accesibilidad
-          <span className={"badge" + (view.trusted ? " ok" : " warn")}>{view.trusted ? "Concedido" : "Pendiente"}</span>
-        </h2>
-        {!view.trusted && (
-          <>
-            <p>Zapdos necesita Accesibilidad para leer la selección y pegar el resultado. Actívalo para «Zapdos» en Privacidad y seguridad → Accesibilidad.</p>
-            <button className="primary" onClick={() => invoke("open_accessibility")}><Icon name="external" />Abrir Ajustes del Sistema</button>
-          </>
-        )}
-      </section>
-      <section id="ia">
-        <h2>IA</h2>
-        <Ai view={view} reload={reload} />
-      </section>
-      <section id="atajos">
-        <h2>Atajos</h2>
-        <Shortcuts />
-      </section>
-      <section id="comandos">
-        <h2>commands.toml</h2>
-        <p className="meta path">{view.config_path}</p>
-        <button onClick={() => invoke("open_config")}><Icon name="edit" />Abrir en editor</button>
-      </section>
-      <section id="tiempos">
-        <h2>Tiempos</h2>
-        {timing("restore_delay_ms", "Restaurar el clipboard tras pegar", "ms", 0, 5000)}
-        {timing("connect_s", "Timeout de conexión", "s", 1, 120)}
-        {timing("idle_s", "Timeout de inactividad del stream", "s", 1, 600)}
-        {timing("chat_ttl_min", "Limpiar el chat tras", "min", 1, 1440)}
-        <div className="row end">
-          <span className="meta">{saved}</span>
-          <button className="primary" onClick={saveTimings}><Icon name="save" />Guardar</button>
-        </div>
+      {/* Sin barra de título visible: la barra de pestañas arrastra la ventana. */}
+      <nav className="tabs" role="tablist" data-tauri-drag-region>
+        {TABS.map((t, i) => (
+          <button key={t.id} role="tab" aria-selected={t.id === tab} title={`${t.label} ⌘${i + 1}`} onClick={() => setTab(t.id)}>
+            <Glyph name={t.icon} />
+            {t.label}
+          </button>
+        ))}
+      </nav>
+      <section className="prefs" role="tabpanel" aria-label={TABS.find((t) => t.id === tab)?.label}>
+        {tab === "general" && <General view={view} reload={reload} />}
+        {tab === "ia" && <Ai view={view} reload={reload} />}
+        {tab === "atajos" && <Shortcuts />}
+        {tab === "avanzado" && <Advanced view={view} timings={timings} setTimings={setTimings} />}
       </section>
     </div>
   );
