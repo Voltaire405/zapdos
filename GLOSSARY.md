@@ -114,6 +114,10 @@ _Avoid_: bloc de notas, scratchpad, Raycast Notes
 Un archivo markdown de la carpeta `notes/` junto a `commands.toml`, con id estable; su título es su primera línea. Se puede fijar; borrarla la lleva a «Notas borradas», de donde se restaura durante 30 días.
 _Avoid_: documento, apunte, memo
 
+**Historial del portapapeles**:
+Las copias del usuario de los últimos 7 días (500 como máximo; las fijadas no caducan): texto, enlaces, correos, imágenes y archivos, cada una con todos sus tipos para volver a pegarla tal cual. Vive en la carpeta `clipboard/` junto a `commands.toml`, sin cifrar. No guarda lo que una app marca como secreto o temporal (nspasteboard.org) ni las escrituras de Zapdos (copia simulada, restauración, pegado). Es una vista del launcher (su fila o el atajo opcional `[clipboard] hotkey`): Enter pega en el **Destino** y lo pegado se queda en el clipboard, ⌘↵ copia, ⇧↵ pega como texto plano y ⌘K abre sus acciones (Quick Look, Mostrar en Finder, Fijar, Eliminar).
+_Avoid_: clipboard history, portapapeles (a secas), historial de copias
+
 **Icono de estado**:
 La presencia permanente de Zapdos en la barra de menús o el área de notificación, con su menú y su estado (`idle`, `running`, `paused`, `attention`).
 _Avoid_: tray, bandeja, status item

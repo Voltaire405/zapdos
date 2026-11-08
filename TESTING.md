@@ -20,6 +20,18 @@ Para ver un cambio sin teclado, con la instancia de desarrollo en marcha: `targe
 
 El permiso de Accesibilidad y la key del llavero valen para la instancia de desarrollo; el llavero vuelve a preguntar tras cada recompilación de Rust, no al recargar la UI.
 
+## Historial del portapapeles
+
+`cargo test -p zapdos-core clipboard` cubre la clasificación (texto, enlace, correo, imagen, archivo), lo que se salta (tipos secretos o temporales), la deduplicación, la caducidad (7 días, 500, salvo fijadas) y el formato en disco; `pnpm --dir app/ui test` (`clipboardState.test.ts`), el filtro, las secciones, la información y que cada atajo anunciado tenga su acción.
+
+En la app (instancia de desarrollo; usa la carpeta `clipboard/` real, así que guarda antes tu clipboard con `pbpaste`), con `--launcher-key` (que llega a la vista visible):
+
+1. `printf 'hola' | pbcopy`: el log dice `portapapeles entrada=… tipo=Text`, sin el texto.
+2. `--icono=launcher`, `ArrowDown` hasta `zapdos:portapapeles` (orden en `launcher filas=`) y `Enter`: la vista del historial.
+3. Con TextEdit como destino, `Enter` pega la entrada y queda en el clipboard sin entrada nueva; `Meta+Enter` solo copia; `Shift+Enter` pega el texto plano y sube la misma entrada; `Meta+y` abre Quick Look (`pgrep qlmanage`); `Meta+.` fija; `Control+Shift+X` + `Enter` borra todo menos las fijadas.
+
+Manual: copiar en 1Password (no debe aparecer), copiar archivos en Finder (tipo Archivo con su ruta), una imagen TIFF (Vista previa) y la imagen en el bundle (`capturas.sh`), porque `tauri dev` no aplica el `img-src … blob:` del CSP.
+
 ## Fase 0 — gate del spike en macOS (ticket 05)
 
 Requisitos: la firma «Zapdos Dev» (`./scripts/setup-firma-macos.sh`), el permiso de Accesibilidad concedido al spike y, para la terminal que ejecuta el script, el permiso de Accesibilidad y de Automatización (System Events, TextEdit, Script Editor, Chrome, VS Code).
