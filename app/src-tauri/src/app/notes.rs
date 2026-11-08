@@ -17,11 +17,18 @@ const WINDOW: &str = "notes";
 static FILES: Mutex<()> = Mutex::new(());
 
 fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
 }
 
-fn with_store<T>(app: &AppHandle, f: impl FnOnce(&Store) -> std::io::Result<T>) -> Result<T, String> {
-    let dir = config_path(app).ok_or("No se encontró la carpeta de configuración")?.with_file_name("notes");
+fn with_store<T>(
+    app: &AppHandle,
+    f: impl FnOnce(&Store) -> std::io::Result<T>,
+) -> Result<T, String> {
+    let dir = config_path(app)
+        .ok_or("No se encontró la carpeta de configuración")?
+        .with_file_name("notes");
     let _lock = FILES.lock().unwrap_or_else(|e| e.into_inner());
     f(&Store::new(dir)).map_err(|e| {
         eprintln!("zapdos: notas: {e}");
@@ -39,7 +46,11 @@ pub struct Opened {
 
 impl Opened {
     fn new(s: &Store, id: String, text: String) -> Opened {
-        Opened { pinned: s.is_pinned(&id), id, text }
+        Opened {
+            pinned: s.is_pinned(&id),
+            id,
+            text,
+        }
     }
 }
 
@@ -47,7 +58,10 @@ impl Opened {
 #[tauri::command]
 pub async fn notes_open(app: AppHandle, id: Option<String>) -> Result<Opened, String> {
     with_store(&app, |s| {
-        let id = match id.or_else(|| s.current()).or_else(|| s.list().first().map(|n| n.id.clone())) {
+        let id = match id
+            .or_else(|| s.current())
+            .or_else(|| s.list().first().map(|n| n.id.clone()))
+        {
             Some(id) => id,
             None => s.create(now())?,
         };
@@ -99,13 +113,18 @@ pub async fn notes_delete_all(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn notes_restore(app: AppHandle, id: String) -> Result<Opened, String> {
-    with_store(&app, |s| Ok(Opened::new(s, id.clone(), s.restore(&id, now())?)))
+    with_store(&app, |s| {
+        Ok(Opened::new(s, id.clone(), s.restore(&id, now())?))
+    })
 }
 
 /// Copiar como… y el botón de copiar de un bloque de código: copia normal, sin marca transitoria.
 #[tauri::command]
 pub fn notes_copy(text: String) -> Result<(), String> {
-    MacOs.copy_text(&text).then_some(()).ok_or_else(|| "No se pudo copiar".into())
+    MacOs
+        .copy_text(&text)
+        .then_some(())
+        .ok_or_else(|| "No se pudo copiar".into())
 }
 
 /// ⌘, en Notes: Ajustes en la pestaña de atajos (ahí está el de Notes).

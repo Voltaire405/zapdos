@@ -61,9 +61,7 @@ pub fn fixed_row_matches(title: &str, query: &str) -> bool {
 /// La franja del launcher: qué leerá el comando al ejecutarlo («Usa: selección»); vacía
 /// si solo usa el argumento o nada.
 pub fn uses(command: &Command) -> String {
-    let read: Vec<String> = (command.markers().iter())
-        .filter_map(label)
-        .collect();
+    let read: Vec<String> = (command.markers().iter()).filter_map(label).collect();
     match read.is_empty() {
         true => String::new(),
         false => format!("Usa: {}", read.join(", ")),
@@ -75,7 +73,12 @@ fn label(m: &Marker) -> Option<String> {
     match m {
         Marker::Selection => Some("selección".into()),
         Marker::Clipboard => Some("clipboard".into()),
-        Marker::Either(alts) => Some(alts.iter().filter_map(label).collect::<Vec<_>>().join(" o ")),
+        Marker::Either(alts) => Some(
+            alts.iter()
+                .filter_map(label)
+                .collect::<Vec<_>>()
+                .join(" o "),
+        ),
         Marker::Argument(_) => None,
     }
 }

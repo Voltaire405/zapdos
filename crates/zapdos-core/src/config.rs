@@ -137,7 +137,8 @@ impl Marker {
             && let Some((a, b)) = inner.split_once('|')
         {
             let source = |s: &str| {
-                Marker::parse(s.trim()).filter(|m| matches!(m, Marker::Selection | Marker::Clipboard))
+                Marker::parse(s.trim())
+                    .filter(|m| matches!(m, Marker::Selection | Marker::Clipboard))
             };
             let (a, b) = (source(a)?, source(b)?);
             return (a != b).then(|| Marker::Either(vec![a, b]));
@@ -402,7 +403,9 @@ impl Config {
             }
         }
         // El atajo predeterminado nunca invalida una configuración: si ya es de otro, no hay.
-        let taken = hotkeys.iter().any(|(_, h)| same_hotkey(h, DEFAULT_NOTES_HOTKEY));
+        let taken = hotkeys
+            .iter()
+            .any(|(_, h)| same_hotkey(h, DEFAULT_NOTES_HOTKEY));
         if config.notes.hotkey.is_none() && !taken {
             config.notes.hotkey = Some(DEFAULT_NOTES_HOTKEY.to_string());
         }
@@ -1011,10 +1014,19 @@ mod tests {
         let c = prompt("{clipboard | selection}");
         assert_eq!(c.commands[0].sources(), ["clipboard", "selection"]);
         // Repetida, vacía o con una fuente ajena: queda literal y sin radios.
-        for bad in ["{selection|selection}", "{selection|}", "{selection|argument}"] {
+        for bad in [
+            "{selection|selection}",
+            "{selection|}",
+            "{selection|argument}",
+        ] {
             let c = prompt(bad);
             assert!(c.commands[0].sources().is_empty(), "{bad}");
-            assert!(c.commands[0].markers().iter().all(|m| !matches!(m, Marker::Either(_))));
+            assert!(
+                c.commands[0]
+                    .markers()
+                    .iter()
+                    .all(|m| !matches!(m, Marker::Either(_)))
+            );
         }
     }
 
@@ -1390,7 +1402,12 @@ title = "Eco"
             set_hotkey(both, HotkeyOwner::Launcher, "Ctrl+Alt+K").unwrap(),
             "[launcher]\nhotkey = \"Alt+Space\"\nhotkey_macos = \"Ctrl+Alt+K\"\n"
         );
-        let none = set_hotkey("[tray]\nvisible = true\n", HotkeyOwner::Launcher, "Ctrl+Alt+K").unwrap();
+        let none = set_hotkey(
+            "[tray]\nvisible = true\n",
+            HotkeyOwner::Launcher,
+            "Ctrl+Alt+K",
+        )
+        .unwrap();
         assert!(
             none.contains("[launcher]\nhotkey = \"Ctrl+Alt+K\""),
             "{none}"
@@ -1688,24 +1705,53 @@ prompt = "{clipboard}"
 
     #[test]
     fn notes_usa_alt_cmd_n_salvo_que_otro_atajo_ya_lo_tenga() {
-        let cmd = |h: &str| format!("[[command]]\nid = \"c\"\ntitle = \"C\"\nprompt = \"{{selection}}\"\nhotkey = \"{h}\"\n");
-        assert_eq!(Config::parse("").unwrap().notes.hotkey.as_deref(), Some(DEFAULT_NOTES_HOTKEY));
+        let cmd = |h: &str| {
+            format!(
+                "[[command]]\nid = \"c\"\ntitle = \"C\"\nprompt = \"{{selection}}\"\nhotkey = \"{h}\"\n"
+            )
+        };
+        assert_eq!(
+            Config::parse("").unwrap().notes.hotkey.as_deref(),
+            Some(DEFAULT_NOTES_HOTKEY)
+        );
         // Un comando que ya lo usaba sigue siendo válido: Notes se queda sin atajo.
-        assert_eq!(Config::parse(&cmd("Option+Command+N")).unwrap().notes.hotkey, None);
+        assert_eq!(
+            Config::parse(&cmd("Option+Command+N"))
+                .unwrap()
+                .notes
+                .hotkey,
+            None
+        );
         let own = Config::parse("[notes]\nhotkey = \"Ctrl+Alt+N\"\n").unwrap();
         assert_eq!(own.notes.hotkey.as_deref(), Some("Ctrl+Alt+N"));
         // Uno explícito sí choca, como el del launcher.
         let clash = format!("[notes]\nhotkey = \"Ctrl+Alt+N\"\n{}", cmd("Ctrl+Alt+N"));
-        assert!(Config::parse(&clash).unwrap_err().message.contains("Zapdos Notes"));
+        assert!(
+            Config::parse(&clash)
+                .unwrap_err()
+                .message
+                .contains("Zapdos Notes")
+        );
         assert!(Config::parse("[notes]\nhotkey = \"Alt+Space\"\n").is_err());
     }
 
     #[test]
     fn el_atajo_de_notes_crea_o_cambia_su_seccion() {
-        let out = set_hotkey("# mío\n[launcher]\nhotkey = \"Alt+Space\"\n", HotkeyOwner::Notes, "Ctrl+Alt+N").unwrap();
+        let out = set_hotkey(
+            "# mío\n[launcher]\nhotkey = \"Alt+Space\"\n",
+            HotkeyOwner::Notes,
+            "Ctrl+Alt+N",
+        )
+        .unwrap();
         assert!(out.starts_with("# mío\n[launcher]"));
-        assert_eq!(Config::parse(&out).unwrap().notes.hotkey.as_deref(), Some("Ctrl+Alt+N"));
+        assert_eq!(
+            Config::parse(&out).unwrap().notes.hotkey.as_deref(),
+            Some("Ctrl+Alt+N")
+        );
         let again = set_hotkey(&out, HotkeyOwner::Notes, "Ctrl+Alt+M").unwrap();
-        assert_eq!(Config::parse(&again).unwrap().notes.hotkey.as_deref(), Some("Ctrl+Alt+M"));
+        assert_eq!(
+            Config::parse(&again).unwrap().notes.hotkey.as_deref(),
+            Some("Ctrl+Alt+M")
+        );
     }
 }

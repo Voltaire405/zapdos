@@ -58,7 +58,8 @@ pub fn title(text: &str) -> String {
 /// Un id llega del WebView: solo dígitos, letras y guiones, para que nunca salga de la carpeta.
 fn valid(id: &str) -> io::Result<&str> {
     let ok = !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
-    ok.then_some(id).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "id de nota no válido"))
+    ok.then_some(id)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "id de nota no válido"))
 }
 
 /// Escribe en un archivo temporal y lo renombra: un corte a mitad nunca deja la nota truncada.
@@ -83,7 +84,10 @@ impl Store {
     }
 
     fn trashed(&self, id: &str) -> io::Result<PathBuf> {
-        Ok(self.dir.join(TRASH).join(self.path(id)?.file_name().expect("nombre de nota")))
+        Ok(self
+            .dir
+            .join(TRASH)
+            .join(self.path(id)?.file_name().expect("nombre de nota")))
     }
 
     /// Un `notes.json` ilegible se copia a `notes.json.corrupto` antes de que la próxima escritura
@@ -118,8 +122,13 @@ impl Store {
         let Ok(entries) = std::fs::read_dir(dir) else {
             return vec![];
         };
-        let id = |e: std::fs::DirEntry| Some(e.file_name().to_str()?.strip_suffix(".md")?.to_string());
-        entries.flatten().filter_map(id).filter(|id| valid(id).is_ok()).collect()
+        let id =
+            |e: std::fs::DirEntry| Some(e.file_name().to_str()?.strip_suffix(".md")?.to_string());
+        entries
+            .flatten()
+            .filter_map(id)
+            .filter(|id| valid(id).is_ok())
+            .collect()
     }
 
     /// Los `.md` de `dir` con su texto.
@@ -147,7 +156,10 @@ impl Store {
         let mut out: Vec<Summary> = Self::scan(&self.dir)
             .into_iter()
             .map(|(id, text)| {
-                let (pinned, opened) = index.notes.get(&id).map_or((false, 0), |m| (m.pinned, m.opened));
+                let (pinned, opened) = index
+                    .notes
+                    .get(&id)
+                    .map_or((false, 0), |m| (m.pinned, m.opened));
                 Self::summary(id, &text, pinned, opened)
             })
             .collect();
@@ -213,7 +225,10 @@ impl Store {
     pub fn save(&self, id: &str, text: &str) -> io::Result<()> {
         let path = self.path(id)?;
         if !path.exists() {
-            return Err(io::Error::new(io::ErrorKind::NotFound, "la nota ya no existe"));
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "la nota ya no existe",
+            ));
         }
         write_atomic(&path, text.as_bytes())
     }
@@ -262,7 +277,10 @@ impl Store {
     pub fn restore(&self, id: &str, now: u64) -> io::Result<String> {
         let path = self.path(id)?;
         if path.exists() {
-            return Err(io::Error::new(io::ErrorKind::AlreadyExists, "ya existe una nota con ese id"));
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "ya existe una nota con ese id",
+            ));
         }
         std::fs::rename(self.trashed(id)?, path)?;
         self.edit_index(|i| i.notes.entry(id.into()).or_default().deleted = None)?;
@@ -282,7 +300,10 @@ mod tests {
 
     #[test]
     fn el_titulo_es_la_primera_linea_con_texto_sin_almohadillas() {
-        assert_eq!(title("\n\n## Glosario de negocio\ntexto"), "Glosario de negocio");
+        assert_eq!(
+            title("\n\n## Glosario de negocio\ntexto"),
+            "Glosario de negocio"
+        );
         assert_eq!(title("  \n#\n"), UNTITLED);
         assert_eq!(title(""), UNTITLED);
         assert_eq!(title("```rust\nfn x() {}"), "```rust");
@@ -293,12 +314,18 @@ mod tests {
         let s = store("crear");
         let id = s.create(1_000).unwrap();
         s.save(&id, "# Hola\n\n- [ ] tarea").unwrap();
-        assert_eq!(std::fs::read_to_string(s.dir.join(format!("{id}.md"))).unwrap(), "# Hola\n\n- [ ] tarea");
+        assert_eq!(
+            std::fs::read_to_string(s.dir.join(format!("{id}.md"))).unwrap(),
+            "# Hola\n\n- [ ] tarea"
+        );
         assert_eq!(s.open(&id, 2_000).unwrap(), "# Hola\n\n- [ ] tarea");
         assert_eq!(s.current(), Some(id.clone()));
         let list = s.list();
         assert_eq!(list.len(), 1);
-        assert_eq!((list[0].title.as_str(), list[0].chars, list[0].at), ("Hola", 19, 2_000));
+        assert_eq!(
+            (list[0].title.as_str(), list[0].chars, list[0].at),
+            ("Hola", 19, 2_000)
+        );
     }
 
     #[test]
@@ -329,7 +356,10 @@ mod tests {
         s.delete(&id, 10).unwrap();
         assert!(s.list().is_empty());
         assert_eq!(s.current(), None);
-        assert!(s.save(&id, "pisado").is_err(), "una borrada no se sobrescribe");
+        assert!(
+            s.save(&id, "pisado").is_err(),
+            "una borrada no se sobrescribe"
+        );
         let trash = s.trash(20).unwrap();
         assert_eq!((trash[0].id.as_str(), trash[0].at), (id.as_str(), 10));
         assert_eq!(s.restore(&id, 30).unwrap(), "importante");
@@ -355,7 +385,11 @@ mod tests {
         let now = 100 * TRASH_DAYS * DAY_MS;
         let trash = s.trash(now).unwrap();
         assert_eq!((trash[0].id.as_str(), trash[0].at), ("42", now));
-        assert_eq!(s.trash(now + DAY_MS).unwrap().len(), 1, "la fecha quedó guardada");
+        assert_eq!(
+            s.trash(now + DAY_MS).unwrap().len(),
+            1,
+            "la fecha quedó guardada"
+        );
     }
 
     #[test]
@@ -364,7 +398,10 @@ mod tests {
         let id = s.create(1).unwrap();
         std::fs::write(s.dir.join(INDEX), "{roto").unwrap();
         s.set_pinned(&id, true).unwrap();
-        assert_eq!(std::fs::read_to_string(s.dir.join("notes.json.corrupto")).unwrap(), "{roto");
+        assert_eq!(
+            std::fs::read_to_string(s.dir.join("notes.json.corrupto")).unwrap(),
+            "{roto"
+        );
         assert!(s.list()[0].pinned);
     }
 

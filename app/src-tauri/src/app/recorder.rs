@@ -72,7 +72,11 @@ fn entries(config: &Config) -> Vec<Entry> {
         "Launcher".into(),
         Some(config.launcher.effective_hotkey().to_string()),
     );
-    let notes = Entry::new(NOTES.into(), "Zapdos Notes".into(), config.notes.hotkey.clone());
+    let notes = Entry::new(
+        NOTES.into(),
+        "Zapdos Notes".into(),
+        config.notes.hotkey.clone(),
+    );
     let commands = config
         .commands
         .iter()

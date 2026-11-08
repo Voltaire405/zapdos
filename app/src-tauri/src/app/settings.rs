@@ -7,9 +7,7 @@ use super::{config_path, current_config, edit_config, hide};
 use serde::Serialize;
 use std::sync::Mutex;
 use std::time::Duration;
-use tauri::{
-    AppHandle, Emitter, Manager, WebviewWindow, WindowEvent,
-};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow, WindowEvent};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_opener::OpenerExt;
 use zapdos_core::config::{set_default_model, set_status_icon_visible};

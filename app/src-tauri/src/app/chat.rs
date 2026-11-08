@@ -106,7 +106,10 @@ impl Chat {
             .map(|(i, m)| Msg {
                 role: m.role.as_str(),
                 text: m.content.clone(),
-                label: self.label.clone().filter(|_| i == 0 && m.role == Role::User),
+                label: self
+                    .label
+                    .clone()
+                    .filter(|_| i == 0 && m.role == Role::User),
             })
             .collect();
         State {
@@ -118,7 +121,12 @@ impl Chat {
             model_id: self.model(app).id.into(),
             effort: self.effort.clone(),
             models: (models::MODELS.iter())
-                .map(|m| ModelOpt { id: m.id, name: m.name, provider: m.provider, efforts: m.efforts })
+                .map(|m| ModelOpt {
+                    id: m.id,
+                    name: m.name,
+                    provider: m.provider,
+                    efforts: m.efforts,
+                })
                 .collect(),
             messages,
             partial: self.partial.clone(),
@@ -161,7 +169,11 @@ pub fn start(app: &AppHandle, command: &Command) {
 /// Un comando cuyo marcador quedó vacío: nada que contestar, solo el aviso.
 pub fn start_failed(app: &AppHandle, title: &str, message: &str) {
     with(app, |c| {
-        *c = Chat { title: title.into(), last: Some(Instant::now()), ..Chat::default() }
+        *c = Chat {
+            title: title.into(),
+            last: Some(Instant::now()),
+            ..Chat::default()
+        }
     });
     error(app, message);
 }
@@ -176,7 +188,11 @@ pub fn set_messages(app: &AppHandle, messages: &[Message]) {
         c.last = Some(Instant::now());
         // «Nuevo chat» conserva el modelo y el esfuerzo elegidos.
         if messages.is_empty() {
-            *c = Chat { model: c.model.clone(), effort: c.effort.clone(), ..Chat::default() };
+            *c = Chat {
+                model: c.model.clone(),
+                effort: c.effort.clone(),
+                ..Chat::default()
+            };
         }
     });
     emit(app);
@@ -192,7 +208,10 @@ pub fn push_delta(app: &AppHandle, delta: &str) {
 
 /// El turno terminó sin respuesta: `Esc` descarta, `Enter` abre Ajustes si falta la key.
 pub fn error(app: &AppHandle, message: &str) {
-    let failure = Failure { message: message.into(), no_key: message == NO_KEY };
+    let failure = Failure {
+        message: message.into(),
+        no_key: message == NO_KEY,
+    };
     with(app, |c| {
         c.streaming = false;
         c.partial.clear();

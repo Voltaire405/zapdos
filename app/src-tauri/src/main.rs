@@ -221,7 +221,12 @@ mod app {
                         .filter_map(|a| a.strip_prefix("--arg=")?.split_once('='))
                         .map(|(k, v)| (k.to_string(), v.to_string()))
                         .collect();
-                    launcher::launch(app.state(), id.to_string(), arguments, flag("--source=").map(String::from))
+                    launcher::launch(
+                        app.state(),
+                        id.to_string(),
+                        arguments,
+                        flag("--source=").map(String::from),
+                    )
                 }
             }
         } else {
@@ -380,7 +385,9 @@ mod app {
         for (i, command) in config.commands.iter().enumerate() {
             if let Some(hotkey) = &command.hotkey {
                 let config = config.clone();
-                bind(app, hotkey, command.id.get_ref(), move |app| start(app, config.clone(), i));
+                bind(app, hotkey, command.id.get_ref(), move |app| {
+                    start(app, config.clone(), i)
+                });
             }
         }
         recorder::audit(app, &config);
@@ -504,7 +511,13 @@ mod app {
         let llm = llm_for(app, command.registry_model().provider)
             .inspect_err(|e| eprintln!("zapdos: {e}"))?;
         chat::start(app, command);
-        let mut ui = WindowUi::new(app, window, &command.title, ticket.streaming, ticket.actions);
+        let mut ui = WindowUi::new(
+            app,
+            window,
+            &command.title,
+            ticket.streaming,
+            ticket.actions,
+        );
         let delay = settings::get(app).restore_delay();
         Ok(launch.run(command, arguments, &*llm, &ticket.cancel, delay, &mut ui))
     }
@@ -681,13 +694,14 @@ mod app {
             .state(EffectState::Active)
             .radius(12.0) // el de la main; sin él, el material tiene esquinas vivas
             .build();
-        let builder = tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::App(url.into()))
-            .transparent(true)
-            .effects(effects)
-            .decorations(false)
-            .always_on_top(true)
-            .visible(false)
-            .focused(false);
+        let builder =
+            tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::App(url.into()))
+                .transparent(true)
+                .effects(effects)
+                .decorations(false)
+                .always_on_top(true)
+                .visible(false)
+                .focused(false);
         let window = configure(builder).build()?;
         // SAFETY: hilo principal (lo exige la firma) y ventana recién creada.
         unsafe { into_panel(window.ns_window()?) };
@@ -703,7 +717,10 @@ mod app {
 
     /// Oculta la ventana `label` si está visible; `true` si lo estaba.
     pub fn hide_if_visible(app: &AppHandle, label: &str) -> bool {
-        let Some(w) = app.get_webview_window(label).filter(|w| w.is_visible().unwrap_or(false)) else {
+        let Some(w) = app
+            .get_webview_window(label)
+            .filter(|w| w.is_visible().unwrap_or(false))
+        else {
             return false;
         };
         let _ = w.hide();

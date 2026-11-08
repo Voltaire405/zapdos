@@ -755,7 +755,13 @@ impl<'a, 'p> Conversation<'a, 'p> {
                             snapshot: Some(p.clipboard.snapshot()),
                             delay: Duration::ZERO,
                         };
-                        paste(p, &mut self.report, &mut restore, text_ok, self.restore_delay);
+                        paste(
+                            p,
+                            &mut self.report,
+                            &mut restore,
+                            text_ok,
+                            self.restore_delay,
+                        );
                         return self.report;
                     } else {
                         // Nunca se pega en otra ventana.
@@ -1996,8 +2002,12 @@ mod tests {
             }
         }
         fn messages(&mut self, messages: &[Message]) {
-            self.histories
-                .push(messages.iter().map(|m| (m.role, m.content.clone())).collect());
+            self.histories.push(
+                messages
+                    .iter()
+                    .map(|m| (m.role, m.content.clone()))
+                    .collect(),
+            );
         }
         fn error(&mut self, message: &str) {
             self.errors.push(message.into());
@@ -2019,7 +2029,11 @@ mod tests {
             strip_code_fence: false,
             output: Output::Paste,
         };
-        let mut ui = ChatUi { actions, histories: vec![], errors: vec![] };
+        let mut ui = ChatUi {
+            actions,
+            histories: vec![],
+            errors: vec![],
+        };
         let r = launch.chat(
             &session,
             history,
@@ -2041,7 +2055,10 @@ mod tests {
         assert_eq!(*llm.prompts.borrow(), ["tres"]);
         // Primero el historial con la pregunta; luego, completo.
         assert_eq!(ui.histories.len(), 2);
-        assert_eq!(ui.histories[1].last(), Some(&(Role::Assistant, "Hola".to_string())));
+        assert_eq!(
+            ui.histories[1].last(),
+            Some(&(Role::Assistant, "Hola".to_string()))
+        );
         assert_eq!(ui.histories[1].len(), 4);
         assert_eq!(e.outcome, Outcome::Cancelled);
     }
@@ -2119,7 +2136,10 @@ mod tests {
             ],
         );
         let models = llm.models.borrow();
-        let sent: Vec<_> = models.iter().map(|(m, e)| (m.as_str(), e.as_deref())).collect();
+        let sent: Vec<_> = models
+            .iter()
+            .map(|(m, e)| (m.as_str(), e.as_deref()))
+            .collect();
         assert_eq!(
             sent,
             [
@@ -2154,14 +2174,16 @@ mod tests {
             errors: vec![],
         };
         let config = command_with(PROMPT, "");
-        let r = Launch::begin(&ports(&f), &[Marker::Selection]).unwrap().run(
-            config.command("fix").unwrap(),
-            HashMap::new(),
-            &llm,
-            &AtomicBool::new(false),
-            Duration::ZERO,
-            &mut ui,
-        );
+        let r = Launch::begin(&ports(&f), &[Marker::Selection])
+            .unwrap()
+            .run(
+                config.command("fix").unwrap(),
+                HashMap::new(),
+                &llm,
+                &AtomicBool::new(false),
+                Duration::ZERO,
+                &mut ui,
+            );
         assert_eq!(*llm.prompts.borrow(), ["Corrige: ola", "otra vez"]);
         assert_eq!(ui.histories.last().unwrap().len(), 4);
         assert_eq!(r.outcome, Outcome::Pasted);
