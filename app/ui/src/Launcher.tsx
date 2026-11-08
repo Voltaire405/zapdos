@@ -45,6 +45,9 @@ export function Launcher({
     const r = onKey(state, rows, { key: e.key, meta: e.metaKey, ctrl: e.ctrlKey, shift: e.shiftKey });
     if (!r.handled) return;
     e.preventDefault();
+    // Sin esto el mismo Enter llega al `keydown` de `window` de la vista de resultado, ya
+    // activa y aún en `done` por el resultado anterior: encolaba un Primary que pegaba solo.
+    e.stopPropagation?.();
     change(r.state);
     const fx = r.effect;
     if (fx?.type === "launch") {
