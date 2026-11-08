@@ -855,6 +855,15 @@ mod tests {
         assert_eq!(cmd.draft(), d);
         let (out, id) = create_command(&out, &d).unwrap();
         assert_eq!(id, "mejorar-redaccion-2");
+        // El marcador que inserta el editor («Argument» del menú `{`) es un argumento.
+        let (with_arg, _) =
+            create_command(&out, &draft("Arg", r#"Di {argument name="idioma"}"#)).unwrap();
+        let parsed = Config::parse(&with_arg).unwrap();
+        let args = parsed.commands.last().unwrap().arguments();
+        assert_eq!(
+            args.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(),
+            ["idioma"]
+        );
         let (_, id) = create_command(&out, &draft("¿¡ !?", "x")).unwrap();
         assert_eq!(id, "comando");
         let (_, id) = create_command(COMMENTED, &draft("  Fix  ", "x")).unwrap();
