@@ -41,7 +41,10 @@ export function actionOptions(c: { pinned: boolean; back: boolean; forward: bool
     o("settings", "Ajustes de Notes", "settings", 3, ["⌘", ","]),
     o("trash", "Notas borradas", "trash", 4),
     o("delete", "Borrar nota", "trash", 4, ["⌃", "X"], true),
-    o("delete_all", "Borrar todas las notas", "trash", 4, ["⌃", "⇧", "X"], true),
+    {
+      ...o("delete_all", "Borrar todas las notas", "trash", 4, ["⌃", "⇧", "X"], true),
+      confirm: { text: "¿Borrar todas las notas? Quedan en «Notas borradas» durante 30 días.", yes: "Borrar todas" },
+    },
   ].filter((x) => matches(x, query));
 }
 

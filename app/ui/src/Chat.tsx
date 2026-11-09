@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { navigate } from "./keys";
+import { MENU, type Menu } from "./keys";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 // Sin HTML crudo: el resultado del LLM no puede inyectar marcado en un WebView con IPC.
@@ -27,7 +27,7 @@ export function Chat({ active, review, draft }: { active: boolean; review: boole
   const [chat, setChat] = useState<ChatState>(EMPTY);
   const [value, setValue] = useState("");
   // Menú emergente (⌘K, modelo o esfuerzo): su filtro y la opción resaltada.
-  const [popup, setPopup] = useState<{ kind: PopupKind; query: string; at: number } | null>(null);
+  const [popup, setPopup] = useState<(Menu & { kind: PopupKind }) | null>(null);
   const [sendError, setSendError] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const lastSpark = useRef(0);
@@ -38,7 +38,7 @@ export function Chat({ active, review, draft }: { active: boolean; review: boole
   /** Abre un menú con la opción vigente resaltada (en ⌘K, la primera). */
   const open = (kind: PopupKind) => {
     const at = options(kind, live.current.chat, "", live.current.review).findIndex((o) => o.current);
-    setPopup({ kind, query: "", at: Math.max(at, 0) });
+    setPopup({ ...MENU, kind, at: Math.max(at, 0) });
   };
   /** Enter o clic sobre una opción del menú abierto. */
   const select = (kind: PopupKind, o: Option) => {
@@ -105,16 +105,7 @@ export function Chat({ active, review, draft }: { active: boolean; review: boole
         invoke("menu", { action: "new_chat" });
         return;
       }
-      if (popup) {
-        const items = options(popup.kind, chat, popup.query, review);
-        const nav = navigate(popup.at, items.length, e.key);
-        if (!nav) return; // el resto es del campo de búsqueda del menú
-        if (nav.effect === "pick") select(popup.kind, items[popup.at]);
-        else if (nav.effect === "close") setPopup(null);
-        else setPopup({ ...popup, at: nav.at });
-        e.preventDefault();
-        return;
-      }
+      if (popup) return; // sus teclas son del `Popup`
       if (e.key === "Enter") {
         e.preventDefault();
         const text = value.trim();
@@ -203,11 +194,9 @@ export function Chat({ active, review, draft }: { active: boolean; review: boole
           title={TITLES[popup.kind]}
           placeholder={PLACEHOLDERS[popup.kind]}
           items={items.map((o) => (o.current ? { ...o, hint: "Actual" } : o))}
-          at={popup.at}
-          query={popup.query}
-          onHover={(at) => setPopup({ ...popup, at })}
+          menu={popup}
+          onMenu={(m) => setPopup(m && { ...popup, ...m })}
           onPick={(o) => select(popup.kind, o)}
-          onQuery={(query) => setPopup({ ...popup, query, at: 0 })}
         />
       )}
       <div className="chat-bar">

@@ -4,7 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { Dropdown } from "./Dropdown";
 import { Glyph } from "./Glyph";
 import { Popup } from "./Popup";
-import { CLIPBOARD_ROW, navigate, step } from "./keys";
+import { CLIPBOARD_ROW, MENU, step, type Menu } from "./keys";
 import { FILTERS, KIND, actions, info, menuItems, section, selectedIndex, shortcut, visible, type ActionId, type Entry, type Filter } from "./clipboardState";
 
 /** El historial del portapapeles, dentro del launcher: lista a la izquierda, la entrada a la
@@ -16,8 +16,7 @@ export function ClipboardHistory({ target, standalone, onBack }: { target: strin
   const [filter, setFilter] = useState<Filter>("all");
   // Por id: fijar o una copia nueva mueven la entrada y el resaltado va con ella.
   const [selected, setSelected] = useState<{ id: string | null; index: number }>({ id: null, index: 0 });
-  const [menu, setMenu] = useState<{ at: number; query: string } | null>(null);
-  const [confirm, setConfirm] = useState(false);
+  const [menu, setMenu] = useState<Menu | null>(null);
   const [error, setError] = useState("");
   const [image, setImage] = useState<string>();
   const search = useRef<HTMLInputElement>(null);
@@ -77,7 +76,7 @@ export function ClipboardHistory({ target, standalone, onBack }: { target: strin
       setSelected({ id: null, index: at });
       done(invoke("clipboard_delete", { id: entry.id }));
     }
-    else if (id === "deleteAll") setConfirm(true);
+    else if (id === "deleteAll") done(invoke("clipboard_delete_all"));
   };
   const back = () => (standalone ? invoke("close_launcher") : onBack());
 
@@ -86,22 +85,8 @@ export function ClipboardHistory({ target, standalone, onBack }: { target: strin
     if (e.defaultPrevented) return;
     const k = { key: e.key, meta: e.metaKey, ctrl: e.ctrlKey, shift: e.shiftKey };
     const handled = () => e.preventDefault();
-    if (confirm) {
-      if (e.key === "Enter") {
-        setConfirm(false);
-        invoke("clipboard_delete_all").then(reload, (err) => setError(String(err)));
-      } else if (e.key === "Escape") setConfirm(false);
-      return handled();
-    }
-    if (e.metaKey && e.key === "k") return handled(), setMenu(menu ? null : { at: 0, query: "" });
-    if (menu) {
-      const nav = navigate(menu.at, items.length, e.key);
-      if (!nav) return; // lo escribe la búsqueda del menú
-      if (nav.effect === "pick") run(items[menu.at].id);
-      else if (nav.effect === "close") setMenu(null);
-      else setMenu({ ...menu, at: nav.at });
-      return handled();
-    }
+    if (e.metaKey && e.key === "k") return handled(), setMenu(menu ? null : MENU);
+    if (menu) return; // sus teclas son del `Popup`
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       follow.current = true;
       select(step(at, shown.length, e.key === "ArrowDown" ? 1 : -1));
@@ -109,6 +94,8 @@ export function ClipboardHistory({ target, standalone, onBack }: { target: strin
     }
     if (e.key === "Escape") return handled(), query ? (setQuery(""), reset()) : back();
     const id = shortcut(k, all);
+    // Eliminar todo pregunta antes, como desde el menú.
+    if (id === "deleteAll") return handled(), setMenu({ ...MENU, at: all.findIndex((a) => a.id === id), confirming: true });
     if (id) return handled(), run(id);
   };
   const keyDownRef = useRef(keyDown);
@@ -205,26 +192,13 @@ export function ClipboardHistory({ target, standalone, onBack }: { target: strin
           title={entry?.title}
           placeholder="Buscar acciones…"
           items={items}
-          at={menu.at}
-          query={menu.query}
-          onHover={(i) => setMenu({ ...menu, at: i })}
+          menu={menu}
+          onMenu={setMenu}
           onPick={(a) => run(a.id)}
-          onQuery={(q) => setMenu({ at: 0, query: q })}
         />
       )}
-      {confirm && (
-        <div className="launcher-confirm" role="alertdialog">
-          <p>¿Eliminar todas las entradas? Las fijadas se conservan. No se puede deshacer.</p>
-          <button type="button" onMouseDown={(e) => (e.preventDefault(), press("Enter"))}>
-            Eliminar
-          </button>{" "}
-          <button type="button" onMouseDown={(e) => (e.preventDefault(), press("Escape"))}>
-            Cancelar
-          </button>
-        </div>
-      )}
       <footer className="actions">
-        {entry && !menu && !confirm && (
+        {entry && !menu && (
           <div className="pill">
             <button type="button" className="primary" onMouseDown={(e) => (e.preventDefault(), run(enter.id))}>
               {enter.label}

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { navigate } from "./keys";
+import { MENU, type Menu as KeysMenu } from "./keys";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -35,7 +35,7 @@ type Opened = { id: string; text: string; pinned: boolean };
 type Note = { id: string; pinned: boolean };
 type PopupKind = "actions" | "browse" | "trash" | "copy" | "language";
 /** El menú abierto; el de lenguaje trae la etiqueta que reemplaza (`range`) y el código del bloque. */
-type Menu = { kind: PopupKind; query: string; at: number; range?: [number, number]; code?: string };
+type Menu = KeysMenu & { kind: PopupKind; range?: [number, number]; code?: string };
 
 const PLACEHOLDERS: Record<PopupKind, string> = {
   actions: "Buscar acciones…",
@@ -76,7 +76,6 @@ export function Notes() {
   const [list, setList] = useState<NoteSummary[]>([]);
   const [trash, setTrash] = useState<NoteSummary[]>([]);
   const [menu, setMenu] = useState<Menu | null>(null);
-  const [confirm, setConfirm] = useState(false);
   const [history, setHistory] = useState<History>(EMPTY_HISTORY);
   const [zoom, setZoom] = useState(() => stored("notes.zoom", 1));
   const [effects, setEffects] = useState(() => stored("notes.effects", 1) === 1);
@@ -144,7 +143,7 @@ export function Notes() {
     extensions(
       {
         onChange: (d) => latest.current.onChange(d),
-        onLanguage: (from, to, code) => setMenu({ kind: "language", query: "", at: 0, range: [from, to], code }),
+        onLanguage: (from, to, code) => setMenu({ ...MENU, kind: "language", range: [from, to], code }),
         onCopy: (code) => invoke("notes_copy", { text: code }).then(() => flash("Código copiado"), fail),
       },
       () => latest.current.effects,
@@ -162,7 +161,7 @@ export function Notes() {
     if (latest.current.menu?.kind === kind) return setMenu(null);
     if (kind === "browse") await flush().then(refresh);
     if (kind === "trash") await invoke<NoteSummary[]>("notes_trash").then(setTrash, fail);
-    setMenu({ kind, query: "", at: 0 });
+    setMenu({ ...MENU, kind });
   };
 
   const pin = async (id: string, pinned: boolean) => {
@@ -216,7 +215,8 @@ export function Notes() {
       case "delete":
         return note && remove(note.id);
       case "delete_all":
-        return setConfirm(true);
+        // Pregunta antes, como al elegirla en el menú.
+        return setMenu({ ...MENU, kind: "actions", at: actions("").findIndex((o) => o.id === "delete_all"), confirming: true });
     }
   };
 
@@ -236,7 +236,7 @@ export function Notes() {
   const pick = async (m: Menu, o: Option) => {
     setMenu(null);
     const v = view.current;
-    if (m.kind === "actions") return run(o.id);
+    if (m.kind === "actions") return o.id === "delete_all" ? deleteAll() : run(o.id);
     if (m.kind === "browse") return open(o.id);
     if (m.kind === "trash") {
       const r = await invoke<Opened>("notes_restore", { id: o.id }).catch(fail);
@@ -256,7 +256,6 @@ export function Notes() {
   };
 
   const deleteAll = async () => {
-    setConfirm(false);
     await flush();
     await invoke("notes_delete_all").catch(fail);
     setHistory(EMPTY_HISTORY);
@@ -264,13 +263,15 @@ export function Notes() {
     open(null);
   };
 
+  const actions = (q: string) => actionOptions({ pinned: !!note?.pinned, back: !!go(history, -1), forward: !!go(history, 1), effects }, q);
+
   // Solo cambian con el menú, su búsqueda o sus datos: mover la selección no los recalcula.
   const items = useMemo((): Option[] => {
     if (!menu) return [];
     const q = menu.query;
     switch (menu.kind) {
       case "actions":
-        return actionOptions({ pinned: !!note?.pinned, back: !!go(history, -1), forward: !!go(history, 1), effects }, q);
+        return actions(q);
       case "browse":
         return browseOptions(list, note?.id ?? null, q, Date.now());
       case "trash":
@@ -283,8 +284,8 @@ export function Notes() {
   }, [menu?.kind, menu?.query, note, history, effects, list, trash]);
 
   // Lo vigente para los manejadores creados una sola vez (teclado, editor, eventos).
-  const latest = useRef({ note, menu, confirm, effects, items, run, pick, close, toggle, deleteAll, onChange, flush, open });
-  latest.current = { note, menu, confirm, effects, items, run, pick, close, toggle, deleteAll, onChange, flush, open };
+  const latest = useRef({ note, menu, effects, items, run, pick, close, toggle, onChange, flush, open });
+  latest.current = { note, menu, effects, items, run, pick, close, toggle, onChange, flush, open };
 
   // El editor se crea una vez; cada nota le da un estado nuevo.
   useEffect(() => {
@@ -311,14 +312,9 @@ export function Notes() {
   // Fase de captura: los atajos de Notes ganan a los de CodeMirror (⌘[ ⌘] sangraban).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const { menu, confirm, items, run, pick, close, toggle, deleteAll } = latest.current;
+      const { menu, run, close, toggle } = latest.current;
       if (e.isComposing) return;
       const handled = () => (e.preventDefault(), e.stopPropagation());
-      if (confirm) {
-        if (e.key === "Enter") (handled(), deleteAll());
-        else if (e.key === "Escape") (handled(), setConfirm(false));
-        return;
-      }
       const k = e.key.toLowerCase();
       const cmd = e.metaKey && !e.ctrlKey;
       // En teclados españoles los corchetes llevan ⌥: ⌘[ y ⌘] valen con o sin ella.
@@ -347,14 +343,7 @@ export function Notes() {
               ? () => run(e.shiftKey ? "delete_all" : "delete")
               : undefined;
       if (action) return (handled(), action());
-      if (menu) {
-        const nav = navigate(menu.at, items.length, e.key);
-        if (!nav) return; // el resto es del campo de búsqueda del menú
-        if (nav.effect === "pick") pick(menu, items[menu.at]);
-        else if (nav.effect === "close") setMenu(null);
-        else setMenu({ ...menu, at: nav.at });
-        return handled();
-      }
+      if (menu) return; // sus teclas son del `Popup`
       // Esc con la búsqueda abierta la cierra CodeMirror; si no, oculta la ventana.
       if (e.key === "Escape" && !(view.current && searchPanelOpen(view.current.state))) (handled(), close());
     };
@@ -411,11 +400,9 @@ export function Notes() {
           placeholder={PLACEHOLDERS[menu.kind]}
           empty={menu.kind === "trash" && !menu.query ? "No hay notas borradas" : undefined}
           items={items}
-          at={menu.at}
-          query={menu.query}
-          onHover={(at) => setMenu({ ...menu, at })}
+          menu={menu}
+          onMenu={(m) => setMenu(m && { ...menu, ...m })}
           onPick={(o) => pick(menu, o)}
-          onQuery={(query) => setMenu({ ...menu, query, at: 0 })}
           extra={
             menu.kind === "browse"
               ? (o) => (
@@ -427,17 +414,6 @@ export function Notes() {
               : undefined
           }
         />
-      )}
-      {confirm && (
-        <div className="launcher-confirm" role="alertdialog">
-          <p>¿Borrar todas las notas? Quedan en «Notas borradas» durante 30 días.</p>
-          <button type="button" onMouseDown={(e) => (e.preventDefault(), deleteAll())}>
-            Borrar todas
-          </button>{" "}
-          <button type="button" onMouseDown={(e) => (e.preventDefault(), setConfirm(false))}>
-            Cancelar
-          </button>
-        </div>
       )}
     </main>
   );

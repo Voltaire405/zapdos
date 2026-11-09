@@ -1,7 +1,7 @@
 // Teclado del launcher: `pnpm test` (node --test, sin dependencias).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CLIPBOARD_ROW, COMMAND_ACTIONS, CREATE_ROW, menuItems, menuTyped, EXPORT_ROW, IMPORT_ROW, NOTES_ROW, SETTINGS_ROW, hints, initial, navigate, onKey, opened, typed, type Row } from "./keys.ts";
+import { CLIPBOARD_ROW, COMMAND_ACTIONS, CREATE_ROW, menuItems, menuTyped, EXPORT_ROW, IMPORT_ROW, NOTES_ROW, SETTINGS_ROW, MENU, hints, initial, menuKey, menuPick, menuSearch, navigate, onKey, opened, typed, type Row } from "./keys.ts";
 
 const row = (id: string, args: Row["arguments"] = [], sources: string[] = []): Row => ({
   id,
@@ -323,4 +323,42 @@ test("navigate: con la lista vacía las flechas y Enter no hacen nada, Esc cierr
 
 test("navigate: otra tecla es del campo de búsqueda", () => {
   assert.equal(navigate(0, 3, "a"), null);
+});
+
+const at = (n: number, query = "") => ({ ...MENU, at: n, query });
+
+test("menú: escribir en el filtro reinicia el resaltado", () => {
+  assert.deepEqual(menuSearch(at(3), "dup"), at(0, "dup"));
+});
+
+test("menú: ↑/↓ mueven el resaltado sin salirse y las demás teclas son del filtro", () => {
+  assert.deepEqual(menuKey(at(0), 3, "ArrowUp"), { menu: at(0), pick: null });
+  assert.deepEqual(menuKey(at(1), 3, "ArrowDown"), { menu: at(2), pick: null });
+  assert.deepEqual(menuKey(at(2), 3, "ArrowDown"), { menu: at(2), pick: null });
+  assert.equal(menuKey(at(1), 3, "a"), null);
+});
+
+test("menú: Enter elige el resaltado y Esc cierra", () => {
+  assert.deepEqual(menuKey(at(1, "x"), 3, "Enter"), { menu: at(1, "x"), pick: 1 });
+  assert.deepEqual(menuKey(at(1), 3, "Escape"), { menu: null, pick: null });
+});
+
+test("menú: con la lista vacía Enter no elige ni cierra", () => {
+  assert.deepEqual(menuKey(at(0, "zzz"), 0, "Enter"), { menu: at(0, "zzz"), pick: null });
+});
+
+test("menú: una opción con confirmación pregunta; Enter confirma y Esc cancela", () => {
+  const asked = menuKey(at(2), 3, "Enter", true)!;
+  assert.deepEqual(asked, { menu: { ...at(2), confirming: true }, pick: null });
+  const m = asked.menu!;
+  assert.deepEqual(menuKey(m, 3, "Enter", true), { menu: at(2), pick: 2 });
+  assert.deepEqual(menuKey(m, 3, "Escape", true), { menu: null, pick: null }, "Esc cancela siempre");
+  // Preguntando, ninguna otra tecla llega al filtro ni mueve el resaltado.
+  assert.deepEqual(menuKey(m, 3, "ArrowUp", true), { menu: m, pick: null });
+  assert.deepEqual(menuKey(m, 3, "a", true), { menu: m, pick: null });
+});
+
+test("menú: el clic elige igual que Enter, preguntando si hace falta", () => {
+  assert.deepEqual(menuPick(at(0), 2, false), { menu: at(2), pick: 2 });
+  assert.deepEqual(menuPick(at(0), 2, true), { menu: { ...at(2), confirming: true }, pick: null });
 });

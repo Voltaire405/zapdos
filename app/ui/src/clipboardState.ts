@@ -1,6 +1,8 @@
 // Historial del portapapeles sin React: filtro, secciones, acciones y teclas. Lo prueba
 // `clipboardState.test.ts`.
 
+import type { Key } from "./keys";
+
 export type Kind = "text" | "link" | "email" | "image" | "file";
 
 /** Una entrada tal como la envía Rust (`zapdos_core::clipboard::Entry`). */
@@ -108,7 +110,7 @@ export function info(e: Entry, now: Date): [string, string][] {
 }
 
 export type ActionId = "paste" | "copy" | "plain" | "quicklook" | "finder" | "pin" | "delete" | "deleteAll";
-export type Action = { id: ActionId; label: string; icon: string; keys: string[]; group: number; danger?: boolean };
+export type Action = { id: ActionId; label: string; icon: string; keys: string[]; group: number; danger?: boolean; confirm?: { text: string; yes: string } };
 
 /** El ⌘K sobre una entrada, al estilo Raycast: pegar y copiar, verla, fijarla y eliminar. Solo
  * lo que vale para su tipo. `target`: la app donde se pega. */
@@ -130,7 +132,7 @@ export function actions(e: Entry | undefined, target: string | null): Action[] {
   out.push(
     { id: "pin", label: e.pinned ? "Desfijar entrada" : "Fijar entrada", icon: e.pinned ? "pin-off" : "pin", keys: ["⌘", "."], group: 2 },
     { id: "delete", label: "Eliminar entrada", icon: "trash", keys: ["⌃", "X"], group: 3, danger: true },
-    { id: "deleteAll", label: "Eliminar todas las entradas", icon: "trash", keys: ["⌃", "⇧", "X"], group: 3, danger: true },
+    { id: "deleteAll", label: "Eliminar todas las entradas", icon: "trash", keys: ["⌃", "⇧", "X"], group: 3, danger: true, confirm: { text: "¿Eliminar todas las entradas? Las fijadas se conservan. No se puede deshacer.", yes: "Eliminar" } },
   );
   return out;
 }
@@ -140,8 +142,6 @@ export const menuItems = (all: Action[], query: string) => {
   const q = fold(query.trim());
   return all.filter((a) => fold(a.label).includes(q));
 };
-
-export type Key = { key: string; meta: boolean; ctrl: boolean; shift: boolean };
 
 /** La acción del atajo `k`, si la entrada la tiene. */
 export function shortcut(k: Key, available: Action[]): ActionId | null {

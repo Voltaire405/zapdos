@@ -6,9 +6,9 @@ Parent: `.scratch/launcher-seams/spec.md`
 
 **Blocked by:** 07
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Tests del reducer: el filtro reinicia el resaltado, confirmar y cancelar con Esc, Enter con la lista vacía.
-- [ ] Ninguna vista reescribe ↑/↓/Enter/Esc para su menú.
-- [ ] Un solo tipo de tecla.
-- [ ] Suite liviano verde.
+- [x] Tests del reducer: el filtro reinicia el resaltado, confirmar y cancelar con Esc, Enter con la lista vacía.
+- [x] Ninguna vista reescribe ↑/↓/Enter/Esc para su menú. (Salvo el menú de marcadores del editor, que no es un `Popup` y sigue sobre `navigate`: lo deja para después el ticket de Borradores, que toca `Editor.tsx`.)
+- [x] Un solo tipo de tecla.
+- [x] Suite liviano verde.
