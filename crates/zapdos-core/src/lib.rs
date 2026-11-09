@@ -2,6 +2,7 @@
 
 pub mod clipboard;
 pub mod config;
+pub mod drafts;
 pub mod in_flight;
 pub mod invocation;
 pub mod launcher;
