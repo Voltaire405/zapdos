@@ -5,6 +5,7 @@ pub mod config;
 pub mod drafts;
 pub mod in_flight;
 pub mod invocation;
+mod json_file;
 pub mod launcher;
 pub mod llm;
 pub mod log;

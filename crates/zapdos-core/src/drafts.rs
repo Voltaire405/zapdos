@@ -3,6 +3,7 @@
 //! `commands.toml`.
 
 use crate::config::Draft;
+use crate::json_file::{read_or_default, write_atomic};
 use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::PathBuf;
@@ -63,28 +64,17 @@ impl Store {
         Store { path: path.into() }
     }
 
-    /// Un archivo ilegible equivale a no tener Borradores: se avisa en el log y se copia a
-    /// `drafts.json.corrupto` antes de que el siguiente guardado lo reemplace.
+    /// Un archivo ilegible equivale a no tener Borradores (ver `json_file::read_or_default`).
     fn read(&self) -> Vec<Entry> {
-        let Ok(json) = std::fs::read_to_string(&self.path) else {
-            return Vec::new();
-        };
-        serde_json::from_str(&json).unwrap_or_else(|e| {
-            eprintln!("zapdos: borradores ilegibles, se ignoran: {e}");
-            let _ = std::fs::copy(&self.path, self.path.with_extension("json.corrupto"));
-            Vec::new()
-        })
+        read_or_default(&self.path)
     }
 
-    /// Escribe en un archivo temporal y lo renombra: un corte a mitad nunca lo deja truncado.
     fn write(&self, entries: &[Entry]) -> io::Result<()> {
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir)?;
         }
         let json = serde_json::to_vec_pretty(entries).map_err(io::Error::other)?;
-        let tmp = self.path.with_extension("tmp");
-        std::fs::write(&tmp, json)?;
-        std::fs::rename(&tmp, &self.path)
+        write_atomic(&self.path, &json)
     }
 
     /// Del último guardado al primero.
@@ -215,6 +205,17 @@ mod tests {
         std::fs::create_dir_all(s.path.parent().unwrap()).unwrap();
         std::fs::write(&s.path, "{ esto no es json").unwrap();
         assert!(s.list().is_empty());
+        // Se guarda aparte antes de que el siguiente guardado lo reemplace.
+        let aside = s.path.with_file_name("drafts.json.corrupto");
+        assert_eq!(
+            std::fs::read_to_string(&aside).unwrap(),
+            "{ esto no es json"
+        );
+        // Un archivo vacío no es corrupto: no deja copia.
+        std::fs::remove_file(&aside).unwrap();
+        std::fs::write(&s.path, "").unwrap();
+        assert!(s.list().is_empty());
+        assert!(!aside.exists());
         s.save(&cmd("a"), &form("A", "uno")).unwrap();
         assert_eq!(s.list().len(), 1);
     }

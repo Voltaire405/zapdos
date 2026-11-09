@@ -4,6 +4,7 @@
 //! El id es estable (milisegundos de creación): el título sale de la primera línea y cambia al
 //! escribir, así que nunca nombra el archivo.
 
+use crate::json_file::{read_or_default, write_atomic};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io;
@@ -62,13 +63,6 @@ fn valid(id: &str) -> io::Result<&str> {
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "id de nota no válido"))
 }
 
-/// Escribe en un archivo temporal y lo renombra: un corte a mitad nunca deja la nota truncada.
-fn write_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, contents)?;
-    std::fs::rename(&tmp, path)
-}
-
 pub struct Store {
     dir: PathBuf,
 }
@@ -93,15 +87,7 @@ impl Store {
     /// Un `notes.json` ilegible se copia a `notes.json.corrupto` antes de que la próxima escritura
     /// lo reemplace: las fijadas se pierden, pero no sin rastro.
     fn index(&self) -> Index {
-        let path = self.dir.join(INDEX);
-        let json = std::fs::read_to_string(&path).unwrap_or_default();
-        if json.trim().is_empty() {
-            return Index::default();
-        }
-        serde_json::from_str(&json).unwrap_or_else(|_| {
-            let _ = std::fs::copy(&path, path.with_extension("json.corrupto"));
-            Index::default()
-        })
+        read_or_default(&self.dir.join(INDEX))
     }
 
     fn save_index(&self, index: &Index) -> io::Result<()> {
