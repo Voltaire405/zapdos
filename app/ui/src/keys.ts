@@ -46,7 +46,7 @@ export type State = {
 
 /** Una acción del menú ⌘K: icono (`Glyph`), atajo y grupo (los grupos se separan con una línea). */
 export type MenuItem = {
-  id: "run" | "review" | "edit" | "duplicate" | "export" | "delete" | "settings";
+  id: "run" | "review" | "edit" | "duplicate" | "export" | "delete" | "settings" | "draft" | "discard";
   label: string;
   icon: string;
   keys?: string[];
@@ -64,10 +64,17 @@ export const COMMAND_ACTIONS: MenuItem[] = [
   { id: "settings", label: "Ajustes", icon: "settings", keys: ["⌘", ","], group: 3 },
 ];
 
-/** Las acciones del menú que coinciden con lo escrito en su búsqueda. */
-export function menuItems(query: string): MenuItem[] {
+/** Menú ⌘K sobre un Borrador: abrirlo, descartarlo y Ajustes. */
+export const DRAFT_ACTIONS: MenuItem[] = [
+  { id: "draft", label: "Abrir borrador", icon: "edit", keys: ["↵"], group: 0 },
+  { id: "discard", label: "Descartar borrador", icon: "trash", group: 1 },
+  { id: "settings", label: "Ajustes", icon: "settings", keys: ["⌘", ","], group: 2 },
+];
+
+/** Las acciones del menú (las de un Borrador si `draft`) que coinciden con lo escrito en su búsqueda. */
+export function menuItems(query: string, draft = false): MenuItem[] {
   const q = query.trim().toLowerCase();
-  return COMMAND_ACTIONS.filter((a) => a.label.toLowerCase().includes(q));
+  return (draft ? DRAFT_ACTIONS : COMMAND_ACTIONS).filter((a) => a.label.toLowerCase().includes(q));
 }
 
 /** Lo escrito en la búsqueda del menú ⌘K: resalta la primera coincidencia. */
@@ -142,6 +149,8 @@ export type Effect =
   | { type: "clipboard" }
   /** Enter sobre un Borrador: abre el editor con él (`key`: el id del comando, o `:nuevo`). */
   | { type: "draft"; key: string }
+  /** ⌘K → Descartar borrador: lo quita de la lista y del disco. */
+  | { type: "discard"; key: string }
   /** Tab sobre una fila sin campos: abre el chat con lo escrito en la búsqueda como borrador. */
   | { type: "chat"; text: string }
   /** Guarda en un JSON ese comando; `id: null` = todos. */
@@ -218,6 +227,9 @@ const ENTER_LABEL: Record<string, string> = {
   [EXPORT_ROW]: "Exportar",
 };
 
+/** Si la fila tiene menú ⌘K: los comandos (las filas fijas no tienen modelo) y los Borradores. */
+const hasMenu = (row: Row | undefined) => !!row && (!!row.model || row.draft != null);
+
 /** El pie, al estilo Raycast: la acción de Enter y, sobre un comando, Acciones (⌘K). El resto vive
  * en el menú ⌘K. Con el menú o una confirmación abiertos, nada: tienen sus propias teclas. */
 export function hints(s: State, rows: Row[]): Hint[] {
@@ -225,7 +237,7 @@ export function hints(s: State, rows: Row[]): Hint[] {
   const row = rows[s.selected];
   const out: Hint[] = [];
   if (row) out.push({ label: row.draft != null ? "Abrir borrador" : (ENTER_LABEL[row.id] ?? "Ejecutar"), keys: ["↵"], key: "Enter" });
-  if (row?.model && s.field === null && !s.radio) out.push({ label: "Acciones", keys: ["⌘", "K"], key: "k", meta: true });
+  if (hasMenu(row) && s.field === null && !s.radio) out.push({ label: "Acciones", keys: ["⌘", "K"], key: "k", meta: true });
   return out;
 }
 
@@ -255,7 +267,7 @@ export function onKey(s: State, rows: Row[], k: Key): { state: State; effect: Ef
     return done(st, { type: "launch", id: row.id, arguments: values, source, review });
   };
   if (s.menu !== null) {
-    const items = menuItems(s.menuQuery);
+    const items = menuItems(s.menuQuery, row?.draft != null);
     const closed = { ...s, menu: null, menuQuery: "" };
     if (cmdK) return done(closed);
     const r = menuKey({ ...MENU, at: s.menu, query: s.menuQuery }, items.length, k.key);
@@ -263,6 +275,7 @@ export function onKey(s: State, rows: Row[], k: Key): { state: State; effect: Ef
       if (!r.menu) return done(closed);
       if (r.pick === null) return done({ ...s, menu: r.menu.at });
       const action = items[r.pick].id;
+      if (action === "draft" || action === "discard") return done(closed, { type: action, key: row.draft! });
       if (action === "run" || action === "review") return launch(closed, action === "review");
       if (action === "settings") return done(closed, { type: "settings" });
       if (action === "delete") return done({ ...closed, confirm: row.id });
@@ -271,8 +284,8 @@ export function onKey(s: State, rows: Row[], k: Key): { state: State; effect: Ef
     // El resto lo escribe la búsqueda del menú.
     return { state: s, effect: null, handled: false };
   }
-  // Solo sobre un comando (las filas fijas no tienen modelo) y desde la búsqueda.
-  if (cmdK) return done(row?.model && s.field === null && !s.radio ? { ...s, menu: 0 } : s);
+  // Solo sobre un comando o un Borrador y desde la búsqueda.
+  if (cmdK) return done(hasMenu(row) && s.field === null && !s.radio ? { ...s, menu: 0 } : s);
   // Con el foco en los radios, ←/→ y espacio cambian la fuente.
   if (s.radio && sources.length && [" ", "ArrowLeft", "ArrowRight"].includes(k.key)) {
     const n = sources.length;
