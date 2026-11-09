@@ -424,13 +424,17 @@ mod app {
         d.pid == std::process::id() as i32
     }
 
-    /// Con la vista al frente, el destino es la app de debajo: se oculta Zapdos y se espera
-    /// (hasta `FOCUS_TIMEOUT`) a que deje de ser la app activa antes de capturar.
+    /// Con una ventana de Zapdos al frente (los paneles no activan la app), el destino es la
+    /// app de debajo.
     fn yield_focus(app: &AppHandle) {
-        if MacOs.capture().is_some_and(|d| is_own(&d)) {
-            let _ = app.hide(); // otra ventana de Zapdos (no el panel) está activa
+        let zapdos_active = || MacOs.capture().is_some_and(|d| is_own(&d));
+        if zapdos_active() {
+            // Antes que `app.hide()`: oculta con la app, Ajustes no consta visible para
+            // `present`, reaparece con ella y se queda el ⌘C del destino.
+            settings::hide_settings(app);
+            let _ = app.hide();
             let t = std::time::Instant::now();
-            while MacOs.capture().is_some_and(|d| is_own(&d)) && t.elapsed() < FOCUS_TIMEOUT {
+            while zapdos_active() && t.elapsed() < FOCUS_TIMEOUT {
                 std::thread::sleep(FOCUS_POLL);
             }
         }
