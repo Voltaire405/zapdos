@@ -96,7 +96,7 @@ mod app {
                 launcher::close_launcher,
                 launcher::leave_launcher,
                 launcher::open_launcher,
-                launcher::editor_dirty,
+                editor::editor_form,
                 launcher::delete_command,
                 editor::editor_state,
                 editor::save_command,
@@ -458,6 +458,7 @@ mod app {
         };
         BACK_TO_LAUNCHER.store(false, Ordering::Relaxed);
         launcher::EDITING.store(false, Ordering::Relaxed);
+        editor::forget_form();
         let app = app.clone();
         std::thread::spawn(move || {
             let in_flight = app.state::<InFlight>();
@@ -475,13 +476,9 @@ mod app {
     /// El atajo de un comando (o un reciente del menú). Con argumentos abre el launcher con
     /// el comando resaltado, para escribirlos.
     fn start(app: &AppHandle, config: Arc<Config>, index: usize) {
-        // Como en vuelo: el borrador del editor no se descarta por la vista de resultado.
-        if launcher::EDITING.load(Ordering::Relaxed) && launcher::UNSAVED.load(Ordering::Relaxed) {
-            eprintln!("zapdos: atajo ignorado: el editor tiene cambios sin guardar");
-            return notify(
-                app,
-                "Guarda o descarta los cambios del editor antes de usar un atajo",
-            );
+        // Los cambios sin guardar del editor abierto quedan como Borrador.
+        if editor::open_form(app).is_some_and(|f| f.unsaved) {
+            editor::keep_open_form(app);
         }
         let command = &config.commands[index];
         let (id, title) = (command.id.get_ref().clone(), command.title.clone());

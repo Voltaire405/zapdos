@@ -110,16 +110,6 @@ pub fn toggle(app: &AppHandle, config: Arc<Config>, pressed: Instant) {
 /// Invocación, que también es la que reabre el launcher al guardar o volver).
 pub static EDITING: AtomicBool = AtomicBool::new(false);
 
-/// El editor tiene cambios sin guardar: los atajos de comando se ignoran (no lo sustituyen
-/// por la vista de resultado) mientras `EDITING` siga en pie.
-pub static UNSAVED: AtomicBool = AtomicBool::new(false);
-
-/// El editor avisa cada vez que su borrador pasa a tener (o deja de tener) cambios.
-#[tauri::command]
-pub fn editor_dirty(dirty: bool) {
-    UNSAVED.store(dirty, Ordering::Relaxed);
-}
-
 /// Abre el launcher (Esc sobre un resultado pendiente reabierto).
 pub fn open(app: &AppHandle) {
     if let Some(config) = current_config(app) {
@@ -370,7 +360,7 @@ impl Picker {
 #[tauri::command]
 pub fn leave_launcher(state: tauri::State<Picking>) {
     EDITING.store(true, Ordering::Relaxed);
-    UNSAVED.store(false, Ordering::Relaxed);
+    super::editor::forget_form();
     if let Some(p) = state.0.lock().unwrap().take() {
         let _ = p.choice.send(None);
     }

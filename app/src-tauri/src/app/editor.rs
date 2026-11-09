@@ -29,9 +29,6 @@ fn draft_key(id: &Option<String>) -> &str {
 pub struct View {
     /// Lo que muestra el formulario: el Borrador si lo hay, si no lo guardado.
     draft: Draft,
-    /// Lo guardado (o el formulario vacío / la copia): con lo que se compara para saber si
-    /// hay cambios.
-    saved: Draft,
     /// El atajo con los símbolos de macOS (`⌃⌥U`).
     hotkey_label: Option<String>,
     models: Vec<ModelInfo>,
@@ -88,7 +85,6 @@ pub fn editor_state(
     Ok(View {
         hotkey_label: draft.hotkey.as_deref().map(crate::hotkey::symbols),
         draft,
-        saved,
         models: MODELS.iter().map(ModelInfo::from).collect(),
         default_model: default.into(),
     })
@@ -116,6 +112,64 @@ fn baseline(config: &Config, id: &Option<String>, from: &Option<String>) -> Resu
     })
 }
 
+/// El formulario del editor abierto, tal como lo entrega la UI en cada cambio: así un atajo
+/// puede dejarlo como Borrador sin esperar a la vista.
+struct Form {
+    id: Option<String>,
+    from: Option<String>,
+    draft: Draft,
+}
+
+static FORM: Mutex<Option<Form>> = Mutex::new(None);
+
+fn form() -> std::sync::MutexGuard<'static, Option<Form>> {
+    FORM.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// El editor entrega su formulario cada vez que cambia.
+#[tauri::command]
+pub fn editor_form(id: Option<String>, from: Option<String>, draft: Draft) {
+    *form() = Some(Form { id, from, draft });
+}
+
+/// El formulario ya no vale (el editor se cerró o se abrió otro).
+pub fn forget_form() {
+    *form() = None;
+}
+
+/// El editor abierto, si lo hay (`launcher::EDITING`).
+pub struct OpenForm {
+    /// Difiere de lo guardado, o hay un Borrador que dejar al día: hay algo que escribir.
+    pub unsaved: bool,
+}
+
+pub fn open_form(app: &AppHandle) -> Option<OpenForm> {
+    if !launcher::EDITING.load(std::sync::atomic::Ordering::Relaxed) {
+        return None;
+    }
+    let guard = form();
+    let Some(f) = guard.as_ref() else {
+        return Some(OpenForm { unsaved: false });
+    };
+    let config = current_config(app)?;
+    let unsaved = baseline(&config, &f.id, &f.from).is_ok_and(|saved| {
+        f.draft != saved
+            || (f.from.is_none()
+                && with_drafts(app, |s| s.get(draft_key(&f.id)))
+                    .flatten()
+                    .is_some())
+    });
+    Some(OpenForm { unsaved })
+}
+
+/// Un atajo deja el editor abierto: su formulario queda como Borrador (si difiere de lo guardado).
+pub fn keep_open_form(app: &AppHandle) {
+    let Some(f) = form().take() else { return };
+    if let Err(e) = keep_draft(app, &f.id, &f.from, &f.draft) {
+        eprintln!("zapdos: atajo: {e}");
+    }
+}
+
 /// Esc o ←: el editor se deja. Si el formulario difiere de lo guardado queda como Borrador; si
 /// no, no queda ninguno. Una copia sin tocar no es el Borrador del comando nuevo ni lo borra.
 #[tauri::command]
@@ -125,12 +179,22 @@ pub fn leave_editor(
     from: Option<String>,
     draft: Draft,
 ) -> Result<(), String> {
-    let config = current_config(&app).ok_or("No hay una configuración válida")?;
-    let saved = baseline(&config, &id, &from)?;
-    if from.is_some() && draft == saved {
+    forget_form();
+    keep_draft(&app, &id, &from, &draft)
+}
+
+fn keep_draft(
+    app: &AppHandle,
+    id: &Option<String>,
+    from: &Option<String>,
+    draft: &Draft,
+) -> Result<(), String> {
+    let config = current_config(app).ok_or("No hay una configuración válida")?;
+    let saved = baseline(&config, id, from)?;
+    if from.is_some() && *draft == saved {
         return Ok(());
     }
-    with_drafts(&app, |s| s.keep(draft_key(&id), &saved, &draft))
+    with_drafts(app, |s| s.keep(draft_key(id), &saved, draft))
         .ok_or("No se encontró la carpeta de configuración")?
         .map_err(|e| {
             eprintln!("zapdos: borrador sin guardar: {e}");

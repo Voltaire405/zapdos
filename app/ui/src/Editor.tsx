@@ -18,7 +18,7 @@ import {
 } from "./draft";
 
 /** Lo que envía Rust (`editor::View`). */
-type View = { draft: Draft; saved: Draft; hotkey_label: string | null; models: ModelInfo[]; default_model: ModelInfo };
+type View = { draft: Draft; hotkey_label: string | null; models: ModelInfo[]; default_model: ModelInfo };
 type Applied = { status: string; message: string };
 /** El menú `{` del prompt: `typed` si lo abrió la tecla (Esc deja la llave escrita). */
 type MarkerMenu = { index: number; start: number; end: number; typed: boolean; naming: string | null };
@@ -43,10 +43,10 @@ export function Editor({ id, from, onBack }: { id: string | null; from?: string;
       .catch((e) => setError(String(e)));
   }, [id, from]);
   useEffect(() => title.current?.focus(), [view]);
-  // Con cambios sin guardar, Rust ignora los atajos de comando: no descartan el borrador.
-  // `saved`: lo guardado, no el Borrador que se retomó.
-  const dirty = !!view && JSON.stringify(draft) !== JSON.stringify(view.saved);
-  useEffect(() => void invoke("editor_dirty", { dirty }), [dirty]);
+  // Rust guarda el formulario en cada cambio: un atajo lo deja como Borrador sin pasar por aquí.
+  useEffect(() => {
+    if (draft) void invoke("editor_form", { id, from, draft });
+  }, [id, from, draft]);
   // Solo en depuración (e2e): `--editor-key=<tecla>` y `--editor-set=<json>` entran como
   // el teclado y los campos, porque System Events no escribe en el panel.
   const keyDownRef = useRef<(e: KeyboardEvent) => void>(() => {});
