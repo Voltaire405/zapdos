@@ -13,11 +13,11 @@ La app despacha por variante. Cada fila que recibe la UI lleva su tipo y la etiq
 
 **Blocked by:** 03, 04
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Una elección mal formada falla al deserializarse, con test.
-- [ ] Los ids de las filas fijas ya no aparecen en `app/ui`.
-- [ ] Las etiquetas de Enter (p. ej. «Abrir borrador», «Pegar») salen de la fila.
-- [ ] El pegado desde el historial ya no viaja como «argumentos».
-- [ ] Los e2e `launcher` y `pegar` siguen verdes.
-- [ ] Suite liviano verde.
+- [x] Una elección mal formada falla al deserializarse, con test.
+- [x] Los ids de las filas fijas ya no aparecen en `app/ui`.
+- [x] Las etiquetas de Enter (p. ej. «Abrir borrador», «Pegar») salen de la fila.
+- [x] El pegado desde el historial ya no viaja como «argumentos».
+- [x] Los e2e `launcher` y `pegar` siguen verdes.
+- [x] Suite liviano verde.
