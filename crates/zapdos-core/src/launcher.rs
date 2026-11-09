@@ -97,12 +97,13 @@ impl RowKind {
     }
 }
 
-/// Una fila que ordena `rank`: un comando (índice en `commands`) o una fila fija del launcher
-/// («Crear comando», «Ajustes»…; índice en `fixed`).
+/// Una fila que ordena `rank`: un comando (índice en `commands`), una fila fija del launcher
+/// («Crear comando», «Ajustes»…; índice en `fixed`) o un Borrador (índice en `drafts`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Hit {
     Command(usize),
     Fixed(usize),
+    Draft(usize),
 }
 
 /// Una fila fija del launcher («Crear comando», «Ajustes»…): su id y su atajo (con la sintaxis
@@ -160,10 +161,11 @@ impl Row {
     }
 
     fn of_command(c: &Command, section: Option<&'static str>) -> Row {
+        let model = c.registry_model();
         Row {
             hotkey: c.hotkey.as_deref().map(symbols),
-            provider: c.registry_model().provider.to_string(),
-            model: c.registry_model().id.to_string(),
+            provider: model.provider.to_string(),
+            model: model.id.to_string(),
             arguments: c.arguments(),
             uses: uses(c),
             sources: c.sources(),
@@ -202,10 +204,9 @@ pub fn rows(
 ) -> Vec<Row> {
     let searching = !query.trim().is_empty();
     let ranked: &[drafts::Entry] = if searching { drafts } else { &[] };
-    let titles: Vec<&str> = (fixed.iter().map(|f| f.title))
-        .chain(ranked.iter().map(|d| d.title.as_str()))
-        .collect();
-    let hits = rank(commands, &titles, query, recents);
+    let fixed_titles: Vec<&str> = fixed.iter().map(|f| f.title).collect();
+    let draft_titles: Vec<&str> = ranked.iter().map(|d| d.title.as_str()).collect();
+    let hits = rank(commands, &fixed_titles, &draft_titles, query, recents);
     let suggested = if searching {
         0
     } else {
@@ -224,13 +225,13 @@ pub fn rows(
         };
         match hit {
             Hit::Command(i) => Row::of_command(&commands[i], section),
-            Hit::Fixed(i) if i < fixed.len() => {
+            Hit::Fixed(i) => {
                 let f = &fixed[i];
                 let mut row = Row::plain(f.id.into(), f.title.into(), f.kind, section);
                 row.hotkey = f.hotkey.as_deref().map(symbols);
                 row
             }
-            Hit::Fixed(i) => Row::of_draft(&ranked[i - fixed.len()], section),
+            Hit::Draft(i) => Row::of_draft(&ranked[i], section),
         }
     }));
     rows
@@ -255,10 +256,16 @@ pub fn symbols(hotkey: &str) -> String {
         .collect()
 }
 
-/// Orden de las filas para `query`: por coincidencia y luego por uso reciente, comandos y filas
-/// fijas (por su título) juntos. Con la búsqueda vacía, todos: los recientes primero, luego los
-/// comandos en el orden de `commands.toml` y al final las fijas en el de `fixed`.
-fn rank(commands: &[Command], fixed: &[&str], query: &str, recents: &Recents) -> Vec<Hit> {
+/// Orden de las filas para `query`: por coincidencia y luego por uso reciente, comandos, filas
+/// fijas y Borradores (por su título) juntos. Con la búsqueda vacía, todos: los recientes primero,
+/// luego los comandos en el orden de `commands.toml`, las fijas en el de `fixed` y los Borradores.
+fn rank(
+    commands: &[Command],
+    fixed: &[&str],
+    drafts: &[&str],
+    query: &str,
+    recents: &Recents,
+) -> Vec<Hit> {
     let query = fold(query.trim());
     let best = |fields: &mut dyn Iterator<Item = &str>| {
         fields.map(|f| score(&fold(f), &query)).max().flatten()
@@ -275,8 +282,11 @@ fn rank(commands: &[Command], fixed: &[&str], query: &str, recents: &Recents) ->
             .chain((fixed.iter().enumerate()).filter_map(|(i, title)| {
                 Some((best(&mut std::iter::once(*title))?, 0, Hit::Fixed(i)))
             }))
+            .chain((drafts.iter().enumerate()).filter_map(|(i, title)| {
+                Some((best(&mut std::iter::once(*title))?, 0, Hit::Draft(i)))
+            }))
             .collect();
-    // Estable: a igual puntuación y recencia, el orden de entrada (comandos, luego fijas).
+    // Estable: a igual puntuación y recencia, el orden de entrada (comandos, fijas, Borradores).
     scored.sort_by_key(|&(s, last, _)| Reverse((s, last)));
     scored.into_iter().map(|(_, _, hit)| hit).collect()
 }
@@ -372,11 +382,11 @@ mod tests {
 
     /// Los ids de los comandos en el orden de `rank` (sin filas fijas).
     fn ids<'a>(config: &'a Config, query: &str, recents: &Recents) -> Vec<&'a str> {
-        rank(&config.commands, &[], query, recents)
+        rank(&config.commands, &[], &[], query, recents)
             .into_iter()
             .map(|hit| match hit {
                 Hit::Command(i) => config.commands[i].id.get_ref().as_str(),
-                Hit::Fixed(_) => unreachable!("sin filas fijas"),
+                Hit::Fixed(_) | Hit::Draft(_) => unreachable!("sin filas fijas ni Borradores"),
             })
             .collect()
     }
@@ -403,7 +413,7 @@ mod tests {
             ("recrear", "Recrear imagen", ""),
         ]);
         let fixed = ["Zapdos Notes", "Crear comando", "Ajustes"];
-        let rank = |q| rank(&c.commands, &fixed, q, &Recents::default());
+        let rank = |q| rank(&c.commands, &fixed, &[], q, &Recents::default());
         // «cre»: el prefijo de «Crear comando» antes que la subcadena de «Recrear»; las
         // letras sueltas de «Traducir…» y «Explicar…» no cuentan.
         assert_eq!(rank("cre"), [Hit::Fixed(1), Hit::Command(2)]);
@@ -453,7 +463,7 @@ mod tests {
             ("f", "F", ""),
             ("g", "G", ""),
         ]);
-        let n = |r: &Recents| suggestions(&c.commands, &rank(&c.commands, &[], "", r), r);
+        let n = |r: &Recents| suggestions(&c.commands, &rank(&c.commands, &[], &[], "", r), r);
         // Sin usos: ninguna sugerencia, solo comandos.
         assert_eq!(n(&Recents::default()), 0);
         let mut r = Recents::default();
