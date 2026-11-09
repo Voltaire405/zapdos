@@ -33,7 +33,7 @@ impl Recents {
 
 /// Lo que el usuario elige en el launcher: una variante por clase de elección. La UI lo envía
 /// tal cual (`Choice` en `keys.ts`, escrito a mano como espejo); una elección mal formada falla
-/// al deserializarse.
+/// al deserializarse. Crear, Ajustes y abrir un Borrador no están: la UI los resuelve sola.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Choice {
@@ -51,16 +51,10 @@ pub enum Choice {
         entry: String,
         action: PasteAction,
     },
-    Create,
     Import,
     /// Exportar todos los comandos, o solo `command`.
     Export {
         command: Option<String>,
-    },
-    Settings,
-    /// Abrir un Borrador en el editor (`key`: el id del comando, o la clave del nuevo).
-    Draft {
-        key: String,
     },
 }
 
@@ -720,19 +714,10 @@ mod tests {
         );
         let export: Choice = serde_json::from_str(r#"{"type":"export","command":null}"#).unwrap();
         assert_eq!(export, Choice::Export { command: None });
-        let draft: Choice = serde_json::from_str(r#"{"type":"draft","key":":nuevo"}"#).unwrap();
-        assert_eq!(
-            draft,
-            Choice::Draft {
-                key: ":nuevo".into()
-            }
-        );
         for (json, choice) in [
             (r#"{"type":"notes"}"#, Choice::Notes),
             (r#"{"type":"chat"}"#, Choice::Chat),
-            (r#"{"type":"create"}"#, Choice::Create),
             (r#"{"type":"import"}"#, Choice::Import),
-            (r#"{"type":"settings"}"#, Choice::Settings),
         ] {
             assert_eq!(serde_json::from_str::<Choice>(json).unwrap(), choice);
         }
@@ -748,7 +733,6 @@ mod tests {
             r#"{"type":"paste","entry":"e1"}"#,               // pegar sin acción
             r#"{"type":"paste","entry":"e1","action":"explode"}"#, // acción desconocida
             r#"{"type":"paste","action":"paste"}"#,           // pegar sin entrada
-            r#"{"type":"draft"}"#,                            // borrador sin clave
         ] {
             assert!(serde_json::from_str::<Choice>(bad).is_err(), "{bad}");
         }

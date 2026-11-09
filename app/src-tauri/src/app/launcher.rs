@@ -184,8 +184,6 @@ fn pick_and_run(
             hide(app);
             return super::export::run(app, command, None);
         }
-        // La UI las resuelve sin pasar por aquí (editor, Ajustes): el launcher no ejecuta nada.
-        Choice::Create | Choice::Settings | Choice::Draft { .. } => return,
         Choice::Run {
             id,
             arguments,

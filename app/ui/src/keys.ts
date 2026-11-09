@@ -9,11 +9,8 @@ export type Choice =
   | { type: "chat" }
   | { type: "notes" }
   | { type: "paste"; entry: string; action: "paste" | "plain" | "copy" }
-  | { type: "create" }
   | { type: "import" }
-  | { type: "export"; command: string | null }
-  | { type: "settings" }
-  | { type: "draft"; key: string };
+  | { type: "export"; command: string | null };
 
 /** Una fila tal como la envía Rust (`launcher::Row`). */
 export type Row = {
