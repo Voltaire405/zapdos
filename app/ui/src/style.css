@@ -847,10 +847,13 @@ pre {
 .dropdown .control .glyph:last-child {
   color: var(--muted);
 }
-.dropdown-list {
+/* `.popup.…`: el `.popup` genérico (más abajo) fija `right`, `bottom`, `width` y un `max-height`
+   en % de la altura del propio desplegable, y la lista se quedaba en 0 de alto. */
+.popup.dropdown-list {
   position: absolute;
   inset: calc(100% + 4px) 0 auto 0;
   width: auto;
+  max-height: none;
   z-index: 5;
   margin: 0;
   padding: 6px;

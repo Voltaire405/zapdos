@@ -111,6 +111,15 @@ for (const stop of ["synth-pink", "synth-violet", "synth-cyan"]) {
   }
 }
 
+// El `.popup` genérico (más abajo en el CSS) fija `bottom`, `width` y un `max-height` en %; sin
+// ganarle en especificidad, la lista de un desplegable medía 0 de alto y no se veía.
+test("la lista del desplegable gana al .popup genérico en especificidad", () => {
+  const rule = css.match(/\.popup\.dropdown-list\s*{([^}]*)}/);
+  assert.ok(rule, "falta `.popup.dropdown-list`");
+  assert.match(rule[1], /max-height:\s*none/);
+  assert.match(rule[1], /width:\s*auto/);
+});
+
 test("el contraste se mide de verdad: blanco sobre blanco no pasa", () => {
   assert.ok(contrast(white, white) < 1.01);
 });
