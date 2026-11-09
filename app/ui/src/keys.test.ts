@@ -314,6 +314,17 @@ test("⌘K sobre un Borrador ofrece Abrir y Descartar borrador; Descartar sale c
   assert.equal(r.state.menu, null, "el menú se cierra");
 });
 
+test("⌘K → Abrir o Descartar borrador sobre una fila que ya no es un Borrador no hace nada", () => {
+  // El menú se abrió sobre un Borrador y las filas cambiaron antes de elegir.
+  const open = { ...initial, selected: 2, menu: MENU };
+  for (const action of ["draft", "discard"] as const) {
+    const r = pickAction(open, rows, action);
+    assert.equal(r.effect, null);
+    assert.equal(r.state.menu, null, "el menú se cierra");
+  }
+  assert.equal(pickAction({ ...open, selected: 99 }, rows, "draft").effect, null, "ni fila");
+});
+
 test("navigate: ⌘Enter no es de la lista", () => {
   assert.equal(navigate(1, 3, "Enter", true), null);
   assert.deepEqual(navigate(1, 3, "Enter"), { at: 1, effect: "pick" });

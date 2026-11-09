@@ -244,7 +244,9 @@ function launchRow(s: State, row: Row, review: boolean): Result {
 export function pickAction(s: State, rows: Row[], action: MenuItem["id"]): Result {
   const row = rows[s.selected];
   const closed = { ...s, menu: null };
-  if (action === "draft" || action === "discard") return done(closed, { type: action, key: row.draft! });
+  // Las filas pudieron cambiar con el menú abierto: sin fila (o sin Borrador) no hay nada que hacer.
+  if (!row) return done(closed);
+  if (action === "draft" || action === "discard") return done(closed, row.draft ? { type: action, key: row.draft } : null);
   if (action === "run" || action === "review") return launchRow(closed, row, action === "review");
   if (action === "settings") return done(closed, { type: "settings" });
   return done(closed, { type: action, id: row.id });
