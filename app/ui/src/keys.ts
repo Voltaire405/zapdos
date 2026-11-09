@@ -55,7 +55,7 @@ export type MenuItem = {
 export const COMMAND_ACTIONS: MenuItem[] = [
   { id: "run", label: "Ejecutar", icon: "play", keys: ["↵"], group: 0 },
   { id: "review", label: "Ejecutar sin acción", icon: "eye", keys: ["⌘", "↵"], group: 0 },
-  { id: "edit", label: "Editar", icon: "edit", group: 1 },
+  { id: "edit", label: "Editar", icon: "edit", keys: ["⌘", "E"], group: 1 },
   { id: "duplicate", label: "Duplicar", icon: "copy", group: 1 },
   { id: "export", label: "Exportar", icon: "export", group: 1 },
   { id: "delete", label: "Eliminar", icon: "trash", group: 2 },
@@ -183,6 +183,8 @@ export function onKey(s: State, rows: Row[], k: Key): { state: State; effect: Ef
   // Otra fila resaltada: sus campos empiezan vacíos.
   const select = (i: number) => done({ ...initial, query: s.query, selected: i });
   const cmdK = k.meta && k.key === "k";
+  // El atajo de «Editar» del menú ⌘K, con o sin el menú abierto.
+  const cmdE = k.meta && k.key === "e";
   if (s.confirm !== null) {
     const closed = { ...s, confirm: null };
     if (k.key === "Enter") return done(closed, { type: "delete", id: s.confirm });
@@ -205,6 +207,7 @@ export function onKey(s: State, rows: Row[], k: Key): { state: State; effect: Ef
     if (k.key === "ArrowDown") return done({ ...s, menu: Math.min(s.menu + 1, Math.max(items.length - 1, 0)) });
     if (k.key === "ArrowUp") return done({ ...s, menu: Math.max(s.menu - 1, 0) });
     if (k.key === "Escape" || cmdK) return done(closed);
+    if (cmdE) return done(closed, { type: "edit", id: row.id });
     if (k.key === "Enter") {
       const action = items[s.menu]?.id;
       if (!action) return done(s);
@@ -217,7 +220,9 @@ export function onKey(s: State, rows: Row[], k: Key): { state: State; effect: Ef
     return { state: s, effect: null, handled: false };
   }
   // Solo sobre un comando (las filas fijas no tienen modelo) y desde la búsqueda.
-  if (cmdK) return done(row?.model && s.field === null && !s.radio ? { ...s, menu: 0 } : s);
+  const onCommand = row?.model && s.field === null && !s.radio;
+  if (cmdK) return done(onCommand ? { ...s, menu: 0 } : s);
+  if (cmdE) return done(s, onCommand ? { type: "edit", id: row.id } : null);
   // Con el foco en los radios, ←/→ y espacio cambian la fuente.
   if (s.radio && sources.length && [" ", "ArrowLeft", "ArrowRight"].includes(k.key)) {
     const n = sources.length;
