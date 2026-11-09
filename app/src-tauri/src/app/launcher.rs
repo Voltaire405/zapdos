@@ -62,6 +62,24 @@ struct Opened {
     highlight: Option<String>,
     clipboard: bool,
     target: Option<String>,
+    /// El resultado de la acción que trajo de vuelta al launcher (guardar un comando, un fallo).
+    notice: Option<Notice>,
+}
+
+/// Lo que dice la píldora del pie del launcher (`Toast.tsx`): `ok` o fallo, título y detalle.
+#[derive(Clone, Serialize)]
+pub struct Notice {
+    ok: bool,
+    title: String,
+    detail: Option<String>,
+}
+
+/// El aviso para la próxima apertura: quien vuelve al launcher lo deja aquí y `pick_and_run` lo
+/// entrega con las filas (abrir es asíncrono: un evento aparte llegaría antes o después).
+static NOTICE: Mutex<Option<Notice>> = Mutex::new(None);
+
+pub fn notice(ok: bool, title: String, detail: Option<String>) {
+    *NOTICE.lock().unwrap() = Some(Notice { ok, title, detail });
 }
 
 /// Registra el atajo de `[launcher]` (`hotkey_macos` manda sobre `hotkey`).
@@ -143,6 +161,7 @@ fn pick_and_run(
         highlight: highlight.filter(|_| !clipboard),
         clipboard,
         target: launch.destination().name.clone(),
+        notice: NOTICE.lock().unwrap().take(),
     };
     let _ = window.emit("launcher://open", opened);
     present(&window);
@@ -158,7 +177,7 @@ fn pick_and_run(
         Choice::Chat => {
             super::BACK_TO_LAUNCHER.store(true, Ordering::Relaxed);
             match super::run_chat(app, &window, launch, ticket) {
-                Ok(r) => report(app, &window, "Chat", &r),
+                Ok(r) => report(app, "Chat", &r),
                 Err(e) => {
                     hide(app);
                     notify(app, &e);
@@ -207,7 +226,7 @@ fn pick_and_run(
         Ok(launch) => launch,
         Err(r) => {
             hide(app);
-            return report(app, &window, &command.title, &r);
+            return report(app, &command.title, &r);
         }
     };
     super::status_icon::update(app, |m| m.push_recent(&id, &command.title));
@@ -219,7 +238,7 @@ fn pick_and_run(
             return notify(app, &e);
         }
     };
-    report(app, &window, &command.title, &r);
+    report(app, &command.title, &r);
 }
 
 /// Antes de la copia simulada: oculta el panel y espera (hasta `FOCUS_TIMEOUT`) a que
@@ -329,8 +348,8 @@ pub async fn delete_command(app: AppHandle, id: String, query: String) -> Result
     let config = match written {
         Ok(written) => written.or_else(|| current_config(&app)),
         Err(e) => {
+            // La vista muestra el error en su píldora del pie.
             eprintln!("zapdos: comando sin eliminar: {e}");
-            notify(&app, &format!("No se pudo eliminar el comando: {e}"));
             return Err(e);
         }
     };

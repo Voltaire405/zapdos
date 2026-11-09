@@ -187,6 +187,11 @@ pub async fn save_command(
     draft: Draft,
 ) -> Result<String, String> {
     let key = Key::of(id.as_deref(), from.as_deref());
+    let done = match (&id, &from) {
+        (Some(_), _) => "Comando actualizado",
+        (None, Some(_)) => "Comando duplicado",
+        (None, None) => "Comando creado",
+    };
     let r = save(&app, id.as_deref(), from.as_deref(), &draft);
     match &r {
         Ok(id) => {
@@ -195,6 +200,7 @@ pub async fn save_command(
             // como Borrador.
             let _ = with_drafts(&app, |s| s.discard(&key));
             forget_form();
+            launcher::notice(true, done.into(), Some(draft.title.clone()));
             launcher::open(&app);
         }
         Err(e) => eprintln!("zapdos: comando sin guardar: {e}"),

@@ -74,7 +74,7 @@ export type MenuItem = {
 export const COMMAND_ACTIONS: MenuItem[] = [
   { id: "run", label: "Ejecutar", icon: "play", keys: ["↵"], group: 0 },
   { id: "review", label: "Ejecutar sin acción", icon: "eye", keys: ["⌘", "↵"], group: 0 },
-  { id: "edit", label: "Editar", icon: "edit", group: 1 },
+  { id: "edit", label: "Editar", icon: "edit", keys: ["⌘", "E"], group: 1 },
   { id: "duplicate", label: "Duplicar", icon: "copy", group: 1 },
   { id: "export", label: "Exportar", icon: "export", group: 1 },
   { id: "delete", label: "Eliminar", icon: "trash", group: 2 },
@@ -264,9 +264,17 @@ export function onKey(s: State, rows: Row[], k: Key): Result {
   // Otra fila resaltada: sus campos empiezan vacíos.
   const select = (i: number) => done({ ...initial, query: s.query, selected: i });
   const cmdK = k.meta && k.key === "k";
-  if (s.menu !== null) return cmdK ? done({ ...s, menu: null }) : { state: s, effect: null, handled: false };
+  // El atajo de «Editar» del menú ⌘K, con o sin el menú abierto: solo sobre un comando y desde la búsqueda.
+  const cmdE = k.meta && k.key === "e";
+  const onCommand = row?.kind === "command" && s.field === null && !s.radio;
+  if (s.menu !== null) {
+    if (cmdK) return done({ ...s, menu: null });
+    if (cmdE && onCommand && !s.menu.confirming) return done({ ...s, menu: null }, { type: "edit", id: row.id });
+    return { state: s, effect: null, handled: false };
+  }
   // Solo sobre un comando o un Borrador y desde la búsqueda.
   if (cmdK) return done(hasMenu(row) && s.field === null && !s.radio ? { ...s, menu: MENU } : s);
+  if (cmdE) return done(s, onCommand ? { type: "edit", id: row.id } : null);
   // Con el foco en los radios, ←/→ y espacio cambian la fuente.
   if (s.radio && sources.length && [" ", "ArrowLeft", "ArrowRight"].includes(k.key)) {
     const n = sources.length;

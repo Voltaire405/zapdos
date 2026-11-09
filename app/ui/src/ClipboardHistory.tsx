@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { Dropdown } from "./Dropdown";
 import { Glyph } from "./Glyph";
 import { Popup } from "./Popup";
+import { Toast, useToast } from "./Toast";
 import { MENU, menuAsk, step, type Choice, type Menu } from "./keys";
 import { FILTERS, KIND, actions, info, menuItems, section, selectedIndex, shortcut, visible, type ActionId, type Entry, type Filter } from "./clipboardState";
 
@@ -19,6 +20,7 @@ export function ClipboardHistory({ target, standalone, onBack }: { target: strin
   const [menu, setMenu] = useState<Menu | null>(null);
   const [error, setError] = useState("");
   const [image, setImage] = useState<string>();
+  const { toast, show } = useToast();
   const search = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const follow = useRef(false);
@@ -64,19 +66,33 @@ export function ClipboardHistory({ target, standalone, onBack }: { target: strin
   const run = (id: ActionId) => {
     if (!entry) return;
     setMenu(null);
-    const done = (p: Promise<unknown>) => p.then(reload).catch((e) => setError(String(e)));
+    // El resultado de cada acción que deja la ventana abierta, en la píldora del pie.
+    const done = (p: Promise<unknown>, ok: string, fail: string) =>
+      p.then(reload).then(
+        () => show(true, ok, entry.title),
+        (e) => show(false, fail, e),
+      );
     if (id === "paste" || id === "copy" || id === "plain") {
       // Rust oculta la ventana, devuelve el foco al destino y pega (o solo copia).
       invoke("launch", { choice: { type: "paste", entry: entry.id, action: id } satisfies Choice });
     } else if (id === "quicklook" || id === "finder") {
-      invoke("clipboard_open", { id: entry.id, quickLook: id === "quicklook" }).catch((e) => setError(String(e)));
-    } else if (id === "pin") done(invoke("clipboard_pin", { id: entry.id, pinned: !entry.pinned }));
-    else if (id === "delete") {
+      invoke("clipboard_open", { id: entry.id, quickLook: id === "quicklook" }).catch((e) =>
+        show(false, id === "quicklook" ? "No se pudo abrir Vista rápida" : "No se pudo mostrar en Finder", e),
+      );
+    } else if (id === "pin") {
+      const pinned = !entry.pinned;
+      done(invoke("clipboard_pin", { id: entry.id, pinned }), pinned ? "Entrada fijada" : "Entrada desfijada", "No se pudo fijar la entrada");
+    } else if (id === "delete") {
       // La siguiente ocupa su sitio.
       setSelected({ id: null, index: at });
-      done(invoke("clipboard_delete", { id: entry.id }));
+      done(invoke("clipboard_delete", { id: entry.id }), "Entrada eliminada", "No se pudo eliminar la entrada");
     }
-    else if (id === "deleteAll") done(invoke("clipboard_delete_all"));
+    else if (id === "deleteAll") {
+      invoke("clipboard_delete_all").then(
+        () => (reload(), show(true, "Historial vaciado", "Las fijadas se conservan")),
+        (err) => show(false, "No se pudo vaciar el historial", err),
+      );
+    }
   };
   const back = () => (standalone ? invoke("close_launcher") : onBack());
 
@@ -198,6 +214,7 @@ export function ClipboardHistory({ target, standalone, onBack }: { target: strin
         />
       )}
       <footer className="actions">
+        <Toast toast={toast} />
         {entry && !menu && (
           <div className="pill">
             <button type="button" className="primary" onMouseDown={(e) => (e.preventDefault(), run(enter.id))}>

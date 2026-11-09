@@ -195,6 +195,20 @@ test("⌘K → Ejecutar sin acción y Ajustes, con sus atajos de siempre", () =>
   assert.equal(r.state.menu, null);
 });
 
+test("⌘K → Editar y ⌘E abren el editor del comando resaltado; ⌘E solo sobre un comando", () => {
+  const edit = { type: "edit", id: "sel" };
+  assert.deepEqual(pick(2, "edit").effect, edit);
+  assert.deepEqual(onKey({ ...initial, selected: 2 }, rows, key("e", { meta: true })).effect, edit);
+  // Con el menú abierto también, y lo cierra.
+  const inMenu = onKey({ ...initial, selected: 2, menu: MENU }, rows, key("e", { meta: true }));
+  assert.deepEqual(inMenu.effect, edit);
+  assert.equal(inMenu.state.menu, null);
+  // Las filas fijas no se editan, ni con el foco en un argumento.
+  assert.equal(onKey({ ...initial, selected: 3 }, [...rows, create], key("e", { meta: true })).effect, null);
+  assert.equal(onKey({ ...initial, selected: 1, field: 0 }, rows, key("e", { meta: true })).effect, null);
+  assert.deepEqual(COMMAND_ACTIONS.find((a) => a.id === "edit")?.keys, ["⌘", "E"]);
+});
+
 test("⌘K → Duplicar abre el editor con una copia del comando resaltado", () => {
   const r = pick(2, "duplicate");
   assert.deepEqual(r.effect, { type: "duplicate", id: "sel" });

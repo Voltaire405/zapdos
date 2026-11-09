@@ -76,6 +76,23 @@ test("--fg sobre la opción resaltada del acrílico cumple AA", () => {
   assert.ok(c >= 4.5, `${c.toFixed(2)}:1`);
 });
 
+// Píldora de resultado del pie (Toast): título (--fg) y detalle (--toast-detail) sobre el acrílico con el
+// tinte de cada desenlace; el punto es decorativo y pide 3:1 sobre el acrílico.
+for (const tint of ["toast-ok", "toast-fail"]) {
+  for (const fg of ["fg", "toast-detail"]) {
+    test(`--${fg} sobre --${tint} de la píldora de resultado cumple AA`, () => {
+      const c = contrast(parse(token(fg)), over(parse(token(tint)), acrylic));
+      assert.ok(c >= 4.5, `${c.toFixed(2)}:1`);
+    });
+  }
+}
+for (const dot of ["ok", "fail"]) {
+  test(`el punto --${dot} de la píldora de resultado cumple 3:1`, () => {
+    const c = contrast(parse(token(dot)), acrylic);
+    assert.ok(c >= 3, `${c.toFixed(2)}:1`);
+  });
+}
+
 // Botones redondos del chat: --fg sobre la parte más clara del relieve, ya con hover.
 test("--fg sobre los botones en relieve del chat cumple AA", () => {
   const c = contrast(parse(token("fg")), over(parse(token("relief-shine")), panel));
@@ -93,6 +110,15 @@ for (const stop of ["synth-pink", "synth-violet", "synth-cyan"]) {
     });
   }
 }
+
+// El `.popup` genérico (más abajo en el CSS) fija `bottom`, `width` y un `max-height` en %; sin
+// ganarle en especificidad, la lista de un desplegable medía 0 de alto y no se veía.
+test("la lista del desplegable gana al .popup genérico en especificidad", () => {
+  const rule = css.match(/\.popup\.dropdown-list\s*{([^}]*)}/);
+  assert.ok(rule, "falta `.popup.dropdown-list`");
+  assert.match(rule[1], /max-height:\s*none/);
+  assert.match(rule[1], /width:\s*auto/);
+});
 
 test("el contraste se mide de verdad: blanco sobre blanco no pasa", () => {
   assert.ok(contrast(white, white) < 1.01);
