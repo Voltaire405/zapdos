@@ -17,12 +17,12 @@ En este ticket la sección se arma donde hoy se arman las filas del launcher. Pa
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Tests del almacén en core con carpeta temporal: guardar y listar; uno por comando más el nuevo; descartar; sobrevive a recargar.
-- [ ] Esc con cambios vuelve al launcher sin diálogo y deja la fila «Borrador»; Esc sin cambios no deja nada.
-- [ ] Enter sobre la fila dice «Abrir borrador» y abre el editor con los cambios; «Editar» y «Crear comando» retoman su Borrador.
-- [ ] Guardar el comando elimina su fila de Borrador.
-- [ ] La sección y la etiqueta siguen `docs/agents/design-system.md`.
-- [ ] Los casos del e2e `editor` que esperan el diálogo de confirmación pasan a esperar el Borrador; `TESTING.md` lo refleja.
-- [ ] Suite liviano verde.
+- [x] Tests del almacén en core con carpeta temporal: guardar y listar; uno por comando más el nuevo; descartar; sobrevive a recargar.
+- [x] Esc con cambios vuelve al launcher sin diálogo y deja la fila «Borrador»; Esc sin cambios no deja nada.
+- [x] Enter sobre la fila dice «Abrir borrador» y abre el editor con los cambios; «Editar» y «Crear comando» retoman su Borrador.
+- [x] Guardar el comando elimina su fila de Borrador.
+- [x] La sección y la etiqueta siguen `docs/agents/design-system.md`.
+- [x] Los casos del e2e `editor` que esperan el diálogo de confirmación pasan a esperar el Borrador; `TESTING.md` lo refleja.
+- [x] Suite liviano verde.
