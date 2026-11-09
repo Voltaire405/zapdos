@@ -11,11 +11,11 @@ Desaparecen el aviso «Guarda o descarta los cambios del editor…», el bloqueo
 
 **Blocked by:** 01, 02
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] La tabla de la decisión de atajo gana: editor con cambios → Borrador y vista del atajo; editor sin cambios → vista del atajo, sin Borrador.
-- [ ] Con el editor abierto (con o sin cambios), el atajo del launcher abre la búsqueda y el del historial abre el historial.
-- [ ] El atajo de un comando lo ejecuta aunque el editor tenga cambios, y los cambios quedan como Borrador.
-- [ ] El aviso de «editor sin guardar» y su estado ya no existen en el código.
-- [ ] El e2e `editor` cubre salir por un atajo con cambios y ver la fila «Borrador»; `TESTING.md` actualizado.
-- [ ] Suite liviano verde.
+- [x] La tabla de la decisión de atajo gana: editor con cambios → Borrador y vista del atajo; editor sin cambios → vista del atajo, sin Borrador.
+- [x] Con el editor abierto (con o sin cambios), el atajo del launcher abre la búsqueda y el del historial abre el historial.
+- [x] El atajo de un comando lo ejecuta aunque el editor tenga cambios, y los cambios quedan como Borrador.
+- [x] El aviso de «editor sin guardar» y su estado ya no existen en el código.
+- [x] El e2e `editor` cubre salir por un atajo con cambios y ver la fila «Borrador»; `TESTING.md` actualizado.
+- [x] Suite liviano verde.

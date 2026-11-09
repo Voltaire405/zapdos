@@ -21,7 +21,7 @@
 # Ticket 05: crear un comando desde el editor (gancho `--editor`), verlo en el launcher y
 #   ejecutarlo; editarlo y usar su atajo sin reiniciar; con el toml inválido, guardar falla
 #   con la línea y no toca el archivo.
-# Ticket 06: ⌘K → Duplicar y Eliminar, y un atajo de comando con el editor sin guardar.
+# Ticket 06: ⌘K → Duplicar y Eliminar, y un atajo de comando con el editor con cambios (lo ejecuta y deja el Borrador).
 # Borradores (launcher-seams 02): Esc en el editor con cambios deja la fila «Borrador», que Enter
 #   reabre; guardar la elimina.
 # Ticket 11:
@@ -799,21 +799,26 @@ check_editor() {
     for _ in 1 2; do "$APP/Contents/MacOS/zapdos" --launcher-key=ArrowDown; sleep 0.3; done
     "$APP/Contents/MacOS/zapdos" --launcher-key=Enter
     if wait_count "editor id=gritar" $((editors + 1)) 5; then
-      # Clic fuera oculta el panel; el atajo del launcher vuelve al mismo editor, sin
-      # abrir otro launcher ni otro editor.
-      local blurred keys; blurred=$(count "oculta al perder el foco")
+      # Clic fuera oculta el panel; el atajo del launcher cierra el editor sin cambios y abre la
+      # búsqueda (launcher-seams 03): ni vuelve al editor ni deja Borrador.
+      local blurred; blurred=$(count "oculta al perder el foco")
       osa 'tell application "Finder" to activate' >/dev/null
       wait_count "oculta al perder el foco" $((blurred + 1)) 3 || true
-      keys=$(count "ventana key=true"); launcher
-      # Negativa (sleep 0.5): que no se abra otro launcher ni otro editor.
-      if wait_count "ventana key=true" $((keys + 1)) 5 && sleep 0.5 \
-         && [[ "$(count "launcher visible_ms")" == $((opened + 1)) && "$(count "editor id=")" == $((editors + 1)) ]]; then
-        row "El atajo vuelve al editor" "✅" "$(grep 'ventana key=' "$LOG" | tail -1)"
+      launcher
+      if wait_count "launcher visible_ms" $((opened + 2)) 5 && [[ "$(count "editor id=")" == $((editors + 1)) ]] \
+         && [[ ! -s "$OUT/drafts.json" || "$(cat "$OUT/drafts.json")" == "[]" ]]; then
+        row "El atajo abre la búsqueda con el editor sin cambios" "✅" "$(grep 'launcher visible_ms' "$LOG" | tail -1)"
       else
-        row "El atajo vuelve al editor" "❌" "$(grep -E 'launcher visible_ms|editor id=|ventana key=' "$LOG" | tail -2 | tr '\n' ' ')"
+        row "El atajo abre la búsqueda con el editor sin cambios" "❌" "$(grep -E 'launcher visible_ms|editor id=' "$LOG" | tail -2 | tr '\n' ' ')"
       fi
+      # ⌘K → Editar otra vez y Esc: vuelve al launcher.
+      wait_key 3 || true
+      "$APP/Contents/MacOS/zapdos" --launcher-key=Meta+k; sleep 0.3
+      for _ in 1 2; do "$APP/Contents/MacOS/zapdos" --launcher-key=ArrowDown; sleep 0.3; done
+      "$APP/Contents/MacOS/zapdos" --launcher-key=Enter
+      wait_count "editor id=gritar" $((editors + 2)) 5 || true
       sleep 0.5; key 53                  # Esc (el editor listo para Esc no sale en el log)
-      if wait_count "launcher visible_ms" $((opened + 2)) 5; then
+      if wait_count "launcher visible_ms" $((opened + 3)) 5; then
         row "⌘K → Editar y Esc" "✅" "$(grep 'editor id=' "$LOG" | tail -1)"
       else
         row "⌘K → Editar y Esc" "❌" "Esc no volvió al launcher; $(tail -1 "$LOG")"
@@ -867,12 +872,12 @@ check_editor() {
   wait_count "configuración cargada" $((loads + 1)) 5 || true
 }
 
-# Ticket 06: con el editor abierto y cambios sin guardar, un atajo de comando se ignora con
-# aviso y el borrador sigue ahí; ⌘K → Duplicar abre una copia «… (copia)» sin atajo, y
+# Ticket 06: con el editor abierto y cambios sin guardar, un atajo de comando lo ejecuta y deja
+# el Borrador (launcher-seams 03); ⌘K → Duplicar abre una copia «… (copia)» sin atajo, y
 # ⌘K → Eliminar (confirmado) lo quita del launcher y del toml y su atajo deja de hacer nada.
 # Las teclas van por `--launcher-key` y `--editor-key`, y los campos por `--editor-set`.
 check_duplicate_delete() {
-  say "Duplicar y eliminar desde ⌘K; atajo con el editor sin guardar"
+  say "Duplicar y eliminar desde ⌘K; atajo de comando con el editor sin guardar"
   cp "$TOML" "$OUT/commands.orig.toml"
   local z="$APP/Contents/MacOS/zapdos"
   lk() { "$z" "--launcher-key=$1"; sleep 0.3; }   # las teclas del panel no salen en el log
@@ -895,20 +900,29 @@ check_duplicate_delete() {
     lk Meta+k; lk ArrowDown; lk ArrowDown; lk Enter   # ⌘K → Editar (la tercera)
     wait_count "editor id=mayus" $((editors + 1)) 5 || true
     "$z" '--editor-set={"title":"Mayúsculas cambiado"}'; sleep 0.5   # rellenar el campo no sale en el log
-    ignored=$(count "el editor tiene cambios sin guardar"); ready=$(count "resultado listo")
-    key 32 "control down, option down"        # ⌃⌥U
-    wait_count "el editor tiene cambios sin guardar" $((ignored + 1)) 3 || true
-    sleep 2                                    # negativa: que no llegue ningún resultado
-    saved=$(count "comando guardado id=mayus$"); rows=$(count "launcher filas=")
-    ek Meta+Enter                             # el borrador sigue: ⌘Enter lo guarda
-    if [[ "$(count "el editor tiene cambios sin guardar")" == $((ignored + 1)) && "$(count "resultado listo")" == "$ready" ]] \
-       && wait_count "comando guardado id=mayus$" $((saved + 1)) 5 && [[ "$(field mayus title)" == "Mayúsculas cambiado" ]]; then
-      row "Atajo con el editor sin guardar" "✅" "$(grep 'atajo ignorado' "$LOG" | tail -1)"
+    ready=$(count "resultado listo")
+    key 32 "control down, option down"        # ⌃⌥U: ejecuta el comando aunque el editor tenga cambios
+    if wait_count "resultado listo" $((ready + 1)) 60 && grep -q "Mayúsculas cambiado" "$OUT/drafts.json" 2>/dev/null; then
+      row "Atajo de comando con el editor sin guardar" "✅" "ejecutó y dejó el Borrador; $(grep 'resultado listo' "$LOG" | tail -1)"
     else
-      row "Atajo con el editor sin guardar" "❌" "$(grep -E 'atajo ignorado|comando (guardado|sin guardar)|resultado listo' "$LOG" | tail -2 | tr '\n' ' ')"
+      row "Atajo de comando con el editor sin guardar" "❌" "$(grep -E 'atajo ignorado|resultado listo' "$LOG" | tail -2 | tr '\n' ' '); $(head -c 200 "$OUT/drafts.json" 2>/dev/null)"
+    fi
+    # El Borrador queda arriba del launcher: Esc descarta el resultado, se retoma y ⌘Enter lo guarda.
+    wait_key 2 || true; key 53; wait_hidden 3 || true
+    opened=$(count "launcher visible_ms"); editors=$(count "editor id=mayus"); saved=$(count "comando guardado id=mayus$")
+    launcher
+    if wait_count "launcher visible_ms" $((opened + 1)) 5 && wait_key 3 && [[ "$(last_rows | head -1)" == "borrador:mayus" ]]; then
+      lk Enter
+      wait_count "editor id=mayus" $((editors + 1)) 5 || true
+      rows=$(count "launcher filas=")
+      ek Meta+Enter
+      wait_count "comando guardado id=mayus$" $((saved + 1)) 5 && [[ "$(field mayus title)" == "Mayúsculas cambiado" ]] \
+        || row "Atajo de comando con el editor sin guardar" "❌" "el Borrador no se guardó; $(grep -E 'comando (guardado|sin guardar)' "$LOG" | tail -1)"
+    else
+      row "Atajo de comando con el editor sin guardar" "❌" "el Borrador no abrió el launcher; $(grep 'launcher filas=' "$LOG" | tail -1)"
     fi
   else
-    row "Atajo con el editor sin guardar" "❌" "el launcher no apareció con «mayus»; $(tail -1 "$LOG")"
+    row "Atajo de comando con el editor sin guardar" "❌" "el launcher no apareció con «mayus»; $(tail -1 "$LOG")"
   fi
 
   # Guardar reabrió el launcher: ⌘K → Duplicar y ⌘Enter sin tocar nada.
@@ -1017,6 +1031,33 @@ check_drafts() {
     row "Borrador: abrirlo y guardar lo elimina" "✅" "$(grep 'launcher filas=' "$LOG" | tail -1)"
   else
     row "Borrador: abrirlo y guardar lo elimina" "❌" "$(grep -E 'comando (guardado|sin guardar)|launcher filas=' "$LOG" | tail -2 | tr '\n' ' ')"
+  fi
+  # Atajo del launcher con cambios (launcher-seams 03): con el editor visible el atajo cierra la
+  # ventana; el siguiente abre la búsqueda y el editor queda como Borrador.
+  pick close; wait_hidden 2 || true
+  opened=$(count "launcher visible_ms"); editors=$(count "editor id=mayus")
+  launcher
+  if wait_count "launcher visible_ms" $((opened + 1)) 5 && wait_key 3 && highlight mayus; then
+    lk Meta+k; lk ArrowDown; lk ArrowDown; lk Enter
+    wait_count "editor id=mayus" $((editors + 1)) 5 || true
+    "$z" '--editor-set={"title":"Mayúsculas por atajo"}'; sleep 0.5
+    launcher; wait_hidden 2 || true             # con la ventana visible, el atajo la cierra
+    rows=$(count "launcher filas="); opened=$(count "launcher visible_ms")
+    launcher                                    # el editor queda como Borrador y abre la búsqueda
+    if wait_count "launcher filas=" $((rows + 1)) 5 && [[ "$(last_rows | head -1)" == "borrador:mayus" ]] \
+       && grep -q "Mayúsculas por atajo" "$drafts" 2>/dev/null; then
+      row "Borrador: salir por el atajo del launcher" "✅" "$(grep 'launcher filas=' "$LOG" | tail -1)"
+    else
+      row "Borrador: salir por el atajo del launcher" "❌" "$(grep 'launcher filas=' "$LOG" | tail -1); $(head -c 200 "$drafts" 2>/dev/null)"
+    fi
+    editors=$(count "editor id=mayus"); saved=$(count "comando guardado id=mayus$")
+    wait_key 3 || true
+    lk Enter                                    # lo reabre y ⌘Enter lo guarda: no queda el Borrador
+    wait_count "editor id=mayus" $((editors + 1)) 5 || true
+    ek Meta+Enter
+    wait_count "comando guardado id=mayus$" $((saved + 1)) 5 || true
+  else
+    row "Borrador: salir por el atajo del launcher" "❌" "el launcher no apareció con «mayus»; $(tail -1 "$LOG")"
   fi
   pick close; wait_hidden 2 || true
   loads=$(count "configuración cargada")
