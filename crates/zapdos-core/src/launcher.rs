@@ -1,6 +1,7 @@
 //! Launcher: búsqueda difusa de comandos y uso reciente.
 
-use crate::config::{Command, Marker};
+use crate::config::{Argument, Command, Marker};
+use crate::drafts;
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -105,15 +106,165 @@ impl RowKind {
 /// Una fila que ordena `rank`: un comando (índice en `commands`) o una fila fija del launcher
 /// («Crear comando», «Ajustes»…; índice en `fixed`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Hit {
+enum Hit {
     Command(usize),
     Fixed(usize),
+}
+
+/// Una fila fija del launcher («Crear comando», «Ajustes»…): su id y su atajo (con la sintaxis
+/// de `commands.toml`, `Cmd+,`) los pone la app; el orden de entrada es el de la lista vacía.
+pub struct Fixed {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub hotkey: Option<String>,
+    pub kind: RowKind,
+}
+
+/// Una fila del launcher tal como la recibe la vista.
+#[derive(Debug, Clone, Serialize)]
+pub struct Row {
+    pub id: String,
+    pub title: String,
+    /// Atajo con los símbolos de macOS (`⌃⌥U`).
+    pub hotkey: Option<String>,
+    pub provider: String,
+    pub model: String,
+    /// Los campos que aparecen junto a la búsqueda al resaltarlo.
+    pub arguments: Vec<Argument>,
+    /// Los tipos de entrada que usa (`selection`, `clipboard`, `either`, `argument`); vacío si ninguno.
+    pub uses: Vec<&'static str>,
+    /// Las fuentes entre las que elige el usuario (radios); vacío si el prompt no tiene `{a|b}`.
+    pub sources: Vec<&'static str>,
+    /// El encabezado que va sobre esta fila («Borradores», «Sugerencias», «Comandos»); solo la
+    /// primera de cada sección, y solo con la búsqueda vacía.
+    pub section: Option<&'static str>,
+    /// La clave del Borrador (`drafts::Entry::key`) si la fila es uno; Enter lo abre en el editor.
+    pub draft: Option<String>,
+    /// La clase de la fila: de ella decide la UI qué hace Enter.
+    pub kind: RowKind,
+    /// La etiqueta de la acción de Enter («Ejecutar», «Abrir borrador»…).
+    pub enter: &'static str,
+}
+
+impl Row {
+    /// Una fila sin proveedor, entradas ni argumentos: las fijas y los Borradores.
+    fn plain(id: String, title: String, kind: RowKind, section: Option<&'static str>) -> Row {
+        Row {
+            id,
+            title,
+            hotkey: None,
+            provider: String::new(),
+            model: String::new(),
+            arguments: vec![],
+            uses: vec![],
+            sources: vec![],
+            section,
+            draft: None,
+            kind,
+            enter: kind.enter_label(),
+        }
+    }
+
+    fn of_command(c: &Command, section: Option<&'static str>) -> Row {
+        Row {
+            hotkey: c.hotkey.as_deref().map(symbols),
+            provider: c.registry_model().provider.to_string(),
+            model: c.registry_model().id.to_string(),
+            arguments: c.arguments(),
+            uses: uses(c),
+            sources: c.sources(),
+            ..Row::plain(
+                c.id.get_ref().clone(),
+                c.title.clone(),
+                RowKind::Command,
+                section,
+            )
+        }
+    }
+
+    fn of_draft(d: &drafts::Entry, section: Option<&'static str>) -> Row {
+        Row {
+            draft: Some(d.key.clone()),
+            ..Row::plain(
+                format!("borrador:{}", d.key),
+                d.title.clone(),
+                RowKind::Draft,
+                section,
+            )
+        }
+    }
+}
+
+/// Las filas finales del launcher para `query`, sin E/S. Con la búsqueda vacía: los Borradores
+/// primero (sección «Borradores»), luego, si ya se usó algún comando, «Sugerencias» (los 5 más
+/// recientes) y «Comandos», y al final las filas fijas en su orden. Al buscar no hay secciones y
+/// Borradores, comandos y filas fijas se rankean juntos por coincidencia y recencia.
+pub fn rows(
+    commands: &[Command],
+    fixed: &[Fixed],
+    drafts: &[drafts::Entry],
+    recents: &Recents,
+    query: &str,
+) -> Vec<Row> {
+    let searching = !query.trim().is_empty();
+    let ranked: &[drafts::Entry] = if searching { drafts } else { &[] };
+    let titles: Vec<&str> = (fixed.iter().map(|f| f.title))
+        .chain(ranked.iter().map(|d| d.title.as_str()))
+        .collect();
+    let hits = rank(commands, &titles, query, recents);
+    let suggested = if searching {
+        0
+    } else {
+        suggestions(commands, &hits, recents)
+    };
+    let leading = if searching { &[][..] } else { drafts };
+    let mut rows: Vec<Row> = (leading.iter().enumerate())
+        .map(|(n, d)| Row::of_draft(d, (n == 0).then_some("Borradores")))
+        .collect();
+    rows.extend(hits.into_iter().enumerate().map(|(n, hit)| {
+        let section = match n {
+            _ if suggested == 0 => None,
+            0 => Some("Sugerencias"),
+            n if n == suggested => Some("Comandos"),
+            _ => None,
+        };
+        match hit {
+            Hit::Command(i) => Row::of_command(&commands[i], section),
+            Hit::Fixed(i) if i < fixed.len() => {
+                let f = &fixed[i];
+                let mut row = Row::plain(f.id.into(), f.title.into(), f.kind, section);
+                row.hotkey = f.hotkey.as_deref().map(symbols);
+                row
+            }
+            Hit::Fixed(i) => Row::of_draft(&ranked[i - fixed.len()], section),
+        }
+    }));
+    rows
+}
+
+/// `Ctrl+Alt+K` → `⌃⌥K`, como lo escribe macOS.
+pub fn symbols(hotkey: &str) -> String {
+    hotkey
+        .split('+')
+        .map(|part| match part.to_ascii_lowercase().as_str() {
+            "ctrl" | "control" => "⌃".into(),
+            "shift" => "⇧".into(),
+            "alt" | "option" => "⌥".into(),
+            "super" | "cmd" | "command" | "meta" | "cmdorctrl" | "commandorcontrol" => "⌘".into(),
+            _ if part.len() == 1 => part.to_ascii_uppercase(),
+            // `KeyU`/`Digit1` (nombres de código) se muestran como U/1.
+            _ => match part.strip_prefix("Key").or(part.strip_prefix("Digit")) {
+                Some(k) if k.len() == 1 => k.to_ascii_uppercase(),
+                _ => part.to_string(),
+            },
+        })
+        .collect()
 }
 
 /// Orden de las filas para `query`: por coincidencia y luego por uso reciente, comandos y filas
 /// fijas (por su título) juntos. Con la búsqueda vacía, todos: los recientes primero, luego los
 /// comandos en el orden de `commands.toml` y al final las fijas en el de `fixed`.
-pub fn rank(commands: &[Command], fixed: &[&str], query: &str, recents: &Recents) -> Vec<Hit> {
+fn rank(commands: &[Command], fixed: &[&str], query: &str, recents: &Recents) -> Vec<Hit> {
     let query = fold(query.trim());
     let best = |fields: &mut dyn Iterator<Item = &str>| {
         fields.map(|f| score(&fold(f), &query)).max().flatten()
@@ -139,7 +290,7 @@ pub fn rank(commands: &[Command], fixed: &[&str], query: &str, recents: &Recents
 /// Con la búsqueda vacía: cuántas de las primeras filas de `hits` (salida de `rank`) son
 /// «Sugerencias», los hasta 5 comandos usados más recientemente, del más al menos reciente
 /// (`rank` ya los pone primero y en ese orden). 0 si no se ha usado ninguno.
-pub fn suggestions(commands: &[Command], hits: &[Hit], recents: &Recents) -> usize {
+fn suggestions(commands: &[Command], hits: &[Hit], recents: &Recents) -> usize {
     hits.iter()
         .take(5)
         .take_while(|h| matches!(h, Hit::Command(i) if recents.last(commands[*i].id.get_ref()) > 0))
@@ -148,7 +299,7 @@ pub fn suggestions(commands: &[Command], hits: &[Hit], recents: &Recents) -> usi
 
 /// Las entradas del comando, una por tipo y en el orden del prompt, para el badge de su fila:
 /// `selection`, `clipboard`, `either` (`{selection|clipboard}`) y `argument`.
-pub fn uses(command: &Command) -> Vec<&'static str> {
+fn uses(command: &Command) -> Vec<&'static str> {
     let mut out: Vec<&'static str> = Vec::new();
     for m in command.markers() {
         let kind = match m {
@@ -321,6 +472,206 @@ mod tests {
         }
         assert_eq!(n(&r), 5);
         assert_eq!(ids(&c, "", &r)[..5], ["f", "e", "d", "b", "a"]);
+    }
+
+    fn config_with_hotkey(commands: &[(&str, &str, Option<&str>)]) -> Config {
+        let mut src = String::new();
+        for (id, title, hotkey) in commands {
+            src += &format!(
+                "[[command]]\nid = \"{id}\"\ntitle = \"{title}\"\nprompt = \"{{selection}}\"\n"
+            );
+            if let Some(h) = hotkey {
+                src += &format!("hotkey = \"{h}\"\n");
+            }
+        }
+        Config::parse(&src).unwrap()
+    }
+
+    fn fixed() -> Vec<Fixed> {
+        let row = |id, title, hotkey: Option<&str>, kind| Fixed {
+            id,
+            title,
+            hotkey: hotkey.map(String::from),
+            kind,
+        };
+        vec![
+            row(
+                "zapdos:notas",
+                "Zapdos Notes",
+                Some("Alt+Cmd+N"),
+                RowKind::Notes,
+            ),
+            row("zapdos:crear", "Crear comando", None, RowKind::Create),
+            row(
+                "zapdos:ajustes",
+                "Ajustes",
+                Some("Cmd+,"),
+                RowKind::Settings,
+            ),
+        ]
+    }
+
+    fn draft(key: &str, title: &str) -> drafts::Entry {
+        drafts::Entry {
+            key: key.into(),
+            title: title.into(),
+            draft: Default::default(),
+        }
+    }
+
+    fn ids_of(rows: &[Row]) -> Vec<&str> {
+        rows.iter().map(|r| r.id.as_str()).collect()
+    }
+
+    fn sections(rows: &[Row]) -> Vec<(&str, &str)> {
+        (rows.iter())
+            .filter_map(|r| Some((r.section?, r.id.as_str())))
+            .collect()
+    }
+
+    #[test]
+    fn con_la_busqueda_vacia_van_los_comandos_y_despues_las_fijas_en_su_orden() {
+        let c = config_with_hotkey(&[
+            ("fix", "Corregir", Some("Ctrl+Alt+U")),
+            ("tone", "Tono", None),
+        ]);
+        let rows = rows(&c.commands, &fixed(), &[], &Recents::default(), "");
+        assert_eq!(
+            ids_of(&rows),
+            [
+                "fix",
+                "tone",
+                "zapdos:notas",
+                "zapdos:crear",
+                "zapdos:ajustes"
+            ]
+        );
+        // Sin nada usado ni Borradores, ninguna sección.
+        assert!(sections(&rows).is_empty());
+        // Cada fila trae su clase, la etiqueta de su Enter y el atajo con los símbolos de macOS.
+        let got: Vec<_> = (rows.iter())
+            .map(|r| (r.kind, r.enter, r.hotkey.as_deref()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (RowKind::Command, "Ejecutar", Some("⌃⌥U")),
+                (RowKind::Command, "Ejecutar", None),
+                (RowKind::Notes, "Abrir Notes", Some("⌥⌘N")),
+                (RowKind::Create, "Crear comando", None),
+                (RowKind::Settings, "Abrir Ajustes", Some("⌘,")),
+            ]
+        );
+    }
+
+    #[test]
+    fn al_buscar_las_fijas_se_ordenan_con_los_comandos_por_coincidencia() {
+        let c = config(&[
+            ("translate", "Traducir al inglés", ""),
+            ("recrear", "Recrear imagen", ""),
+        ]);
+        let rows = rows(&c.commands, &fixed(), &[], &Recents::default(), "cre");
+        assert_eq!(ids_of(&rows), ["zapdos:crear", "recrear"]);
+        assert_eq!(
+            ids_of(&super::rows(
+                &c.commands,
+                &fixed(),
+                &[],
+                &Recents::default(),
+                "ajs"
+            )),
+            ["zapdos:ajustes"]
+        );
+    }
+
+    #[test]
+    fn con_la_busqueda_vacia_los_borradores_van_primero_en_su_seccion() {
+        let c = config(&[("fix", "Corregir", ""), ("tone", "Tono", "")]);
+        let drafts = [
+            draft("fix", "Corregir v2"),
+            draft(":nuevo", "Comando sin nombre"),
+        ];
+        let rows = rows(&c.commands, &fixed(), &drafts, &Recents::default(), "");
+        assert_eq!(
+            ids_of(&rows)[..4],
+            ["borrador:fix", "borrador::nuevo", "fix", "tone"]
+        );
+        // El encabezado va solo sobre el primero; sin usos no hay «Sugerencias» ni «Comandos».
+        assert_eq!(sections(&rows), [("Borradores", "borrador:fix")]);
+        assert_eq!(rows[0].kind, RowKind::Draft);
+        assert_eq!(rows[0].enter, "Abrir borrador");
+        assert_eq!(rows[0].draft.as_deref(), Some("fix"));
+        assert_eq!(rows[2].draft, None);
+    }
+
+    #[test]
+    fn al_buscar_los_borradores_se_rankean_por_titulo_con_lo_demas() {
+        let c = config(&[("fix", "Corregir", ""), ("tone", "Tono", "")]);
+        let drafts = [draft("tone", "Corregir tono"), draft(":nuevo", "Otro")];
+        let rows = rows(&c.commands, &fixed(), &drafts, &Recents::default(), "corr");
+        // Prefijo en «Corregir» y en «Corregir tono»: el comando va antes por orden de entrada.
+        assert_eq!(ids_of(&rows), ["fix", "borrador:tone"]);
+        assert!(sections(&rows).is_empty());
+    }
+
+    #[test]
+    fn las_secciones_solo_salen_con_la_busqueda_vacia_y_algo_usado() {
+        let c = config(&[("a", "A", ""), ("b", "B", ""), ("c", "C", "")]);
+        let mut recents = Recents::default();
+        recents.record("b", 10);
+        let rows_for = |q, d: &[drafts::Entry]| rows(&c.commands, &fixed(), d, &recents, q);
+        assert_eq!(
+            sections(&rows_for("", &[])),
+            [("Sugerencias", "b"), ("Comandos", "a")]
+        );
+        // Al buscar, ninguna.
+        assert!(sections(&rows_for("b", &[])).is_empty());
+        // Con un Borrador, «Borradores» abre la lista y las demás siguen a los comandos.
+        let with_draft = rows_for("", &[draft("a", "A v2")]);
+        assert_eq!(
+            sections(&with_draft),
+            [
+                ("Borradores", "borrador:a"),
+                ("Sugerencias", "b"),
+                ("Comandos", "a")
+            ]
+        );
+    }
+
+    #[test]
+    fn tras_borrar_un_comando_sus_filas_y_secciones_desaparecen() {
+        let mut config = config(&[("a", "A", ""), ("b", "B", "")]);
+        let mut recents = Recents::default();
+        recents.record("b", 10);
+        let rows = |c: &Config| rows(&c.commands, &fixed(), &[], &recents, "");
+        assert_eq!(ids_of(&rows(&config))[..2], ["b", "a"]);
+        // `b` era el único usado: sin él no queda ninguna sección, aunque el reciente siga.
+        config.commands.retain(|c| c.id.get_ref() != "b");
+        let after = rows(&config);
+        assert_eq!(ids_of(&after)[..2], ["a", "zapdos:notas"]);
+        assert!(!ids_of(&after).contains(&"b"));
+        assert!(sections(&after).is_empty());
+    }
+
+    #[test]
+    fn la_fila_se_serializa_con_lo_que_la_ui_espera() {
+        let c = config(&[("fix", "Corregir", "")]);
+        let rows = rows(
+            &c.commands,
+            &[],
+            &[draft(":nuevo", "Comando sin nombre")],
+            &Recents::default(),
+            "",
+        );
+        let json = serde_json::to_value(&rows).unwrap();
+        assert_eq!(json[0]["id"], "borrador::nuevo");
+        assert_eq!(json[0]["kind"], "draft");
+        assert_eq!(json[0]["enter"], "Abrir borrador");
+        assert_eq!(json[0]["section"], "Borradores");
+        assert_eq!(json[0]["draft"], ":nuevo");
+        assert_eq!(json[1]["kind"], "command");
+        assert_eq!(json[1]["uses"], serde_json::json!(["selection"]));
+        assert_eq!(json[1]["draft"], serde_json::Value::Null);
     }
 
     fn with_prompt(prompt: &str) -> Config {

@@ -11,9 +11,9 @@ Para el usuario nada cambia:
 
 **Blocked by:** 05
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Tests del módulo launcher de core: búsqueda vacía y con texto; posición de las fijas; sección de Borradores; secciones solo con algo usado; filas tras borrar un comando.
-- [ ] La app ya no arma filas ni secciones.
-- [ ] El e2e `launcher` sigue verde.
-- [ ] Suite liviano verde.
+- [x] Tests del módulo launcher de core: búsqueda vacía y con texto; posición de las fijas; sección de Borradores; secciones solo con algo usado; filas tras borrar un comando.
+- [x] La app ya no arma filas ni secciones.
+- [x] El e2e `launcher` sigue verde.
+- [x] Suite liviano verde.

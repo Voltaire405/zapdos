@@ -6,19 +6,18 @@ use super::shortcut::{self, Shortcut};
 use super::{
     config_path, current_config, hide, notify, present, report, run_launch, spawn_invocation,
 };
-use crate::hotkey::symbols;
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
-use zapdos_core::config::{Argument, Config, Marker};
+use zapdos_core::config::{Config, Marker};
 use zapdos_core::drafts;
 use zapdos_core::in_flight::Ticket;
 use zapdos_core::invocation::{FOCUS_POLL, FOCUS_TIMEOUT};
 use zapdos_core::invocation::{Launch, Outcome};
-use zapdos_core::launcher::{Choice, Hit, Recents, RowKind, rank, suggestions, uses};
+use zapdos_core::launcher::{Choice, Fixed, Recents, Row, RowKind, rows};
 use zapdos_platform::macos::ports;
 
 /// La fila fija «Ajustes»: Enter la abre como ⌘,.
@@ -63,31 +62,6 @@ struct Opened {
     highlight: Option<String>,
     clipboard: bool,
     target: Option<String>,
-}
-
-#[derive(Clone, Serialize)]
-pub struct Row {
-    id: String,
-    title: String,
-    /// Atajo con los símbolos de macOS (`⌃⌥U`).
-    hotkey: Option<String>,
-    provider: String,
-    model: String,
-    /// Los campos que aparecen junto a la búsqueda al resaltarlo.
-    arguments: Vec<Argument>,
-    /// Los tipos de entrada que usa (`selection`, `clipboard`, `either`, `argument`); vacío si ninguno.
-    uses: Vec<&'static str>,
-    /// Las fuentes entre las que elige el usuario (radios); vacío si el prompt no tiene `{a|b}`.
-    sources: Vec<&'static str>,
-    /// El encabezado que va sobre esta fila («Sugerencias», «Comandos»); solo la primera de
-    /// cada sección, y solo con la búsqueda vacía y algún comando ya usado (o algún Borrador).
-    section: Option<&'static str>,
-    /// La clave del Borrador (`drafts::Entry::key`) si la fila es uno; Enter lo abre en el editor.
-    draft: Option<String>,
-    /// La clase de la fila: de ella decide la UI qué hace Enter.
-    kind: RowKind,
-    /// La etiqueta de la acción de Enter («Ejecutar», «Abrir borrador»…).
-    enter: &'static str,
 }
 
 /// Registra el atajo de `[launcher]` (`hotkey_macos` manda sobre `hotkey`).
@@ -271,109 +245,45 @@ fn recents_path(app: &AppHandle) -> Option<PathBuf> {
 }
 
 impl Picker {
+    /// Las filas de `query`: las arma `zapdos_core::launcher::rows`; aquí solo se le dan las
+    /// filas fijas (sus ids viven en esta app, y sus atajos en la configuración).
     fn rows(&self, query: &str) -> Vec<Row> {
-        let commands = &self.config.commands;
-        // Las filas fijas: con la búsqueda vacía, en este orden tras los comandos.
-        let notes = self.config.notes.hotkey.as_deref().map(symbols);
-        let clipboard = self.config.clipboard.hotkey.as_deref().map(symbols);
+        let fixed = |id, title, hotkey: Option<String>, kind| Fixed {
+            id,
+            title,
+            hotkey,
+            kind,
+        };
         let fixed = [
-            (NOTES_ROW, NOTES_TITLE, notes, RowKind::Notes),
-            (
+            fixed(
+                NOTES_ROW,
+                NOTES_TITLE,
+                self.config.notes.hotkey.clone(),
+                RowKind::Notes,
+            ),
+            fixed(
                 CLIPBOARD_ROW,
                 CLIPBOARD_TITLE,
-                clipboard,
+                self.config.clipboard.hotkey.clone(),
                 RowKind::Clipboard,
             ),
-            (CREATE_ROW, CREATE_TITLE, None, RowKind::Create),
-            (IMPORT_ROW, IMPORT_TITLE, None, RowKind::Import),
-            (EXPORT_ROW, EXPORT_TITLE, None, RowKind::Export),
-            (
+            fixed(CREATE_ROW, CREATE_TITLE, None, RowKind::Create),
+            fixed(IMPORT_ROW, IMPORT_TITLE, None, RowKind::Import),
+            fixed(EXPORT_ROW, EXPORT_TITLE, None, RowKind::Export),
+            fixed(
                 SETTINGS_ROW,
                 SETTINGS_TITLE,
-                Some("⌘,".to_string()),
+                Some("Cmd+,".into()),
                 RowKind::Settings,
             ),
         ];
-        let searching = !query.trim().is_empty();
-        // Con la búsqueda vacía los Borradores van aparte, primero y en su sección; al buscar se
-        // rankean por título junto con las filas fijas.
-        let ranked: &[drafts::Entry] = if searching { &self.drafts } else { &[] };
-        let titles: Vec<&str> = (fixed.iter().map(|(_, title, ..)| *title))
-            .chain(ranked.iter().map(|d| d.title.as_str()))
-            .collect();
-        let hits = rank(commands, &titles, query, &self.recents);
-        // Sin escribir nada: «Sugerencias» (los 5 usados más recientes) y luego «Comandos».
-        let suggested = if searching {
-            0
-        } else {
-            suggestions(commands, &hits, &self.recents)
-        };
-        let draft_row = |d: &drafts::Entry, section| Row {
-            id: format!("borrador:{}", d.key),
-            title: d.title.clone(),
-            hotkey: None,
-            provider: String::new(),
-            model: String::new(),
-            arguments: vec![],
-            uses: vec![],
-            sources: vec![],
-            section,
-            draft: Some(d.key.clone()),
-            kind: RowKind::Draft,
-            enter: RowKind::Draft.enter_label(),
-        };
-        let leading = if searching { &[][..] } else { &self.drafts[..] };
-        let mut rows: Vec<Row> = leading
-            .iter()
-            .enumerate()
-            .map(|(n, d)| draft_row(d, (n == 0).then_some("Borradores")))
-            .collect();
-        rows.extend(hits.into_iter().enumerate().map(|(n, hit)| {
-            let section = match n {
-                _ if suggested == 0 => None,
-                0 => Some("Sugerencias"),
-                n if n == suggested => Some("Comandos"),
-                _ => None,
-            };
-            match hit {
-                Hit::Command(i) => {
-                    let c = &commands[i];
-                    Row {
-                        id: c.id.get_ref().clone(),
-                        title: c.title.clone(),
-                        hotkey: c.hotkey.as_deref().map(symbols),
-                        provider: c.registry_model().provider.to_string(),
-                        model: c.registry_model().id.to_string(),
-                        arguments: c.arguments(),
-                        uses: uses(c),
-                        sources: c.sources(),
-                        section,
-                        draft: None,
-                        kind: RowKind::Command,
-                        enter: RowKind::Command.enter_label(),
-                    }
-                }
-                Hit::Fixed(i) if i < fixed.len() => {
-                    let (id, title, hotkey, kind) = fixed[i].clone();
-                    Row {
-                        id: id.into(),
-                        title: title.into(),
-                        hotkey,
-                        provider: String::new(),
-                        model: String::new(),
-                        arguments: vec![],
-                        uses: vec![],
-                        sources: vec![],
-                        section,
-                        draft: None,
-                        kind,
-                        enter: kind.enter_label(),
-                    }
-                }
-                Hit::Fixed(i) => draft_row(&ranked[i - fixed.len()], section),
-            }
-        }));
-        rows
+        rows(
+            &self.config.commands,
+            &fixed,
+            &self.drafts,
+            &self.recents,
+            query,
+        )
     }
 }
 
@@ -476,48 +386,5 @@ pub fn close_launcher(app: AppHandle, state: tauri::State<Picking>) {
     if let Some(p) = state.0.lock().unwrap().take() {
         hide(&app);
         let _ = p.choice.send(None);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn picker() -> Picker {
-        let config = Config::parse(
-            "[[command]]\nid = \"fix\"\ntitle = \"Corregir\"\nprompt = \"{selection}\"\n",
-        )
-        .unwrap();
-        let draft = drafts::Entry {
-            key: "fix".into(),
-            title: "Corregir v2".into(),
-            draft: Default::default(),
-        };
-        Picker {
-            config: Arc::new(config),
-            recents: Recents::default(),
-            drafts: vec![draft],
-            choice: mpsc::channel().0,
-        }
-    }
-
-    #[test]
-    fn cada_fila_lleva_su_clase_y_la_etiqueta_de_su_enter() {
-        let got: Vec<_> = (picker().rows("").iter())
-            .map(|r| (r.kind, r.enter))
-            .collect();
-        assert_eq!(
-            got,
-            [
-                (RowKind::Draft, "Abrir borrador"),
-                (RowKind::Command, "Ejecutar"),
-                (RowKind::Notes, "Abrir Notes"),
-                (RowKind::Clipboard, "Abrir historial"),
-                (RowKind::Create, "Crear comando"),
-                (RowKind::Import, "Importar"),
-                (RowKind::Export, "Exportar"),
-                (RowKind::Settings, "Abrir Ajustes"),
-            ]
-        );
     }
 }
