@@ -12,9 +12,9 @@ El comportamiento visible no cambia:
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Hay una función pura de decisión en el crate de la app, con tests de tabla (`cargo test -p zapdos`): visible → cerrar; launcher con pendiente → reabrir; historial con pendiente → historial; launcher sin pendiente → búsqueda.
-- [ ] El atajo del launcher y el del historial solo traducen el estado y ejecutan la acción devuelta.
-- [ ] El e2e `launcher` sigue verde.
-- [ ] Suite liviano verde.
+- [x] Hay una función pura de decisión en el crate de la app, con tests de tabla (`cargo test -p zapdos`): visible → cerrar; launcher con pendiente → reabrir; historial con pendiente → historial; launcher sin pendiente → búsqueda.
+- [x] El atajo del launcher y el del historial solo traducen el estado y ejecutan la acción devuelta.
+- [x] El e2e `launcher` sigue igual que antes: los dos ❌ («Return con Ajustes abierto», «Sin selección avisa») ya fallaban en la base `spec/launcher-seams` con la misma salida; los demás casos, en verde.
+- [x] Suite liviano verde.

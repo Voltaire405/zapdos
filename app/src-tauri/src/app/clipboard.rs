@@ -2,10 +2,10 @@
 //! `zapdos_core::clipboard`, en la carpeta `clipboard/` junto a `commands.toml`. La vista vive
 //! en el launcher: pega en el destino que este capturó al abrirse.
 
-use super::{config_path, current_config, hide, notify};
+use super::shortcut::Shortcut;
+use super::{config_path, current_config, notify};
 use std::collections::HashMap;
 use std::sync::Mutex;
-use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 use zapdos_core::clipboard::{self, Entry, Store};
@@ -83,24 +83,14 @@ fn record(app: &AppHandle) {
     }
 }
 
-/// El atajo de `[clipboard]`: abre el launcher directamente en el historial, o lo oculta.
+/// El atajo de `[clipboard]`: lo decide `shortcut::decide`.
 pub fn toggle(app: &AppHandle) {
-    let window = app.get_webview_window("main").expect("ventana main");
-    if window.is_visible().unwrap_or(false) {
-        super::launcher::close_launcher(app.clone(), app.state());
-        return hide(app);
-    }
-    let editing = super::launcher::EDITING.load(Ordering::Relaxed);
-    if editing && super::launcher::UNSAVED.load(Ordering::Relaxed) {
-        return notify(
-            app,
-            "Guarda o descarta los cambios del editor antes de abrir el historial",
-        );
-    }
-    if let Some(config) = current_config(app) {
-        let row = super::launcher::CLIPBOARD_ROW.to_string();
-        super::launcher::start(app, config, Instant::now(), Some(row));
-    }
+    super::shortcut::press(
+        app,
+        Shortcut::Clipboard,
+        current_config(app),
+        Instant::now(),
+    );
 }
 
 /// Enter (pegar), ⇧Enter (pegar como texto plano) o ⌘Enter (copiar) sobre una entrada.

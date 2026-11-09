@@ -2,9 +2,9 @@
 //! comando elegido lee lo que piden sus marcadores y sigue en la misma ventana como vista
 //! de resultado.
 
+use super::shortcut::{self, Shortcut};
 use super::{
-    config_path, current_config, hide, notify, present, reopen, report, run_launch,
-    spawn_invocation,
+    config_path, current_config, hide, notify, present, report, run_launch, spawn_invocation,
 };
 use crate::hotkey::symbols;
 use serde::Serialize;
@@ -96,22 +96,9 @@ pub fn register(app: &AppHandle, config: Arc<Config>) {
     });
 }
 
-/// Con la ventana visible la oculta: el launcher se cierra y un resultado queda pendiente.
-/// Si no, reabre el resultado pendiente o en vuelo y, si no lo hay, abre el launcher.
+/// El atajo del launcher (y «Abrir launcher» del icono): lo decide `shortcut::decide`.
 pub fn toggle(app: &AppHandle, config: Arc<Config>, pressed: Instant) {
-    let window = app.get_webview_window("main").expect("ventana main");
-    if window.is_visible().unwrap_or(false) {
-        close_launcher(app.clone(), app.state());
-        return hide(app);
-    }
-    if reopen(app) {
-        return;
-    }
-    // El editor sigue montado aunque el panel se ocultara: se vuelve a él con su borrador.
-    if EDITING.load(Ordering::Relaxed) {
-        return present(&window);
-    }
-    start(app, config, pressed, None);
+    shortcut::press(app, Shortcut::Launcher, Some(config), pressed);
 }
 
 /// El editor de comandos ocupa la ventana (desde `leave_launcher` hasta la siguiente
