@@ -9,7 +9,7 @@
 #   5. launcher: atajo → «upp» → Return → Return reemplaza la selección, el uso
 #      reciente se guarda y Tab escribe el argumento (a mano: ver LAUNCHER_TYPING).
 #      Abrir y Esc no tocan el clipboard ni publican teclas; el
-#      comando elegido lee al ejecutar: TextEdit y Chrome por AX, VS Code por copia simulada, y
+#      comando elegido lee al ejecutar: TextEdit por AX, VS Code por copia simulada (Chrome, a mano), y
 #      sin selección avisa en el launcher sin llamar al proveedor. Con Ajustes abierto, Return
 #      (la tecla, no el gancho) ejecuta en VS Code y el ⌘C llega al destino.
 #   6. recarga en caliente: un comando nuevo en commands.toml registra su atajo
@@ -40,7 +40,7 @@
 #   arranque    Accessory e instancia única
 #   pegar       atajo de comando y vista de resultado: pegar, copiar, Esc, ⌘K, clic fuera y
 #               resultado pendiente
-#   launcher    abrir y Esc sin efectos, elegir en TextEdit/Chrome/VS Code, Ajustes abierto,
+#   launcher    abrir y Esc sin efectos, elegir en TextEdit/VS Code, Ajustes abierto,
 #               sin selección
 #   argumentos  atajo con argumentos y argumento vacío
 #   importar    importar el JSON de Raycast y sus conflictos
@@ -416,14 +416,6 @@ close_doc
 clip_intact "Clipboard tras abrir y Esc"
 
 VSCODE=com.microsoft.VSCode
-PAGE="$PWD/$OUT/zapdos.html"
-printf '<title>zapdos</title><textarea autofocus cols=40>hola zapdos</textarea>' > "$PAGE"
-chrome_loaded() { [[ "$(osa 'tell application "Google Chrome" to get loading of active tab of front window')" == false ]]; }
-chrome_page() {
-  open -a "Google Chrome" "file://$PAGE"; wait_front com.google.Chrome 15 || true; wait_until 10 chrome_loaded || true
-  select_all; sleep 0.2   # la selección no deja rastro observable
-}
-chrome_close() { osa 'tell application "Google Chrome" to close active tab of front window' >/dev/null || true; }
 vscode_shows() { osa "tell application \"System Events\" to get name of front window of (first process whose bundle identifier is \"$VSCODE\")" 2>/dev/null | grep -q vscode.txt; }
 vscode_file() { # abre $OUT/vscode.txt («hola zapdos») con todo seleccionado
   printf 'hola zapdos' > "$OUT/vscode.txt"
@@ -465,12 +457,10 @@ say "Launcher → «mayus» en TextEdit (AX)"
 new_doc "hola zapdos"; clip_set; clip_fingerprint > "$OUT/clip-antes.txt"
 launch_and_paste TextEdit ax doc_text
 close_doc
-# Chrome expone aquí la selección por AX (sondeado el 2026-11-07); VS Code no, así que
-# ejerce la copia simulada: ocultar la ventana, ⌘C en el destino y restaurar el clipboard.
-say "Launcher → «mayus» en Chrome"
-chrome_page; clip_set; clip_fingerprint > "$OUT/clip-antes.txt"
-launch_and_paste Chrome "" field_text
-chrome_close
+# Chrome, manual: con las teclas simuladas su página no recupera el foco al ocultarse el
+# panel y descarta el ⌘V (Zapdos informa `Pasted`); con el teclado real pega.
+row "Launcher pega (Chrome)" "⏭️ manual" "TESTING.md → Fase 2: launcher con el teclado real"
+# VS Code ejerce la copia simulada: ocultar la ventana, ⌘C en el destino y restaurar el clipboard.
 say "Launcher → «mayus» en VS Code (copia simulada)"
 vscode_running=$(osa "application id \"$VSCODE\" is running")
 vscode_file

@@ -270,7 +270,8 @@ open --env ZAPDOS_CONFIG=$PWD/target/e2e2/commands.toml target/debug/bundle/maco
    - Con `primera` vacío, Return no ejecuta: el campo se marca en rojo y recibe el foco.
    - Escribe `hola` y `zapdos` → Return → Return. Esperado: `HOLA ZAPDOS`.
    - ⌃⌥D (atajo de «dos»). Esperado: el launcher abre con «Dos argumentos» resaltado y el cursor en `primera`; escribir llega a ese campo.
-5. Comprueba que `recents.json` (en el directorio de datos de la app) lista los comandos usados.
+5. En Chrome, en un textarea con `hola zapdos` seleccionado: ⌃⌥K → `may` → Return → Return. Esperado: `HOLA ZAPDOS` (el e2e no lo cubre: con teclas simuladas Chrome descarta el ⌘V).
+6. Comprueba que `recents.json` (en el directorio de datos de la app) lista los comandos usados.
 
 Verificado a mano el 2026-11-07 (paso 2).
 
