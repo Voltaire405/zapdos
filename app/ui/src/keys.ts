@@ -55,21 +55,19 @@ export type State = {
   values: string[];
   /** Los campos vacíos sin default que bloquearon Enter. */
   marked: number[];
-  /** Índice en `menuItems(menuQuery)` del menú ⌘K abierto sobre la fila; `null` = cerrado. */
-  menu: number | null;
-  /** Lo escrito en la búsqueda del menú ⌘K. */
-  menuQuery: string;
-  /** El comando que Eliminar pide confirmar; `null` = sin preguntar. */
-  confirm: string | null;
+  /** El menú ⌘K abierto sobre la fila (sus teclas son del `Popup`); `null` = cerrado. */
+  menu: Menu | null;
 };
 
-/** Una acción del menú ⌘K: icono (`Glyph`), atajo y grupo (los grupos se separan con una línea). */
+/** Una acción del menú ⌘K: icono (`Glyph`), atajo y grupo (los grupos se separan con una línea).
+ * `confirm`: elegirla pregunta antes (Eliminar). */
 export type MenuItem = {
   id: "run" | "review" | "edit" | "duplicate" | "export" | "delete" | "settings" | "draft" | "discard";
   label: string;
   icon: string;
   keys?: string[];
   group: number;
+  confirm?: { text: string; yes: string };
 };
 
 /** Menú ⌘K sobre un comando, al estilo Raycast: ejecutar, gestionar el comando, eliminar y Ajustes. */
@@ -90,15 +88,12 @@ export const DRAFT_ACTIONS: MenuItem[] = [
   { id: "settings", label: "Ajustes", icon: "settings", keys: ["⌘", ","], group: 2 },
 ];
 
-/** Las acciones del menú (las de un Borrador si `draft`) que coinciden con lo escrito en su búsqueda. */
-export function menuItems(query: string, draft = false): MenuItem[] {
+/** Las acciones del menú de `row` (las de un Borrador si lo es) que coinciden con lo escrito en su búsqueda. */
+export function menuItems(query: string, row: Row | undefined): MenuItem[] {
   const q = query.trim().toLowerCase();
-  return (draft ? DRAFT_ACTIONS : COMMAND_ACTIONS).filter((a) => a.label.toLowerCase().includes(q));
-}
-
-/** Lo escrito en la búsqueda del menú ⌘K: resalta la primera coincidencia. */
-export function menuTyped(s: State, text: string): State {
-  return { ...s, menuQuery: text, menu: 0 };
+  return (row?.kind === "draft" ? DRAFT_ACTIONS : COMMAND_ACTIONS)
+    .filter((a) => a.label.toLowerCase().includes(q))
+    .map((a) => (a.id === "delete" ? { ...a, confirm: { text: `¿Eliminar «${row?.title ?? ""}»? No se puede deshacer.`, yes: "Eliminar" } } : a));
 }
 
 /** Mueve el resaltado `delta` filas y se detiene en el primero y el último: no da la vuelta. */
@@ -110,11 +105,12 @@ export function step(at: number, count: number, delta: number): number {
 export type Nav = { at: number; effect: "pick" | "close" | null };
 
 /** ↑/↓ mueven el resaltado (sin dar la vuelta), Enter elige y Esc cierra; con la lista vacía Enter
- * no elige. `null` = otra tecla, que es del campo de búsqueda de la lista. */
-export function navigate(at: number, count: number, key: string): Nav | null {
+ * no elige, y ⌘Enter (`meta`) es de la vista, no de la lista. `null` = otra tecla, que es del
+ * campo de búsqueda de la lista. */
+export function navigate(at: number, count: number, key: string, meta = false): Nav | null {
   if (key === "ArrowDown") return { at: step(at, count, 1), effect: null };
   if (key === "ArrowUp") return { at: step(at, count, -1), effect: null };
-  if (key === "Enter") return { at, effect: count ? "pick" : null };
+  if (key === "Enter") return meta ? null : { at, effect: count ? "pick" : null };
   if (key === "Escape") return { at, effect: "close" };
   return null;
 }
@@ -196,8 +192,6 @@ export const initial: State = {
   values: [],
   marked: [],
   menu: null,
-  menuQuery: "",
-  confirm: null,
 };
 
 /** Al abrir: el atajo de un comando con argumentos lo resalta con el foco en su primer campo. */
@@ -224,7 +218,7 @@ const hasMenu = (row: Row | undefined) => row?.kind === "command" || row?.kind =
 /** El pie, al estilo Raycast: la acción de Enter y, sobre un comando, Acciones (⌘K). El resto vive
  * en el menú ⌘K. Con el menú o una confirmación abiertos, nada: tienen sus propias teclas. */
 export function hints(s: State, rows: Row[]): Hint[] {
-  if (s.confirm !== null || s.menu !== null) return [];
+  if (s.menu !== null) return [];
   const row = rows[s.selected];
   const out: Hint[] = [];
   if (row) out.push({ label: row.enter, keys: ["↵"], key: "Enter" });
@@ -232,51 +226,42 @@ export function hints(s: State, rows: Row[]): Hint[] {
   return out;
 }
 
-/** `handled`: la tecla es del launcher (preventDefault). */
-export function onKey(s: State, rows: Row[], k: Key): { state: State; effect: Effect; handled: boolean } {
-  const done = (state: State, effect: Effect = null) => ({ state, effect, handled: true });
+export type Result = { state: State; effect: Effect; handled: boolean };
+
+const done = (state: State, effect: Effect = null): Result => ({ state, effect, handled: true });
+
+/** Ejecutar `row` (Enter, ⌘Enter o desde el menú): sin un argumento obligatorio, lo marca y le da el foco. */
+function launchRow(s: State, row: Row, review: boolean): Result {
+  const value = (i: number) => s.values[i] ?? "";
+  const marked = row.arguments.flatMap((a, i) => (!value(i) && a.default === null ? [i] : []));
+  if (marked.length) return done({ ...s, marked, field: marked[0], radio: false });
+  const values = Object.fromEntries(row.arguments.map((a, i) => [a.name, value(i)]));
+  const source = row.sources[s.source] ?? null;
+  return done(s, { type: "launch", id: row.id, arguments: values, source, review });
+}
+
+/** Elegir `action` en el menú ⌘K (ya confirmada, si la pide): lo cierra y hace lo que dice sobre la fila resaltada. */
+export function pickAction(s: State, rows: Row[], action: MenuItem["id"]): Result {
+  const row = rows[s.selected];
+  const closed = { ...s, menu: null };
+  if (action === "draft" || action === "discard") return done(closed, { type: action, key: row.draft! });
+  if (action === "run" || action === "review") return launchRow(closed, row, action === "review");
+  if (action === "settings") return done(closed, { type: "settings" });
+  return done(closed, { type: action, id: row.id });
+}
+
+/** `handled`: la tecla es del launcher (preventDefault). Con el menú ⌘K abierto solo ⌘K es suyo
+ * (lo cierra): el resto es del `Popup`. */
+export function onKey(s: State, rows: Row[], k: Key): Result {
   const row = rows[s.selected];
   const args = row?.arguments ?? [];
   const sources = row?.sources ?? [];
   // Otra fila resaltada: sus campos empiezan vacíos.
   const select = (i: number) => done({ ...initial, query: s.query, selected: i });
   const cmdK = k.meta && k.key === "k";
-  if (s.confirm !== null) {
-    const r = menuKey({ ...MENU, confirming: true }, 0, k.key)!;
-    const closed = { ...s, confirm: null };
-    if (r.pick !== null) return done(closed, { type: "delete", id: s.confirm });
-    return done(r.menu ? s : closed);
-  }
-  // Ejecutar el comando resaltado (Enter, ⌘Enter o desde el menú): sin un argumento obligatorio,
-  // lo marca y le da el foco.
-  const launch = (st: State, review: boolean) => {
-    const value = (i: number) => st.values[i] ?? "";
-    const marked = args.flatMap((a, i) => (!value(i) && a.default === null ? [i] : []));
-    if (marked.length) return done({ ...st, marked, field: marked[0], radio: false });
-    const values = Object.fromEntries(args.map((a, i) => [a.name, value(i)]));
-    const source = sources[st.source] ?? null;
-    return done(st, { type: "launch", id: row.id, arguments: values, source, review });
-  };
-  if (s.menu !== null) {
-    const items = menuItems(s.menuQuery, row?.kind === "draft");
-    const closed = { ...s, menu: null, menuQuery: "" };
-    if (cmdK) return done(closed);
-    const r = menuKey({ ...MENU, at: s.menu, query: s.menuQuery }, items.length, k.key);
-    if (r) {
-      if (!r.menu) return done(closed);
-      if (r.pick === null) return done({ ...s, menu: r.menu.at });
-      const action = items[r.pick].id;
-      if (action === "draft" || action === "discard") return done(closed, { type: action, key: row.draft! });
-      if (action === "run" || action === "review") return launch(closed, action === "review");
-      if (action === "settings") return done(closed, { type: "settings" });
-      if (action === "delete") return done({ ...closed, confirm: row.id });
-      return done(closed, { type: action, id: row.id });
-    }
-    // El resto lo escribe la búsqueda del menú.
-    return { state: s, effect: null, handled: false };
-  }
+  if (s.menu !== null) return cmdK ? done({ ...s, menu: null }) : { state: s, effect: null, handled: false };
   // Solo sobre un comando o un Borrador y desde la búsqueda.
-  if (cmdK) return done(hasMenu(row) && s.field === null && !s.radio ? { ...s, menu: 0 } : s);
+  if (cmdK) return done(hasMenu(row) && s.field === null && !s.radio ? { ...s, menu: MENU } : s);
   // Con el foco en los radios, ←/→ y espacio cambian la fuente.
   if (s.radio && sources.length && [" ", "ArrowLeft", "ArrowRight"].includes(k.key)) {
     const n = sources.length;
@@ -316,7 +301,7 @@ export function onKey(s: State, rows: Row[], k: Key): { state: State; effect: Ef
     export: { type: "export", id: null },
   };
   if (k.key === "Enter" && row && row.kind in byKind) return done(s, byKind[row.kind]);
-  if (k.key === "Enter" && row) return launch(s, k.meta);
+  if (k.key === "Enter" && row) return launchRow(s, row, k.meta);
   if (k.key === "Enter") return done(s);
   return { state: s, effect: null, handled: false };
 }

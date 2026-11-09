@@ -6,8 +6,8 @@ import ajustes from "./assets/badges/ajustes.png";
 import notas from "./assets/badges/notas.png";
 import portapapeles from "./assets/badges/portapapeles.png";
 import { glyphsUrl } from "./Glyph";
-import { PopupView } from "./Popup";
-import { menuItems, menuTyped, SOURCE_LABEL, USES, hints, initial, onKey, opened, step, typed, type Choice, type Row, type RowKind, type State } from "./keys";
+import { Popup } from "./Popup";
+import { menuItems, pickAction, SOURCE_LABEL, USES, hints, initial, onKey, opened, step, typed, type Choice, type Result, type Row, type RowKind, type State } from "./keys";
 
 /** El badge de cada fila fija que tiene uno propio; el resto, el de comandos. */
 const BADGES: Partial<Record<RowKind, string>> = { settings: ajustes, notes: notas, clipboard: portapapeles };
@@ -45,7 +45,6 @@ export function Launcher({
   const input = useRef<HTMLInputElement>(null);
   const fields = useRef<(HTMLInputElement | null)[]>([]);
   const radios = useRef<(HTMLInputElement | null)[]>([]);
-  const menuInput = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const root = useRef<HTMLElement>(null);
   // Solo el teclado arrastra la lista: con el ratón, la fila ya está a la vista.
@@ -64,7 +63,7 @@ export function Launcher({
   // podía recibir el foco. Tab y Enter mueven el foco entre la búsqueda y los argumentos.
   const target = () =>
     state.menu !== null
-      ? menuInput.current
+      ? null // el menú ⌘K enfoca su propia búsqueda
       : state.radio
         ? radios.current[state.source]
         : state.field === null
@@ -109,6 +108,10 @@ export function Launcher({
     // Sin esto el mismo Enter llega al `keydown` de `window` de la vista de resultado, ya
     // activa y aún en `done` por el resultado anterior: encolaba un Primary que pegaba solo.
     e.stopPropagation?.();
+    apply(r);
+  };
+  /** Aplica lo que decidió el reducer: el estado nuevo y su efecto. */
+  const apply = (r: Result) => {
     follow.current = r.state.selected !== state.selected;
     change(r.state);
     const fx = r.effect;
@@ -180,6 +183,8 @@ export function Launcher({
   keyDownRef.current = keyDown;
   const activeRef = useRef(active);
   activeRef.current = active;
+  const menuOpenRef = useRef(false);
+  menuOpenRef.current = state.menu !== null;
   useEffect(() => {
     if (!import.meta.env.DEV && import.meta.env.TAURI_ENV_DEBUG !== "true") return;
     const unlisten = listen<string>("debug://launcher-key", ({ payload }) => {
@@ -187,17 +192,23 @@ export function Launcher({
       if (!activeRef.current) return;
       const meta = payload.startsWith("Meta+");
       const key = meta ? payload.slice(5) : payload;
-      keyDownRef.current({ key, metaKey: meta, ctrlKey: false, preventDefault: () => {} } as KeyboardEvent);
+      // Con el menú ⌘K abierto sus teclas son del `Popup`, que escucha en la ventana (⌘K es del reducer).
+      if (menuOpenRef.current && !(meta && key === "k")) window.dispatchEvent(new KeyboardEvent("keydown", { key, metaKey: meta }));
+      else keyDownRef.current({ key, metaKey: meta, ctrlKey: false, preventDefault: () => {} } as KeyboardEvent);
     });
     return () => void unlisten.then((f) => f());
   }, []);
 
   const args = rows[state.selected]?.arguments ?? [];
   const sources = rows[state.selected]?.sources ?? [];
-  const actions = menuItems(state.menuQuery, rows[state.selected]?.kind === "draft");
   return (
     // Un clic en un hueco (sin campo ni botón) no quita el foco al campo.
-    <main ref={root} onMouseDown={(e) => !(e.target as HTMLElement).closest("input, button, label") && e.preventDefault()}>
+    <main
+      ref={root}
+      onMouseDown={(e) => !(e.target as HTMLElement).closest("input, button, label") && e.preventDefault()}
+      // Con el menú abierto el foco está en su búsqueda: ⌘K (que lo cierra) llega por aquí.
+      onKeyDown={(e) => state.menu !== null && keyDown(e)}
+    >
       <div className="query">
         {/* El rayo de la app, en un solo color. */}
         <span className="app-icon" aria-hidden="true" />
@@ -302,33 +313,15 @@ export function Launcher({
       </ul>
       {/* Menú ⌘K al estilo Raycast: el comando arriba, acciones agrupadas y búsqueda abajo. */}
       {state.menu !== null && (
-        <PopupView
+        <Popup
           label="Acciones"
           title={rows[state.selected]?.title}
           placeholder="Buscar acciones…"
-          items={actions}
-          at={state.menu}
-          query={state.menuQuery}
-          inputRef={menuInput}
-          onKeyDown={keyDown}
-          onHover={(i) => setState({ ...state, menu: i })}
-          onPick={(a) => {
-            setState({ ...state, menu: actions.indexOf(a) });
-            setTimeout(() => key("Enter"));
-          }}
-          onQuery={(q) => setState(menuTyped(state, q))}
+          items={menuItems(state.menu.query, rows[state.selected])}
+          menu={state.menu}
+          onMenu={(menu) => setState({ ...state, menu })}
+          onPick={(a) => apply(pickAction(state, rows, a.id))}
         />
-      )}
-      {state.confirm !== null && (
-        <div className="launcher-confirm" role="alertdialog">
-          <p>¿Eliminar «{rows.find((r) => r.id === state.confirm)?.title}»? No se puede deshacer.</p>
-          <button type="button" onMouseDown={(e) => (e.preventDefault(), key("Enter"))}>
-            Eliminar
-          </button>{" "}
-          <button type="button" onMouseDown={(e) => (e.preventDefault(), key("Escape"))}>
-            Cancelar
-          </button>
-        </div>
       )}
       {/* Píldora acrílica al estilo Raycast: la acción de Enter y Acciones (⌘K); clic = la misma tecla. */}
       <footer className="actions">

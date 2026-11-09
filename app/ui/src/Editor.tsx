@@ -105,7 +105,7 @@ export function Editor({ id, from, onBack }: { id: string | null; from?: string;
 
   const promptKey = (e: KeyboardEvent) => {
     if (menu && menu.naming === null) {
-      const nav = e.key === "Enter" && e.metaKey ? null : navigate(menu.index, MARKERS.length, e.key);
+      const nav = navigate(menu.index, MARKERS.length, e.key, e.metaKey);
       if (!nav) return;
       if (nav.effect === "pick") choose(menu, menu.index);
       else if (nav.effect === "close") closeMenu(menu, null);

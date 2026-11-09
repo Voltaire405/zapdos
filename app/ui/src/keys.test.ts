@@ -1,7 +1,7 @@
 // Teclado del launcher: `pnpm test` (node --test, sin dependencias).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { COMMAND_ACTIONS, menuItems, menuTyped, MENU, hints, initial, menuKey, menuPick, menuSearch, navigate, onKey, opened, typed, type Row, type RowKind } from "./keys.ts";
+import { COMMAND_ACTIONS, menuItems, MENU, hints, initial, menuKey, menuPick, menuSearch, navigate, onKey, opened, pickAction, typed, type MenuItem, type Row, type RowKind } from "./keys.ts";
 
 const row = (id: string, args: Row["arguments"] = [], sources: string[] = []): Row => ({
   id,
@@ -161,68 +161,57 @@ test("Enter sobre «Crear comando» abre el editor vacío", () => {
   });
 });
 
-test("⌘K sobre un comando abre su menú: flechas, Enter en Ejecutar y Esc lo cierra", () => {
-  let s = onKey({ ...initial, selected: 2 }, rows, key("k", { meta: true })).state;
-  assert.equal(s.menu, 0);
+test("⌘K sobre un comando abre su menú y ⌘K lo cierra; sus teclas son del Popup", () => {
+  const open = onKey({ ...initial, selected: 2 }, rows, key("k", { meta: true })).state;
+  assert.deepEqual(open.menu, MENU);
   assert.equal(COMMAND_ACTIONS[0].label, "Ejecutar");
-  s = onKey(s, rows, key("ArrowUp")).state;
-  assert.equal(s.menu, 0, "no se sale del menú");
-  assert.equal(s.selected, 2, "las flechas no mueven la fila");
-  // Con el menú abierto, las letras son de su búsqueda, no de la del launcher.
-  assert.equal(onKey(s, rows, key("a")).handled, false);
-  const chosen = onKey(s, rows, key("Enter"));
-  assert.equal(chosen.effect?.type, "launch");
-  assert.equal(chosen.state.menu, null);
-  const closed = onKey(s, rows, key("Escape"));
+  // Con el menú abierto el launcher no atiende flechas, Enter, Esc ni letras (las lleva `Popup`).
+  for (const k of ["ArrowDown", "Enter", "Escape", "a"]) assert.equal(onKey(open, rows, key(k)).handled, false, k);
+  const closed = onKey(open, rows, key("k", { meta: true }));
   assert.equal(closed.state.menu, null);
-  assert.equal(closed.effect, null, "Esc cierra el menú, no el launcher");
-  assert.equal(onKey(s, rows, key("k", { meta: true })).state.menu, null);
+  assert.equal(closed.state.selected, 2, "la fila sigue resaltada");
 });
 
-/** El menú ⌘K de la fila `selected`, con la acción `id` resaltada. */
-const atAction = (selected: number, id: string) => ({ ...initial, selected, menu: COMMAND_ACTIONS.findIndex((a) => a.id === id) });
+/** Elegir en el menú ⌘K de la fila `selected` la acción `id`, como lo hace el `Popup` al llamar a `onPick`. */
+const pick = (selected: number, id: MenuItem["id"]) => {
+  const s = { ...onKey({ ...initial, selected }, rows, key("k", { meta: true })).state };
+  return pickAction(s, rows, id);
+};
 
-test("la búsqueda del menú ⌘K filtra las acciones y Enter elige la resaltada", () => {
-  const open = onKey({ ...initial, selected: 2 }, rows, key("k", { meta: true })).state;
-  const s = menuTyped(open, "dupl");
-  assert.deepEqual(menuItems(s.menuQuery).map((a) => a.id), ["duplicate"]);
-  assert.deepEqual(onKey(s, rows, key("Enter")).effect, { type: "duplicate", id: "sel" });
-  assert.equal(onKey(s, rows, key("Escape")).state.menuQuery, "", "cerrar olvida la búsqueda");
-  // Sin coincidencias, Enter no hace nada.
-  assert.equal(onKey(menuTyped(open, "zzz"), rows, key("Enter")).effect, null);
+test("la búsqueda del menú ⌘K filtra las acciones; sin coincidencias no hay nada que elegir", () => {
+  const search = (q: string) => menuItems(menuSearch(MENU, q).query, rows[2]);
+  assert.deepEqual(search("dupl").map((a) => a.id), ["duplicate"]);
+  assert.deepEqual(search("zzz"), []);
+  assert.equal(menuKey(menuSearch(MENU, "zzz"), 0, "Enter")?.pick, null);
 });
 
 test("⌘K → Ejecutar sin acción y Ajustes, con sus atajos de siempre", () => {
-  assert.deepEqual(onKey(atAction(2, "review"), rows, key("Enter")).effect, { type: "launch", id: "sel", arguments: {}, source: null, review: true });
-  assert.deepEqual(onKey(atAction(2, "settings"), rows, key("Enter")).effect, { type: "settings" });
-  // Un argumento obligatorio vacío se marca también desde el menú.
-  const r = onKey(atAction(1, "run"), rows, key("Enter"));
+  assert.deepEqual(pick(2, "review").effect, { type: "launch", id: "sel", arguments: {}, source: null, review: true });
+  assert.deepEqual(pick(2, "settings").effect, { type: "settings" });
+  // Un argumento obligatorio vacío se marca también desde el menú, que se cierra.
+  const r = pick(1, "run");
   assert.equal(r.effect, null);
   assert.deepEqual(r.state.marked, [0]);
+  assert.equal(r.state.menu, null);
 });
 
 test("⌘K → Duplicar abre el editor con una copia del comando resaltado", () => {
-  const r = onKey(atAction(2, "duplicate"), rows, key("Enter"));
+  const r = pick(2, "duplicate");
   assert.deepEqual(r.effect, { type: "duplicate", id: "sel" });
   assert.equal(r.state.menu, null);
 });
 
-test("⌘K → Eliminar pide confirmación: Enter elimina y Esc lo cancela", () => {
-  const asked = onKey(atAction(2, "delete"), rows, key("Enter"));
-  assert.equal(asked.effect, null, "sin confirmar no se borra");
-  assert.equal(asked.state.menu, null);
-  assert.equal(asked.state.confirm, "sel");
-  // Mientras pregunta, ninguna tecla llega a la búsqueda ni mueve la fila.
-  const down = onKey(asked.state, rows, key("ArrowDown"));
-  assert.equal(down.handled, true);
-  assert.deepEqual(down.state, asked.state);
-  assert.equal(onKey(asked.state, rows, key("a")).handled, true);
-  const yes = onKey(asked.state, rows, key("Enter"));
-  assert.deepEqual(yes.effect, { type: "delete", id: "sel" });
-  assert.equal(yes.state.confirm, null);
-  const no = onKey(asked.state, rows, key("Escape"));
-  assert.equal(no.effect, null, "Esc cancela, no cierra el launcher");
-  assert.equal(no.state.confirm, null);
+test("⌘K → Eliminar es un item con confirmación: se elimina al confirmar, no antes", () => {
+  const item = menuItems("", rows[2]).find((a) => a.id === "delete")!;
+  assert.equal(item.confirm?.yes, "Eliminar");
+  assert.match(item.confirm!.text, /«sel»/);
+  const at = menuItems("", rows[2]).indexOf(item);
+  // Enter sobre él pregunta (menuKey), sin elegir; confirmar lo elige y entonces sale el efecto.
+  const asked = menuKey({ ...MENU, at }, 7, "Enter", true)!;
+  assert.deepEqual([asked.menu?.confirming, asked.pick], [true, null]);
+  assert.deepEqual(menuKey(asked.menu!, 7, "Enter", true)!.pick, at);
+  assert.equal(menuKey(asked.menu!, 7, "Escape", true)!.menu, null, "Esc cancela");
+  assert.deepEqual(pick(2, "delete").effect, { type: "delete", id: "sel" });
 });
 
 test("⌘K no abre menú sobre una fila fija ni desde un campo de argumento", () => {
@@ -232,11 +221,7 @@ test("⌘K no abre menú sobre una fila fija ni desde un campo de argumento", ()
 });
 
 test("⌘K → Exportar exporta ese comando y la fila «Exportar comandos», todos", () => {
-  let s = onKey({ ...initial, selected: 2 }, rows, key("k", { meta: true })).state;
-  const at = COMMAND_ACTIONS.findIndex((a) => a.label === "Exportar");
-  assert.ok(at > 0);
-  for (let i = 0; i < at; i++) s = onKey(s, rows, key("ArrowDown")).state;
-  assert.deepEqual(onKey(s, rows, key("Enter")).effect, { type: "export", id: "sel" });
+  assert.deepEqual(pick(2, "export").effect, { type: "export", id: "sel" });
   const withExport = [...rows, fixedRow("f-export", "export", "Exportar")];
   assert.deepEqual(onKey({ ...initial, selected: 3 }, withExport, key("Enter")).effect, { type: "export", id: null });
 });
@@ -248,8 +233,7 @@ test("el pie solo muestra las acciones que la fila resaltada admite", () => {
   assert.deepEqual(labels(initial, rows), ["Ejecutar", "Acciones"]);
   // En un campo de argumento ⌘K no abre el menú.
   assert.deepEqual(labels({ ...initial, selected: 1, field: 0 }, rows), ["Ejecutar"]);
-  assert.deepEqual(labels({ ...initial, menu: 0 }, rows), []);
-  assert.deepEqual(labels({ ...initial, confirm: "fix" }, rows), []);
+  assert.deepEqual(labels({ ...initial, menu: MENU }, rows), []);
   // Cada botón dispara una tecla que `onKey` atiende.
   for (const h of hints(initial, [settings])) assert.ok(onKey(initial, [settings], key(h.key, { meta: h.meta })).handled);
 });
@@ -316,19 +300,23 @@ test("un Borrador: Enter lo abre en el editor y el pie dice «Abrir borrador»",
 });
 
 test("⌘K sobre un Borrador ofrece Abrir y Descartar borrador; Descartar sale como efecto", () => {
-  const draft = { ...fixedRow("borrador:fix", "draft", "Abrir borrador"), draft: { type: "command", id: "fix" } };
+  const draft = { ...fixedRow("borrador:fix", "draft", "Abrir borrador"), draft: { type: "command" as const, id: "fix" } };
   const rs = [...rows, draft];
   const s = { ...initial, selected: 3 };
   assert.deepEqual(hints(s, rs).map((h) => h.label), ["Abrir borrador", "Acciones"]);
   const open = onKey(s, rs, key("k", { meta: true })).state;
-  assert.equal(open.menu, 0);
-  assert.deepEqual(menuItems("", true).map((a) => a.label), ["Abrir borrador", "Descartar borrador", "Ajustes"]);
-  assert.deepEqual(onKey(open, rs, key("Enter")).effect, { type: "draft", key: { type: "command", id: "fix" } });
-  const down = onKey(open, rs, key("ArrowDown")).state;
-  const r = onKey(down, rs, key("Enter"));
-  assert.deepEqual(r.effect, { type: "discard", key: { type: "command", id: "fix" } });
+  assert.deepEqual(open.menu, MENU);
+  assert.deepEqual(menuItems("", draft).map((a) => a.label), ["Abrir borrador", "Descartar borrador", "Ajustes"]);
+  assert.deepEqual(menuItems("descart", draft).map((a) => a.id), ["discard"]);
+  assert.deepEqual(pickAction(open, rs, "draft").effect, { type: "draft", key: draft.draft });
+  const r = pickAction(open, rs, "discard");
+  assert.deepEqual(r.effect, { type: "discard", key: draft.draft });
   assert.equal(r.state.menu, null, "el menú se cierra");
-  assert.deepEqual(onKey(menuTyped(open, "descart"), rs, key("Enter")).effect, { type: "discard", key: { type: "command", id: "fix" } });
+});
+
+test("navigate: ⌘Enter no es de la lista", () => {
+  assert.equal(navigate(1, 3, "Enter", true), null);
+  assert.deepEqual(navigate(1, 3, "Enter"), { at: 1, effect: "pick" });
 });
 
 test("navigate: ↑/↓ se detienen en los extremos, no dan la vuelta", () => {

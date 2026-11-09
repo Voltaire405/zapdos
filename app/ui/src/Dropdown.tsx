@@ -21,7 +21,7 @@ export function Dropdown<T>({ options, value, onChange, label }: { options: Drop
       if (["ArrowDown", "ArrowUp", " "].includes(e.key) || (e.key === "Enter" && !e.metaKey)) (e.preventDefault(), setOpen(at));
       return;
     }
-    const nav = e.key === "Enter" && e.metaKey ? null : navigate(open, n, e.key);
+    const nav = navigate(open, n, e.key, e.metaKey);
     if (!nav) return;
     if (nav.effect === "pick") choose(open);
     else if (nav.effect === "close") setOpen(null);
