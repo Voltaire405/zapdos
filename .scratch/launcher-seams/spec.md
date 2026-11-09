@@ -1,6 +1,6 @@
 # Spec: Borradores y seams del launcher
 
-Status: ready-for-agent
+Status: resolved
 Integration branch: `spec/launcher-seams` (worktree `../zapdos-launcher-seams`, base `main` d7d453f)
 Decisiones de dominio: `GLOSSARY.md` (**Borrador**, nuevo; **Resultado pendiente**, **Launcher**, **Editor de comandos**). ADR-0001, ADR-0003 y ADR-0005 siguen vigentes.
 Origen: revisión de arquitectura del 2026-11-08, candidatos 2, 3, 4 y 5 (el candidato 1, «Pegar en el Destino», ya está en `main`).
