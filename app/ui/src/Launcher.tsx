@@ -7,6 +7,7 @@ import notas from "./assets/badges/notas.png";
 import portapapeles from "./assets/badges/portapapeles.png";
 import { glyphsUrl } from "./Glyph";
 import { Popup } from "./Popup";
+import { Toast, useToast } from "./Toast";
 import { CHAT_ROW, CLIPBOARD_ROW, EXPORT_ROW, menuItems, menuTyped, IMPORT_ROW, NOTES_ROW, SETTINGS_ROW, SOURCE_LABEL, USES, hints, initial, onKey, opened, typed, type Row, type State } from "./keys";
 
 /** El badge de cada fila fija que tiene uno propio; el resto, el de comandos. */
@@ -46,15 +47,18 @@ export function Launcher({
   const menuInput = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const root = useRef<HTMLElement>(null);
+  const { toast, show, clear } = useToast();
   // Solo el teclado arrastra la lista: con el ratón, la fila ya está a la vista.
   const follow = useRef(false);
 
   useEffect(() => {
-    const unlisten = listen<{ rows: Row[]; highlight: string | null; clipboard: boolean; target: string | null }>("launcher://open", (e) => {
+    const unlisten = listen<{ rows: Row[]; highlight: string | null; clipboard: boolean; target: string | null; notice: { ok: boolean; title: string; detail: string | null } | null }>("launcher://open", (e) => {
       setRows(e.payload.rows);
       setState(opened(e.payload.rows, e.payload.highlight));
       onOpen(e.payload.target, e.payload.clipboard);
       setOpens((n) => n + 1);
+      const n = e.payload.notice;
+      n ? show(n.ok, n.title, n.detail ?? undefined) : clear();
     });
     return () => void unlisten.then((f) => f());
   }, [onOpen]);
@@ -126,10 +130,15 @@ export function Launcher({
       onEdit(null, fx.id);
     } else if (fx?.type === "delete") {
       // Rust borra, rearma los atajos y devuelve las filas sin el comando.
-      invoke<Row[]>("delete_command", { id: fx.id, query: r.state.query }).then((rows) => {
-        setRows(rows);
-        setState({ ...r.state, selected: Math.min(r.state.selected, Math.max(rows.length - 1, 0)) });
-      });
+      const title = rows.find((row) => row.id === fx.id)?.title;
+      invoke<Row[]>("delete_command", { id: fx.id, query: r.state.query }).then(
+        (rows) => {
+          setRows(rows);
+          setState({ ...r.state, selected: Math.min(r.state.selected, Math.max(rows.length - 1, 0)) });
+          show(true, "Comando eliminado", title);
+        },
+        (e) => show(false, "No se pudo eliminar el comando", e),
+      );
     } else if (fx?.type === "import") {
       // Rust cierra el launcher y abre el panel de abrir archivo; no hay vista de resultado.
       invoke("launch", { id: IMPORT_ROW, arguments: {} });
@@ -319,6 +328,7 @@ export function Launcher({
       )}
       {/* Píldora acrílica al estilo Raycast: la acción de Enter y Acciones (⌘K); clic = la misma tecla. */}
       <footer className="actions">
+        <Toast toast={toast} />
         {hints(state, rows).length > 0 && (
           <div className="pill">
             {hints(state, rows).map((h, i) => (

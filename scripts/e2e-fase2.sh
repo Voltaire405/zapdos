@@ -514,13 +514,13 @@ if wait_key 3; then
   pick mayus
   wait_count "^zapdos: app=" $((reports + 1)) 10 || true
   rep=$(last_report)
-  # El aviso sale en la ventana, como «Configura tu key», y Esc la cierra.
+  # El aviso sale en la píldora del launcher, que se reabre; Esc lo cierra.
   if [[ "$rep" == *"resultado=Empty(Selection)"* && "$rep" != *llm_ms=* && "$(count "resultado listo")" == "$ready" ]] && wait_key 3; then
     key 53
-    if wait_hidden 2; then row "Sin selección avisa" "✅" "aviso en la ventana; $rep"
+    if wait_hidden 2; then row "Sin selección avisa" "✅" "launcher reabierto con la píldora; $rep"
     else row "Sin selección avisa" "❌" "Esc no cerró el aviso; $rep"; fi
   else
-    row "Sin selección avisa" "❌" "sin aviso en la ventana; $rep"
+    row "Sin selección avisa" "❌" "el launcher no se reabrió con el aviso; $rep"
   fi
 else
   row "Sin selección avisa" "❌" "el launcher no apareció con foco; $(tail -1 "$LOG")"

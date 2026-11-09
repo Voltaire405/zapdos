@@ -92,10 +92,16 @@ pub async fn save_command(
     from: Option<String>,
     draft: Draft,
 ) -> Result<String, String> {
+    let done = match (&id, &from) {
+        (Some(_), _) => "Comando actualizado",
+        (None, Some(_)) => "Comando duplicado",
+        (None, None) => "Comando creado",
+    };
     let r = save(&app, id, from, &draft);
     match &r {
         Ok(id) => {
             eprintln!("zapdos: comando guardado id={id}");
+            launcher::notice(true, done.into(), Some(draft.title.clone()));
             launcher::open(&app);
         }
         Err(e) => eprintln!("zapdos: comando sin guardar: {e}"),

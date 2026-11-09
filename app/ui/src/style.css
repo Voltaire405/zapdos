@@ -34,6 +34,14 @@
   --synth-violet: rgb(140 40 220 / 0.1);
   --synth-cyan: rgb(5 217 232 / 0.05);
   --error: #ff6961;
+  /* Píldora de resultado del pie (Toast): el punto y el tinte de cada desenlace sobre el acrílico. */
+  --ok: #6fdc8c;
+  --toast-ok: rgb(52 199 89 / 0.1);
+  --toast-fail: rgb(255 105 97 / 0.1);
+  /* El punto de error: más claro que --error para llegar a 3:1 sobre el acrílico. */
+  --fail: #ff8f89;
+  /* El detalle de la píldora: --muted baja de AA con el tinte; este es un paso más claro. */
+  --toast-detail: #dcdce0;
   /* Menús emergentes (acrílico claro) y su opción resaltada. */
   --acrylic: rgb(84 84 90 / 0.6);
   --acrylic-selected: rgb(255 255 255 / 0.12);
@@ -161,7 +169,8 @@ footer.actions {
   border-top: none;
   min-height: 34px;
 }
-footer.actions .pill {
+footer.actions .pill,
+footer.actions .toast {
   display: flex;
   align-items: center;
   gap: 2px;
@@ -171,6 +180,57 @@ footer.actions .pill {
   -webkit-backdrop-filter: blur(30px) saturate(1.8);
   backdrop-filter: blur(30px) saturate(1.8);
   border: 1px solid rgb(255 255 255 / 0.14);
+}
+/* El resultado de la última acción, a la izquierda; la píldora de acciones sigue a la derecha. */
+footer.actions {
+  justify-content: space-between;
+}
+footer.actions .pill {
+  margin-left: auto;
+}
+footer.actions .toast {
+  gap: 10px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 16px 0 14px;
+  font-size: 13px;
+  white-space: nowrap;
+  animation: toast-in 0.15s ease-out;
+}
+footer.actions .toast.ok {
+  background-image: linear-gradient(var(--toast-ok), var(--toast-ok));
+}
+footer.actions .toast.fail {
+  background-image: linear-gradient(var(--toast-fail), var(--toast-fail));
+}
+footer.actions .toast .dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ok);
+  box-shadow: 0 0 8px var(--ok);
+}
+footer.actions .toast.fail .dot {
+  background: var(--fail);
+  box-shadow: 0 0 8px var(--fail);
+}
+footer.actions .toast .title {
+  flex: none;
+  color: var(--fg);
+  font-weight: 500;
+}
+footer.actions .toast .detail {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--toast-detail);
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
 }
 footer.actions button {
   display: inline-flex;

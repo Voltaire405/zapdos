@@ -426,6 +426,9 @@ mod app {
     /// pendiente o el chat viene del launcher.
     pub static BACK_TO_LAUNCHER: AtomicBool = AtomicBool::new(false);
 
+    /// `report` pidió volver al launcher con un aviso al terminar la Invocación en curso.
+    static REOPEN_LAUNCHER: AtomicBool = AtomicBool::new(false);
+
     fn is_own(d: &Destination) -> bool {
         d.pid == std::process::id() as i32
     }
@@ -466,6 +469,10 @@ mod app {
             run(&app, ticket);
             in_flight.end(id);
             status_icon::update(&app, |m| m.stream_finished());
+            // Ya sin Invocación en vuelo: el launcher puede abrirse con el aviso de `report`.
+            if REOPEN_LAUNCHER.swap(false, Ordering::Relaxed) {
+                launcher::open(&app);
+            }
         });
         true
     }
@@ -502,10 +509,10 @@ mod app {
         let ports = ports();
         let launch = match Launch::begin(&ports, &command.reads(None)) {
             Ok(launch) => launch,
-            Err(r) => return report(app, &window, &command.title, &r),
+            Err(r) => return report(app, &command.title, &r),
         };
         match run_launch(app, &window, command, launch, Default::default(), ticket) {
-            Ok(r) => report(app, &window, &command.title, &r),
+            Ok(r) => report(app, &command.title, &r),
             Err(e) => notify(app, &e), // `launch` ya se soltó: el clipboard está restaurado
         }
     }
@@ -536,14 +543,15 @@ mod app {
     }
 
     /// Registra la Invocación terminada y avisa de su desenlace.
-    fn report(app: &AppHandle, window: &WebviewWindow, title: &str, report: &Report) {
+    fn report(app: &AppHandle, title: &str, report: &Report) {
         eprintln!("zapdos: {report}");
         match &report.outcome {
-            // En la ventana, como «Configura tu key»: la notificación pasaba desapercibida.
+            // Un marcador vacío no es una conversación: la píldora del launcher, que se
+            // reabre cuando termina la Invocación (`spawn_invocation`).
             Outcome::Empty(marker) => {
-                chat::start_failed(app, title, &marker.empty_message());
-                let _ = window.emit("invocation://start", title);
-                present(window);
+                let title = format!("No se pudo ejecutar {title}");
+                launcher::notice(false, title, Some(marker.empty_message()));
+                REOPEN_LAUNCHER.store(true, Ordering::Relaxed);
             }
             Outcome::Protected => notify(app, PROTECTED),
             Outcome::Copied | Outcome::CopiedFocusLost | Outcome::CopiedModifiersHeld => {

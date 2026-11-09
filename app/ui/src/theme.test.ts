@@ -76,6 +76,23 @@ test("--fg sobre la opción resaltada del acrílico cumple AA", () => {
   assert.ok(c >= 4.5, `${c.toFixed(2)}:1`);
 });
 
+// Píldora de resultado del pie (Toast): título (--fg) y detalle (--toast-detail) sobre el acrílico con el
+// tinte de cada desenlace; el punto es decorativo y pide 3:1 sobre el acrílico.
+for (const tint of ["toast-ok", "toast-fail"]) {
+  for (const fg of ["fg", "toast-detail"]) {
+    test(`--${fg} sobre --${tint} de la píldora de resultado cumple AA`, () => {
+      const c = contrast(parse(token(fg)), over(parse(token(tint)), acrylic));
+      assert.ok(c >= 4.5, `${c.toFixed(2)}:1`);
+    });
+  }
+}
+for (const dot of ["ok", "fail"]) {
+  test(`el punto --${dot} de la píldora de resultado cumple 3:1`, () => {
+    const c = contrast(parse(token(dot)), acrylic);
+    assert.ok(c >= 3, `${c.toFixed(2)}:1`);
+  });
+}
+
 // Botones redondos del chat: --fg sobre la parte más clara del relieve, ya con hover.
 test("--fg sobre los botones en relieve del chat cumple AA", () => {
   const c = contrast(parse(token("fg")), over(parse(token("relief-shine")), panel));

@@ -177,18 +177,6 @@ pub fn set_target(app: &AppHandle, name: Option<String>) {
     emit(app);
 }
 
-/// Un comando cuyo marcador quedó vacío: nada que contestar, solo el aviso.
-pub fn start_failed(app: &AppHandle, title: &str, message: &str) {
-    with(app, |c| {
-        *c = Chat {
-            title: title.into(),
-            last: Some(Instant::now()),
-            ..Chat::default()
-        }
-    });
-    error(app, message);
-}
-
 /// El historial cambió (ver `Ui::messages`): termina en el usuario mientras contesta el modelo.
 pub fn set_messages(app: &AppHandle, messages: &[Message]) {
     with(app, |c| {
