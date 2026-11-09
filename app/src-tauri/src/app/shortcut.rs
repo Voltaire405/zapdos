@@ -47,7 +47,7 @@ pub enum Action {
 /// Lo que hace el atajo: dejar antes el editor como Borrador (`draft`) y abrir su vista.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Plan {
-    /// El editor tenía cambios sin guardar: quedan como Borrador antes de abrir la vista.
+    /// El editor tenía cambios sin guardar: quedan como Borrador antes de la acción (también al cerrar).
     pub draft: bool,
     pub action: Action,
 }
@@ -61,7 +61,7 @@ pub fn decide(shortcut: Shortcut, state: State) -> Plan {
         (Shortcut::Clipboard, _) => OpenClipboard,
     };
     Plan {
-        draft: action != Close && state.editor == Editor::Unsaved,
+        draft: state.editor == Editor::Unsaved,
         action,
     }
 }
@@ -128,13 +128,13 @@ mod tests {
     #[test]
     fn decide_segun_atajo_y_estado() {
         let casos = [
-            // Con la ventana visible, cualquier atajo la cierra.
+            // Con la ventana visible, cualquier atajo la cierra (y deja el Borrador si el editor tiene cambios).
             (Launcher, s(true, false, Closed), p(false, Close)),
             (Launcher, s(true, true, Closed), p(false, Close)),
-            (Launcher, s(true, false, Unsaved), p(false, Close)),
+            (Launcher, s(true, false, Unsaved), p(true, Close)),
             (Clipboard, s(true, false, Closed), p(false, Close)),
             (Clipboard, s(true, true, Closed), p(false, Close)),
-            (Clipboard, s(true, false, Unsaved), p(false, Close)),
+            (Clipboard, s(true, false, Unsaved), p(true, Close)),
             // Launcher: reabre el pendiente; si no, la búsqueda.
             (Launcher, s(false, true, Closed), p(false, Reopen)),
             (Launcher, s(false, false, Closed), p(false, OpenLauncher)),

@@ -20,9 +20,21 @@ pub fn with_drafts<T>(app: &AppHandle, f: impl FnOnce(&Store) -> T) -> Option<T>
     Some(f(&Store::new(path)))
 }
 
-/// La clave del Borrador del editor: el id del comando, o la del comando nuevo.
-fn draft_key(id: &Option<String>) -> &str {
-    id.as_deref().unwrap_or(drafts::NEW)
+/// La clave del Borrador del editor: el id del comando, la de la copia de `from` (una por
+/// comando de origen) o la del comando nuevo.
+fn draft_key(id: &Option<String>, from: &Option<String>) -> String {
+    match (id, from) {
+        (Some(id), _) => id.clone(),
+        (None, Some(from)) => drafts::copy_key(from),
+        (None, None) => drafts::NEW.into(),
+    }
+}
+
+/// Lo que muestra el formulario: el Borrador si lo hay, si no `saved`.
+fn shown(store: &Store, id: &Option<String>, from: &Option<String>, saved: &Draft) -> Draft {
+    store
+        .get(&draft_key(id, from))
+        .map_or_else(|| saved.clone(), |e| e.draft)
 }
 
 #[derive(Serialize)]
@@ -53,8 +65,7 @@ impl From<&'static models::Model> for ModelInfo {
     }
 }
 
-/// Al dejar el editor: el Borrador de `id` (o del comando nuevo). Una copia (Duplicar) no deja
-/// Borrador: solo hay uno de comando nuevo, y guardarla ahí pisaría el de verdad.
+/// Al dejar el editor: el Borrador de `id`, de la copia de `from` o del comando nuevo.
 fn keep_draft(
     store: &Store,
     id: &Option<String>,
@@ -62,10 +73,7 @@ fn keep_draft(
     saved: &Draft,
     form: &Draft,
 ) -> std::io::Result<()> {
-    if from.is_some() {
-        return Ok(());
-    }
-    store.keep(draft_key(id), saved, form)
+    store.keep(&draft_key(id, from), saved, form)
 }
 
 /// El comando `id` para editarlo, una copia de `from` sin atajo (Duplicar, sin guardar aún)
@@ -87,12 +95,8 @@ pub fn editor_state(
         );
     }
     let saved = baseline(&config, &id, &from)?;
-    // «Editar» y «Crear comando» retoman su Borrador; una copia (Duplicar) parte de lo guardado.
-    let resumed = from
-        .is_none()
-        .then(|| with_drafts(&app, |s| s.get(draft_key(&id))).flatten())
-        .flatten();
-    let draft = resumed.map_or_else(|| saved.clone(), |e| e.draft);
+    // «Editar», «Crear comando» y Duplicar retoman su Borrador (el de la copia, por comando).
+    let draft = with_drafts(&app, |s| shown(s, &id, &from, &saved)).unwrap_or(saved);
     let default = (config.default_model.as_ref())
         .and_then(|m| models::find(m.get_ref()))
         .or_else(|| models::find(models::DEFAULT_MODEL))
@@ -169,10 +173,9 @@ pub fn open_form(app: &AppHandle) -> Option<OpenForm> {
     let config = current_config(app)?;
     let unsaved = baseline(&config, &f.id, &f.from).is_ok_and(|saved| {
         f.draft != saved
-            || (f.from.is_none()
-                && with_drafts(app, |s| s.get(draft_key(&f.id)))
-                    .flatten()
-                    .is_some())
+            || with_drafts(app, |s| s.get(&draft_key(&f.id, &f.from)))
+                .flatten()
+                .is_some()
     });
     Some(OpenForm { unsaved })
 }
@@ -186,7 +189,7 @@ pub fn keep_open_form(app: &AppHandle) {
 }
 
 /// Esc o ←: el editor se deja. Si el formulario difiere de lo guardado queda como Borrador; si
-/// no, no queda ninguno. Una copia (Duplicar) no deja Borrador ni toca el del comando nuevo.
+/// no, no queda ninguno. Una copia (Duplicar) deja el suyo, sin tocar el del comando nuevo.
 #[tauri::command]
 pub fn leave_editor(
     app: AppHandle,
@@ -225,15 +228,13 @@ pub async fn save_command(
     from: Option<String>,
     draft: Draft,
 ) -> Result<String, String> {
-    let key = from.is_none().then(|| draft_key(&id).to_string());
+    let key = draft_key(&id, &from);
     let r = save(&app, id, from, &draft);
     match &r {
         Ok(id) => {
             eprintln!("zapdos: comando guardado id={id}");
-            // Guardar descarta su Borrador (el de una copia no es el del comando nuevo).
-            if let Some(key) = key {
-                let _ = with_drafts(&app, |s| s.discard(&key));
-            }
+            // Guardar descarta su Borrador.
+            let _ = with_drafts(&app, |s| s.discard(&key));
             launcher::open(&app);
         }
         Err(e) => eprintln!("zapdos: comando sin guardar: {e}"),
@@ -309,16 +310,46 @@ mod tests {
     }
 
     #[test]
-    fn una_copia_modificada_no_pisa_el_borrador_del_comando_nuevo() {
+    fn una_copia_modificada_deja_su_borrador_sin_pisar_el_del_comando_nuevo() {
         let s = store("copia");
         s.save(drafts::NEW, &form("Nuevo a medias")).unwrap();
         let (original, copy) = (form("Corregir"), form("Corregir (copia)"));
-        // Esc sobre una copia con cambios: no queda Borrador (solo hay uno de comando nuevo).
-        keep_draft(&s, &None, &Some("fix".into()), &copy, &form("Otra cosa")).unwrap();
-        assert_eq!(s.list().len(), 1);
+        let from = Some("fix".to_string());
+        keep_draft(&s, &None, &from, &copy, &form("Otra cosa")).unwrap();
+        assert_eq!(s.list().len(), 2);
         assert_eq!(s.get(drafts::NEW).unwrap().title, "Nuevo a medias");
+        assert_eq!(s.get(":copia:fix").unwrap().title, "Otra cosa");
         // Sin copia (Editar), el Borrador sí queda bajo el id del comando.
         keep_draft(&s, &Some("fix".into()), &None, &original, &form("Editado")).unwrap();
         assert_eq!(s.get("fix").unwrap().title, "Editado");
+        // Guardar la copia descarta su Borrador y solo el suyo.
+        s.discard(&draft_key(&None, &from)).unwrap();
+        assert!(s.get(":copia:fix").is_none());
+        assert_eq!(s.list().len(), 2);
+    }
+
+    #[test]
+    fn una_copia_sin_cambios_no_deja_borrador() {
+        let s = store("copia-limpia");
+        let copy = form("Corregir (copia)");
+        keep_draft(&s, &None, &Some("fix".into()), &copy, &copy).unwrap();
+        assert!(s.list().is_empty());
+        // Y volver a lo guardado quita el que hubiera.
+        keep_draft(&s, &None, &Some("fix".into()), &copy, &form("x")).unwrap();
+        keep_draft(&s, &None, &Some("fix".into()), &copy, &copy).unwrap();
+        assert!(s.list().is_empty());
+    }
+
+    #[test]
+    fn la_fila_del_borrador_de_una_copia_la_reabre_como_copia_con_sus_cambios() {
+        let s = store("copia-reabre");
+        let copy = form("Corregir (copia)");
+        let from = Some("fix".to_string());
+        // Sin Borrador, la copia parte de lo guardado.
+        assert_eq!(shown(&s, &None, &from, &copy), copy);
+        keep_draft(&s, &None, &from, &copy, &form("Otra cosa")).unwrap();
+        // La fila lleva la clave del Borrador; la UI la vuelve a `from` y el editor la retoma.
+        assert_eq!(s.list()[0].key, ":copia:fix");
+        assert_eq!(shown(&s, &None, &from, &copy), form("Otra cosa"));
     }
 }

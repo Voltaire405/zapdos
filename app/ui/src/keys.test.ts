@@ -1,7 +1,7 @@
 // Teclado del launcher: `pnpm test` (node --test, sin dependencias).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CLIPBOARD_ROW, COMMAND_ACTIONS, CREATE_ROW, menuItems, menuTyped, EXPORT_ROW, IMPORT_ROW, NOTES_ROW, SETTINGS_ROW, MENU, hints, initial, menuKey, menuPick, menuSearch, navigate, onKey, opened, typed, type Row } from "./keys.ts";
+import { CLIPBOARD_ROW, COMMAND_ACTIONS, CREATE_ROW, NEW_DRAFT, draftTarget, menuItems, menuTyped, EXPORT_ROW, IMPORT_ROW, NOTES_ROW, SETTINGS_ROW, MENU, hints, initial, menuKey, menuPick, menuSearch, navigate, onKey, opened, typed, type Row } from "./keys.ts";
 
 const row = (id: string, args: Row["arguments"] = [], sources: string[] = []): Row => ({
   id,
@@ -386,4 +386,10 @@ test("menú: una opción con confirmación pregunta; Enter confirma y Esc cancel
 test("menú: el clic elige igual que Enter, preguntando si hace falta", () => {
   assert.deepEqual(menuPick(at(0), 2, false), { menu: at(2), pick: 2 });
   assert.deepEqual(menuPick(at(0), 2, true), { menu: { ...at(2), confirming: true }, pick: null });
+});
+
+test("la clave de un Borrador dice qué editor abre: nuevo, comando o copia de un comando", () => {
+  assert.deepEqual(draftTarget(NEW_DRAFT), { id: null });
+  assert.deepEqual(draftTarget("fix"), { id: "fix" });
+  assert.deepEqual(draftTarget(":copia:fix"), { id: null, from: "fix" });
 });
