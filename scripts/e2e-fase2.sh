@@ -22,6 +22,8 @@
 #   ejecutarlo; editarlo y usar su atajo sin reiniciar; con el toml inválido, guardar falla
 #   con la línea y no toca el archivo.
 # Ticket 06: ⌘K → Duplicar y Eliminar, y un atajo de comando con el editor sin guardar.
+# Borradores (launcher-seams 02): Esc en el editor con cambios deja la fila «Borrador», que Enter
+#   reabre; guardar la elimina.
 # Ticket 11:
 #   7. ⌘K → Copiar respuesta deja el resultado en el clipboard sin tocar el documento;
 #   8. clic fuera (a Script Editor) durante el stream oculta la ventana; un atajo de
@@ -43,7 +45,7 @@
 #   argumentos  atajo con argumentos y argumento vacío (ticket 03)
 #   importar    importar el JSON de Raycast y sus conflictos (ticket 07)
 #   exportar    exportar todos y uno (ticket 08)
-#   editor      crear, editar, duplicar y eliminar comandos (tickets 05 y 06)
+#   editor      crear, editar, duplicar y eliminar comandos (tickets 05 y 06) y Borradores
 #   recarga     recarga en caliente y log rotativo (ticket 15); sin key ni teclas
 # `--panel` y `--recarga` siguen valiendo como alias.
 set -euo pipefail
@@ -114,7 +116,7 @@ hotkey = "Ctrl+Alt+D"
 model = "$MODEL"
 prompt = 'Escribe en mayúsculas la palabra «{argument name="primera"}» y, tras un espacio, la palabra «{argument name="segunda"}». Sin comillas, sin puntuación añadida, sin nada más.'
 EOF
-rm -f "$OUT/recents.json"
+rm -f "$OUT/recents.json" "$OUT/drafts.json"
 
 # Otra app como destino al reabrir: el destino se identifica por pid.
 SE=com.apple.ScriptEditor2
@@ -960,7 +962,67 @@ check_duplicate_delete() {
   wait_count "configuración cargada" $((loads + 1)) 5 || true
 }
 
-if want editor; then check_editor; check_duplicate_delete; fi
+# Borradores (ticket 02 de launcher-seams): Esc en el editor con cambios vuelve al launcher sin
+# diálogo y deja la fila «Borrador» (y `drafts.json`); Esc sin cambios no deja nada; Enter sobre
+# la fila reabre el editor con los cambios y guardar elimina la fila.
+check_drafts() {
+  say "Borrador: Esc con cambios, reabrirlo y guardarlo"
+  cp "$TOML" "$OUT/commands.orig.toml"
+  local z="$APP/Contents/MacOS/zapdos" drafts="$OUT/drafts.json"
+  lk() { "$z" "--launcher-key=$1"; sleep 0.3; }
+  ek() { "$z" "--editor-key=$1"; sleep 0.3; }
+  last_rows() { grep 'launcher filas=' "$LOG" | tail -1 | sed 's/.*filas=//' | tr ',' '\n'; }
+  highlight() { local i n; i=$(last_rows | grep -nx "$1" | cut -d: -f1); [[ -n "$i" ]] || return 1; for ((n = 1; n < i; n++)); do lk ArrowDown; done; }
+  local opened editors rows saved
+  pick close; wait_hidden 2 || true
+  opened=$(count "launcher visible_ms"); editors=$(count "editor id=mayus")
+  launcher
+  if ! { wait_count "launcher visible_ms" $((opened + 1)) 5 && wait_key 3 && highlight mayus; }; then
+    row "Borrador: Esc con cambios" "❌" "el launcher no apareció con «mayus»; $(tail -1 "$LOG")"
+    return
+  fi
+  lk Meta+k; lk Enter                           # ⌘K → Editar
+  wait_count "editor id=mayus" $((editors + 1)) 5 || true
+  rows=$(count "launcher filas=")
+  ek Escape                                     # sin cambios: sin diálogo y sin Borrador
+  if wait_count "launcher filas=" $((rows + 1)) 5 && ! last_rows | grep -q '^borrador:' && [[ ! -s "$drafts" || "$(cat "$drafts")" == "[]" ]]; then
+    row "Borrador: Esc sin cambios no deja nada" "✅" "$(grep 'launcher filas=' "$LOG" | tail -1)"
+  else
+    row "Borrador: Esc sin cambios no deja nada" "❌" "$(grep 'launcher filas=' "$LOG" | tail -1)"
+  fi
+  wait_key 3 || true; highlight mayus || true
+  lk Meta+k; lk Enter
+  editors=$(count "editor id=mayus"); wait_count "editor id=mayus" $((editors + 1)) 5 || true
+  "$z" '--editor-set={"title":"Mayúsculas a medias"}'; sleep 0.5
+  rows=$(count "launcher filas=")
+  ek Escape                                     # con cambios: vuelve al launcher con el Borrador
+  if wait_count "launcher filas=" $((rows + 1)) 5 && [[ "$(last_rows | head -1)" == "borrador:mayus" ]] \
+     && grep -q "Mayúsculas a medias" "$drafts" 2>/dev/null; then
+    row "Borrador: Esc con cambios deja la fila" "✅" "$(grep 'launcher filas=' "$LOG" | tail -1)"
+  else
+    row "Borrador: Esc con cambios deja la fila" "❌" "$(grep 'launcher filas=' "$LOG" | tail -1); $(cat "$drafts" 2>/dev/null | head -c 200)"
+    return
+  fi
+  # Enter sobre la fila (la primera, resaltada) lo reabre con los cambios; ⌘Enter guarda.
+  editors=$(count "editor id=mayus"); saved=$(count "comando guardado id=mayus$"); rows=$(count "launcher filas=")
+  wait_key 3 || true
+  lk Enter
+  wait_count "editor id=mayus" $((editors + 1)) 5 || true
+  ek Meta+Enter
+  if wait_count "comando guardado id=mayus$" $((saved + 1)) 5 && wait_count "launcher filas=" $((rows + 1)) 5 \
+     && ! last_rows | grep -q '^borrador:' && ! grep -q "Mayúsculas a medias" "$drafts" 2>/dev/null \
+     && grep -q 'title = "Mayúsculas a medias"' "$TOML"; then
+    row "Borrador: abrirlo y guardar lo elimina" "✅" "$(grep 'launcher filas=' "$LOG" | tail -1)"
+  else
+    row "Borrador: abrirlo y guardar lo elimina" "❌" "$(grep -E 'comando (guardado|sin guardar)|launcher filas=' "$LOG" | tail -2 | tr '\n' ' ')"
+  fi
+  pick close; wait_hidden 2 || true
+  loads=$(count "configuración cargada")
+  cp "$OUT/commands.orig.toml" "$TOML"
+  wait_count "configuración cargada" $((loads + 1)) 5 || true
+}
+
+if want editor; then check_editor; check_duplicate_delete; check_drafts; fi
 if want recarga; then check_reload; fi
 grep -q "sk-ant" "$LOG" && row "Keys en el log" "❌" "revisa $LOG" || true
 
