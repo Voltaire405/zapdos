@@ -4,12 +4,12 @@
 
 use super::shortcut::Shortcut;
 use super::{config_path, current_config, notify};
-use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 use zapdos_core::clipboard::{self, Entry, Store};
 use zapdos_core::invocation::Outcome;
+use zapdos_core::launcher::PasteAction;
 use zapdos_core::paste::{self, Payload};
 use zapdos_core::ports::{ClipboardStore, Destination, FocusTracker};
 use zapdos_platform::macos::{MacOs, file_path, own_change, png, ports};
@@ -99,15 +99,11 @@ pub fn toggle(app: &AppHandle) {
 pub fn deliver(
     app: &AppHandle,
     destination: &Destination,
-    args: &HashMap<String, String>,
+    id: &str,
+    action: PasteAction,
     yield_keyboard: &mut dyn FnMut() -> bool,
 ) {
-    let Some(id) = args.get("entry") else {
-        yield_keyboard();
-        return;
-    };
-    let action = args.get("action").map_or("paste", String::as_str);
-    let plain = action == "plain";
+    let plain = action == PasteAction::Plain;
     let read = with_store(app, |s| {
         let snapshot = s.snapshot(id)?;
         // El texto plano lo guarda el vigilante como una copia más (y la sube él).
@@ -126,7 +122,7 @@ pub fn deliver(
             yield_keyboard();
             Outcome::ClipboardWriteFailed
         }
-        _ if action == "copy" => {
+        _ if action == PasteAction::Copy => {
             yield_keyboard();
             match ClipboardStore::restore(&MacOs, &snapshot) {
                 true => Outcome::Copied,
@@ -146,7 +142,7 @@ pub fn deliver(
             .outcome
         }
     };
-    eprintln!("zapdos: portapapeles {action} entrada={id} resultado={outcome:?}");
+    eprintln!("zapdos: portapapeles {action:?} entrada={id} resultado={outcome:?}");
     match outcome {
         Outcome::Protected => notify(app, super::PROTECTED),
         Outcome::CopiedFocusLost | Outcome::CopiedModifiersHeld => {

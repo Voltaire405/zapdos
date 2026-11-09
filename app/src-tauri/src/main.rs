@@ -234,9 +234,11 @@ mod app {
                         .collect();
                     launcher::launch(
                         app.state(),
-                        id.to_string(),
-                        arguments,
-                        flag("--source=").map(String::from),
+                        zapdos_core::launcher::Choice::Run {
+                            id: id.to_string(),
+                            arguments,
+                            source: flag("--source=").map(String::from),
+                        },
                     )
                 }
             }

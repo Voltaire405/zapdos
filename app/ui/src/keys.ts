@@ -1,5 +1,20 @@
 // Estado de teclado del launcher, sin React: lo prueba `keys.test.ts`.
 
+/** La clase de una fila (`zapdos_core::launcher::RowKind`): de ella decide Enter. */
+export type RowKind = "command" | "draft" | "notes" | "clipboard" | "create" | "import" | "export" | "settings";
+
+/** Lo que `launch` envía a Rust (`zapdos_core::launcher::Choice`, escrito a mano como espejo). */
+export type Choice =
+  | { type: "run"; id: string; arguments: Record<string, string>; source: string | null }
+  | { type: "chat" }
+  | { type: "notes" }
+  | { type: "paste"; entry: string; action: "paste" | "plain" | "copy" }
+  | { type: "create" }
+  | { type: "import" }
+  | { type: "export"; command: string | null }
+  | { type: "settings" }
+  | { type: "draft"; key: string };
+
 /** Una fila tal como la envía Rust (`launcher::Row`). */
 export type Row = {
   id: string;
@@ -18,6 +33,9 @@ export type Row = {
   section: string | null;
   /** La clave del Borrador si la fila es uno (el id del comando, o `:nuevo`); Enter lo abre en el editor. */
   draft: string | null;
+  kind: RowKind;
+  /** La etiqueta de la acción de Enter sobre la fila («Ejecutar», «Abrir borrador»…). */
+  enter: string;
 };
 
 /** `{argument name="…" default="…"}` del prompt. */
@@ -157,22 +175,6 @@ export type Effect =
   | { type: "export"; id: string | null }
   | null;
 
-/** Id que manda `launch` para abrir el chat (`launcher::CHAT_ROW` en Rust). No es una fila. */
-export const CHAT_ROW = "zapdos:chat";
-/** Id de la fila fija «Ajustes» (`launcher::SETTINGS_ROW` en Rust). */
-export const SETTINGS_ROW = "zapdos:ajustes";
-/** Id de la fila fija «Zapdos Notes» (`launcher::NOTES_ROW` en Rust). */
-export const NOTES_ROW = "zapdos:notas";
-/** Id de la fila fija «Historial del portapapeles» (`launcher::CLIPBOARD_ROW` en Rust); `launch`
- * con este id pega o copia una entrada. */
-export const CLIPBOARD_ROW = "zapdos:portapapeles";
-/** Id de la fila fija «Crear comando» (`launcher::CREATE_ROW` en Rust). */
-export const CREATE_ROW = "zapdos:crear";
-/** Id de la fila fija «Importar comandos» (`launcher::IMPORT_ROW` en Rust). */
-export const IMPORT_ROW = "zapdos:importar";
-/** Id de la fila fija «Exportar comandos» (`launcher::EXPORT_ROW` en Rust). */
-export const EXPORT_ROW = "zapdos:exportar";
-
 /** La clave del Borrador del comando nuevo (`drafts::NEW` en Rust). */
 export const NEW_DRAFT = ":nuevo";
 
@@ -218,15 +220,6 @@ export function typed(s: State, text: string): State {
 /** Un botón del pie: `keys` son los glifos de cada tecla; `key`/`meta`, lo que envía al pulsarlo. */
 export type Hint = { label: string; keys: string[]; key: string; meta?: boolean };
 
-const ENTER_LABEL: Record<string, string> = {
-  [CREATE_ROW]: "Crear comando",
-  [SETTINGS_ROW]: "Abrir Ajustes",
-  [NOTES_ROW]: "Abrir Notes",
-  [CLIPBOARD_ROW]: "Abrir historial",
-  [IMPORT_ROW]: "Importar",
-  [EXPORT_ROW]: "Exportar",
-};
-
 /** Si la fila tiene menú ⌘K: los comandos (las filas fijas no tienen modelo) y los Borradores. */
 const hasMenu = (row: Row | undefined) => !!row && (!!row.model || row.draft != null);
 
@@ -236,7 +229,7 @@ export function hints(s: State, rows: Row[]): Hint[] {
   if (s.confirm !== null || s.menu !== null) return [];
   const row = rows[s.selected];
   const out: Hint[] = [];
-  if (row) out.push({ label: row.draft != null ? "Abrir borrador" : (ENTER_LABEL[row.id] ?? "Ejecutar"), keys: ["↵"], key: "Enter" });
+  if (row) out.push({ label: row.enter, keys: ["↵"], key: "Enter" });
   if (hasMenu(row) && s.field === null && !s.radio) out.push({ label: "Acciones", keys: ["⌘", "K"], key: "k", meta: true });
   return out;
 }
@@ -315,13 +308,16 @@ export function onKey(s: State, rows: Row[], k: Key): { state: State; effect: Ef
     const next = stops[(at + (k.shift ? stops.length - 1 : 1)) % stops.length];
     return done({ ...s, field: typeof next === "number" ? next : null, radio: next === "source" });
   }
-  if (k.key === "Enter" && row?.draft != null) return done(s, { type: "draft", key: row.draft });
-  if (k.key === "Enter" && row?.id === CREATE_ROW) return done(s, { type: "edit", id: null });
-  if (k.key === "Enter" && row?.id === SETTINGS_ROW) return done(s, { type: "settings" });
-  if (k.key === "Enter" && row?.id === IMPORT_ROW) return done(s, { type: "import" });
-  if (k.key === "Enter" && row?.id === NOTES_ROW) return done(s, { type: "notes" });
-  if (k.key === "Enter" && row?.id === CLIPBOARD_ROW) return done(s, { type: "clipboard" });
-  if (k.key === "Enter" && row?.id === EXPORT_ROW) return done(s, { type: "export", id: null });
+  const byKind: Partial<Record<RowKind, Effect>> = {
+    draft: row?.draft != null ? { type: "draft", key: row.draft } : null,
+    create: { type: "edit", id: null },
+    settings: { type: "settings" },
+    import: { type: "import" },
+    notes: { type: "notes" },
+    clipboard: { type: "clipboard" },
+    export: { type: "export", id: null },
+  };
+  if (k.key === "Enter" && row && row.kind in byKind) return done(s, byKind[row.kind]);
   if (k.key === "Enter" && row) return launch(s, k.meta);
   if (k.key === "Enter") return done(s);
   return { state: s, effect: null, handled: false };

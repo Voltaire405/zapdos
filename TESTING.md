@@ -251,6 +251,8 @@ Manual (sin script):
 
 Qué hace cada atajo del launcher y del historial según la ventana, el Resultado pendiente y el editor lo decide una función pura con test de tabla: `cargo test -p zapdos shortcut`.
 
+Lo que el usuario elige en el launcher viaja como `zapdos_core::launcher::Choice` (una variante por clase); una elección mal formada no se deserializa y cada fila trae su clase y la etiqueta de su Enter: `cargo test -p zapdos-core launcher` y `cargo test -p zapdos launcher`; el lado de la UI, `pnpm --dir app/ui test` (`keys.test.ts`, «Enter se decide por la clase de la fila»).
+
 ### Fase 2 — launcher con el teclado real (manual)
 
 Las teclas simuladas por System Events no llegan al campo de búsqueda del panel no activante, así que `e2e-fase2.sh` no escribe en el launcher (se puede forzar con `LAUNCHER_TYPING=1`). Con el teclado real:

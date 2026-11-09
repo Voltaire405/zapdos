@@ -4,7 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { Dropdown } from "./Dropdown";
 import { Glyph } from "./Glyph";
 import { Popup } from "./Popup";
-import { CLIPBOARD_ROW, MENU, step, type Menu } from "./keys";
+import { MENU, step, type Choice, type Menu } from "./keys";
 import { FILTERS, KIND, actions, info, menuItems, section, selectedIndex, shortcut, visible, type ActionId, type Entry, type Filter } from "./clipboardState";
 
 /** El historial del portapapeles, dentro del launcher: lista a la izquierda, la entrada a la
@@ -67,7 +67,7 @@ export function ClipboardHistory({ target, standalone, onBack }: { target: strin
     const done = (p: Promise<unknown>) => p.then(reload).catch((e) => setError(String(e)));
     if (id === "paste" || id === "copy" || id === "plain") {
       // Rust oculta la ventana, devuelve el foco al destino y pega (o solo copia).
-      invoke("launch", { id: CLIPBOARD_ROW, arguments: { entry: entry.id, action: id } });
+      invoke("launch", { choice: { type: "paste", entry: entry.id, action: id } satisfies Choice });
     } else if (id === "quicklook" || id === "finder") {
       invoke("clipboard_open", { id: entry.id, quickLook: id === "quicklook" }).catch((e) => setError(String(e)));
     } else if (id === "pin") done(invoke("clipboard_pin", { id: entry.id, pinned: !entry.pinned }));

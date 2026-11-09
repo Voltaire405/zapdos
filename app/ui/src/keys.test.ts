@@ -1,7 +1,7 @@
 // Teclado del launcher: `pnpm test` (node --test, sin dependencias).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CLIPBOARD_ROW, COMMAND_ACTIONS, CREATE_ROW, menuItems, menuTyped, EXPORT_ROW, IMPORT_ROW, NOTES_ROW, SETTINGS_ROW, MENU, hints, initial, menuKey, menuPick, menuSearch, navigate, onKey, opened, typed, type Row } from "./keys.ts";
+import { COMMAND_ACTIONS, menuItems, menuTyped, MENU, hints, initial, menuKey, menuPick, menuSearch, navigate, onKey, opened, typed, type Row, type RowKind } from "./keys.ts";
 
 const row = (id: string, args: Row["arguments"] = [], sources: string[] = []): Row => ({
   id,
@@ -14,7 +14,11 @@ const row = (id: string, args: Row["arguments"] = [], sources: string[] = []): R
   sources,
   section: null,
   draft: null,
+  kind: "command",
+  enter: "Ejecutar",
 });
+/** Una fila fija o de Borrador: sin modelo, con la clase y la etiqueta de Enter que manda Rust. */
+const fixedRow = (id: string, kind: RowKind, enter: string): Row => ({ ...row(id), model: "", provider: "", kind, enter });
 const rows = [
   row("fix"),
   row("ask", [
@@ -129,26 +133,26 @@ test("⌘, abre Ajustes y escribir reinicia la selección", () => {
 });
 
 test("Enter sobre la fila «Importar comandos» importa en vez de ejecutar", () => {
-  const withImport = [...rows, row(IMPORT_ROW)];
+  const withImport = [...rows, fixedRow("f-import", "import", "Importar")];
   const s = { ...initial, selected: 3 };
   assert.deepEqual(onKey(s, withImport, key("Enter")).effect, { type: "import" });
 });
 
 test("Enter sobre la fila «Zapdos Notes» abre Notes en vez de ejecutar", () => {
   const s = { ...initial, selected: 3 };
-  assert.deepEqual(onKey(s, [...rows, row(NOTES_ROW)], key("Enter")).effect, { type: "notes" });
-  assert.equal(hints(s, [...rows, row(NOTES_ROW)])[0].label, "Abrir Notes");
-  assert.deepEqual(onKey(s, [...rows, row(CLIPBOARD_ROW)], key("Enter")).effect, { type: "clipboard" });
-  assert.equal(hints(s, [...rows, row(CLIPBOARD_ROW)])[0].label, "Abrir historial");
+  assert.deepEqual(onKey(s, [...rows, fixedRow("f-notes", "notes", "Abrir Notes")], key("Enter")).effect, { type: "notes" });
+  assert.equal(hints(s, [...rows, fixedRow("f-notes", "notes", "Abrir Notes")])[0].label, "Abrir Notes");
+  assert.deepEqual(onKey(s, [...rows, fixedRow("f-clip", "clipboard", "Abrir historial")], key("Enter")).effect, { type: "clipboard" });
+  assert.equal(hints(s, [...rows, fixedRow("f-clip", "clipboard", "Abrir historial")])[0].label, "Abrir historial");
 });
 
 test("Enter sobre la fila «Ajustes» abre Ajustes en vez de ejecutar", () => {
-  const withSettings = [...rows, row(SETTINGS_ROW)];
+  const withSettings = [...rows, fixedRow("f-settings", "settings", "Abrir Ajustes")];
   const s = { ...initial, selected: 3 };
   assert.deepEqual(onKey(s, withSettings, key("Enter")).effect, { type: "settings" });
 });
 
-const create = { ...row(CREATE_ROW), model: "", provider: "" };
+const create = fixedRow("f-create", "create", "Crear comando");
 
 test("Enter sobre «Crear comando» abre el editor vacío", () => {
   assert.deepEqual(onKey({ ...initial, selected: 3 }, [...rows, create], key("Enter")).effect, {
@@ -233,13 +237,13 @@ test("⌘K → Exportar exporta ese comando y la fila «Exportar comandos», tod
   assert.ok(at > 0);
   for (let i = 0; i < at; i++) s = onKey(s, rows, key("ArrowDown")).state;
   assert.deepEqual(onKey(s, rows, key("Enter")).effect, { type: "export", id: "sel" });
-  const withExport = [...rows, row(EXPORT_ROW)];
+  const withExport = [...rows, fixedRow("f-export", "export", "Exportar")];
   assert.deepEqual(onKey({ ...initial, selected: 3 }, withExport, key("Enter")).effect, { type: "export", id: null });
 });
 
 test("el pie solo muestra las acciones que la fila resaltada admite", () => {
   const labels = (s: Parameters<typeof hints>[0], rs: Row[]) => hints(s, rs).map((h) => h.label);
-  const settings = { ...row(SETTINGS_ROW), title: "Ajustes", model: "" };
+  const settings = fixedRow("f-settings", "settings", "Abrir Ajustes");
   assert.deepEqual(labels(initial, [settings]), ["Abrir Ajustes"]);
   assert.deepEqual(labels(initial, rows), ["Ejecutar", "Acciones"]);
   // En un campo de argumento ⌘K no abre el menú.
@@ -304,7 +308,7 @@ test("sin elegir se lanza con la primera fuente; ←/→ fuera de los radios no 
 });
 
 test("un Borrador: Enter lo abre en el editor y el pie dice «Abrir borrador»", () => {
-  const draft = { ...row("borrador:fix"), model: "", provider: "", draft: "fix" };
+  const draft = { ...fixedRow("borrador:fix", "draft", "Abrir borrador"), draft: "fix" };
   const s = { ...initial, selected: 3 };
   const rs = [...rows, draft];
   assert.deepEqual(onKey(s, rs, key("Enter")).effect, { type: "draft", key: "fix" });
@@ -312,7 +316,7 @@ test("un Borrador: Enter lo abre en el editor y el pie dice «Abrir borrador»",
 });
 
 test("⌘K sobre un Borrador ofrece Abrir y Descartar borrador; Descartar sale como efecto", () => {
-  const draft = { ...row("borrador:fix"), model: "", provider: "", draft: "fix" };
+  const draft = { ...fixedRow("borrador:fix", "draft", "Abrir borrador"), draft: "fix" };
   const rs = [...rows, draft];
   const s = { ...initial, selected: 3 };
   assert.deepEqual(hints(s, rs).map((h) => h.label), ["Abrir borrador", "Acciones"]);
@@ -386,4 +390,13 @@ test("menú: una opción con confirmación pregunta; Enter confirma y Esc cancel
 test("menú: el clic elige igual que Enter, preguntando si hace falta", () => {
   assert.deepEqual(menuPick(at(0), 2, false), { menu: at(2), pick: 2 });
   assert.deepEqual(menuPick(at(0), 2, true), { menu: { ...at(2), confirming: true }, pick: null });
+});
+
+test("Enter se decide por la clase de la fila, no por su id, y el pie usa la etiqueta de la fila", () => {
+  // Mismo id que un comando cualquiera: lo único que distingue a la fila es su clase.
+  const as = (kind: RowKind, enter: string) => [fixedRow("fix", kind, enter)];
+  assert.deepEqual(onKey(initial, as("clipboard", "Abrir historial"), key("Enter")).effect, { type: "clipboard" });
+  assert.deepEqual(onKey(initial, as("notes", "Abrir Notes"), key("Enter")).effect, { type: "notes" });
+  assert.equal(hints(initial, as("create", "Etiqueta de Rust"))[0].label, "Etiqueta de Rust");
+  assert.equal(onKey(initial, [row("fix")], key("Enter")).effect?.type, "launch");
 });

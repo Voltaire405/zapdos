@@ -30,6 +30,78 @@ impl Recents {
     }
 }
 
+/// Lo que el usuario elige en el launcher: una variante por clase de elección. La UI lo envía
+/// tal cual (`Choice` en `keys.ts`, escrito a mano como espejo); una elección mal formada falla
+/// al deserializarse.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Choice {
+    /// Ejecutar un comando: sus argumentos por nombre y la fuente de `{selection|clipboard}`.
+    Run {
+        id: String,
+        arguments: HashMap<String, String>,
+        source: Option<String>,
+    },
+    /// Tab: abrir el chat.
+    Chat,
+    Notes,
+    /// Pegar, pegar como texto plano o copiar una entrada del Historial del portapapeles.
+    Paste {
+        entry: String,
+        action: PasteAction,
+    },
+    Create,
+    Import,
+    /// Exportar todos los comandos, o solo `command`.
+    Export {
+        command: Option<String>,
+    },
+    Settings,
+    /// Abrir un Borrador en el editor (`key`: el id del comando, o la clave del nuevo).
+    Draft {
+        key: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PasteAction {
+    Paste,
+    Plain,
+    Copy,
+}
+
+/// La clase de una fila del launcher, que la UI recibe en `kind` y de la que decide qué hace
+/// Enter (`Row.enter` lleva su etiqueta).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RowKind {
+    Command,
+    Draft,
+    Notes,
+    Clipboard,
+    Create,
+    Import,
+    Export,
+    Settings,
+}
+
+impl RowKind {
+    /// La etiqueta de la acción de Enter sobre una fila de esta clase.
+    pub fn enter_label(self) -> &'static str {
+        match self {
+            RowKind::Command => "Ejecutar",
+            RowKind::Draft => "Abrir borrador",
+            RowKind::Notes => "Abrir Notes",
+            RowKind::Clipboard => "Abrir historial",
+            RowKind::Create => "Crear comando",
+            RowKind::Import => "Importar",
+            RowKind::Export => "Exportar",
+            RowKind::Settings => "Abrir Ajustes",
+        }
+    }
+}
+
 /// Una fila que ordena `rank`: un comando (índice en `commands`) o una fila fija del launcher
 /// («Crear comando», «Ajustes»…; índice en `fixed`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -270,5 +342,97 @@ mod tests {
         );
         assert_eq!(uses("Di {argument}"), ["argument"]);
         assert!(uses("Di hola").is_empty());
+    }
+
+    #[test]
+    fn la_eleccion_llega_tipada_con_los_datos_de_su_variante() {
+        let run: Choice = serde_json::from_str(
+            r#"{"type":"run","id":"fix","arguments":{"idioma":"fr"},"source":"clipboard"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            run,
+            Choice::Run {
+                id: "fix".into(),
+                arguments: HashMap::from([("idioma".into(), "fr".into())]),
+                source: Some("clipboard".into()),
+            }
+        );
+        let paste: Choice =
+            serde_json::from_str(r#"{"type":"paste","entry":"e1","action":"plain"}"#).unwrap();
+        assert_eq!(
+            paste,
+            Choice::Paste {
+                entry: "e1".into(),
+                action: PasteAction::Plain
+            }
+        );
+        let export: Choice = serde_json::from_str(r#"{"type":"export","command":null}"#).unwrap();
+        assert_eq!(export, Choice::Export { command: None });
+        let draft: Choice = serde_json::from_str(r#"{"type":"draft","key":":nuevo"}"#).unwrap();
+        assert_eq!(
+            draft,
+            Choice::Draft {
+                key: ":nuevo".into()
+            }
+        );
+        for (json, choice) in [
+            (r#"{"type":"notes"}"#, Choice::Notes),
+            (r#"{"type":"chat"}"#, Choice::Chat),
+            (r#"{"type":"create"}"#, Choice::Create),
+            (r#"{"type":"import"}"#, Choice::Import),
+            (r#"{"type":"settings"}"#, Choice::Settings),
+        ] {
+            assert_eq!(serde_json::from_str::<Choice>(json).unwrap(), choice);
+        }
+    }
+
+    #[test]
+    fn una_eleccion_mal_formada_no_se_deserializa() {
+        for bad in [
+            r#"{"type":"teleport"}"#,                         // variante desconocida
+            r#"{"id":"fix","arguments":{}}"#,                 // sin tipo
+            r#"{"type":"run","arguments":{},"source":null}"#, // run sin id
+            r#"{"type":"run","id":"fix","arguments":["a"]}"#, // argumentos que no son un mapa
+            r#"{"type":"paste","entry":"e1"}"#,               // pegar sin acción
+            r#"{"type":"paste","entry":"e1","action":"explode"}"#, // acción desconocida
+            r#"{"type":"paste","action":"paste"}"#,           // pegar sin entrada
+            r#"{"type":"draft"}"#,                            // borrador sin clave
+        ] {
+            assert!(serde_json::from_str::<Choice>(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn cada_tipo_de_fila_trae_la_etiqueta_de_su_enter() {
+        let labels: Vec<_> = [
+            RowKind::Command,
+            RowKind::Draft,
+            RowKind::Notes,
+            RowKind::Clipboard,
+            RowKind::Create,
+            RowKind::Import,
+            RowKind::Export,
+            RowKind::Settings,
+        ]
+        .map(RowKind::enter_label)
+        .into();
+        assert_eq!(
+            labels,
+            [
+                "Ejecutar",
+                "Abrir borrador",
+                "Abrir Notes",
+                "Abrir historial",
+                "Crear comando",
+                "Importar",
+                "Exportar",
+                "Abrir Ajustes"
+            ]
+        );
+        assert_eq!(
+            serde_json::to_string(&RowKind::Clipboard).unwrap(),
+            r#""clipboard""#
+        );
     }
 }

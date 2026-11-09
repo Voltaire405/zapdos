@@ -7,10 +7,12 @@ import notas from "./assets/badges/notas.png";
 import portapapeles from "./assets/badges/portapapeles.png";
 import { glyphsUrl } from "./Glyph";
 import { PopupView } from "./Popup";
-import { CHAT_ROW, CLIPBOARD_ROW, EXPORT_ROW, menuItems, menuTyped, IMPORT_ROW, NOTES_ROW, SETTINGS_ROW, SOURCE_LABEL, USES, NEW_DRAFT, hints, initial, onKey, opened, typed, type Row, type State } from "./keys";
+import { menuItems, menuTyped, SOURCE_LABEL, USES, NEW_DRAFT, hints, initial, onKey, opened, typed, type Choice, type Row, type RowKind, type State } from "./keys";
 
 /** El badge de cada fila fija que tiene uno propio; el resto, el de comandos. */
-const BADGES: Record<string, string> = { [SETTINGS_ROW]: ajustes, [NOTES_ROW]: notas, [CLIPBOARD_ROW]: portapapeles };
+const BADGES: Partial<Record<RowKind, string>> = { settings: ajustes, notes: notas, clipboard: portapapeles };
+
+const choose = (choice: Choice) => invoke("launch", { choice });
 
 /** Las variables del ::after del nombre: los iconos de todas sus entradas en una sola máscara. */
 const usesStyle = (uses: string[]) => {
@@ -112,10 +114,10 @@ export function Launcher({
     const fx = r.effect;
     if (fx?.type === "launch") {
       onLaunch(fx.review);
-      invoke("launch", { id: fx.id, arguments: fx.arguments, source: fx.source });
+      choose({ type: "run", id: fx.id, arguments: fx.arguments, source: fx.source });
     } else if (fx?.type === "chat") {
       onChat(fx.text);
-      invoke("launch", { id: CHAT_ROW, arguments: {} });
+      choose({ type: "chat" });
     } else if (fx?.type === "close") {
       invoke("close_launcher");
     } else if (fx?.type === "settings") {
@@ -141,16 +143,16 @@ export function Launcher({
       });
     } else if (fx?.type === "import") {
       // Rust cierra el launcher y abre el panel de abrir archivo; no hay vista de resultado.
-      invoke("launch", { id: IMPORT_ROW, arguments: {} });
+      choose({ type: "import" });
     } else if (fx?.type === "clipboard") {
       // Sin Rust: el launcher sigue eligiendo y el historial pega con `launch`.
       onClipboard();
     } else if (fx?.type === "notes") {
       // Como importar: Rust cierra el launcher y muestra la ventana de notas.
-      invoke("launch", { id: NOTES_ROW, arguments: {} });
+      choose({ type: "notes" });
     } else if (fx?.type === "export") {
       // Igual que importar, con el panel de guardar; `command` = el comando de ⌘K.
-      invoke("launch", { id: EXPORT_ROW, arguments: fx.id ? { command: fx.id } : {} });
+      choose({ type: "export", command: fx.id });
     }
   };
 
@@ -277,7 +279,7 @@ export function Launcher({
               setTimeout(() => key("Enter"));
             }}
           >
-            <img className="icon" src={BADGES[r.id] ?? comandos} alt="" />
+            <img className="icon" src={BADGES[r.kind] ?? comandos} alt="" />
             {/* Qué entradas usa (selección, portapapeles, ambas, argumentos): el ::after del nombre. */}
             <span
               className="title"

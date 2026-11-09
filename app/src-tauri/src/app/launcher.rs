@@ -8,7 +8,6 @@ use super::{
 };
 use crate::hotkey::symbols;
 use serde::Serialize;
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -19,24 +18,21 @@ use zapdos_core::drafts;
 use zapdos_core::in_flight::Ticket;
 use zapdos_core::invocation::{FOCUS_POLL, FOCUS_TIMEOUT};
 use zapdos_core::invocation::{Launch, Outcome};
-use zapdos_core::launcher::{Hit, Recents, rank, suggestions, uses};
+use zapdos_core::launcher::{Choice, Hit, Recents, RowKind, rank, suggestions, uses};
 use zapdos_platform::macos::ports;
 
-/// La fila fija «Ajustes»: Enter la abre como ⌘, (`SETTINGS_ROW` en `keys.ts`).
+/// La fila fija «Ajustes»: Enter la abre como ⌘,.
 const SETTINGS_ROW: &str = "zapdos:ajustes";
 const SETTINGS_TITLE: &str = "Ajustes";
-/// La fila fija «Zapdos Notes»: abre la ventana de notas (`NOTES_ROW` en `keys.ts`).
+/// La fila fija «Zapdos Notes»: abre la ventana de notas.
 const NOTES_ROW: &str = "zapdos:notas";
 const NOTES_TITLE: &str = "Zapdos Notes";
-/// La fila fija «Historial del portapapeles»: la vista del historial, dentro del launcher
-/// (`CLIPBOARD_ROW` en `keys.ts`). Con este id, `launch` pega o copia una entrada.
+/// La fila fija «Historial del portapapeles»: la vista del historial, dentro del launcher.
 pub const CLIPBOARD_ROW: &str = "zapdos:portapapeles";
 const CLIPBOARD_TITLE: &str = "Historial del portapapeles";
-/// La fila fija «Crear comando»: abre el editor vacío (`CREATE_ROW` en `keys.ts`).
+/// La fila fija «Crear comando»: abre el editor vacío.
 const CREATE_ROW: &str = "zapdos:crear";
 const CREATE_TITLE: &str = "Crear comando";
-/// Tab: no es una fila, sino el id que manda `launch` para abrir el chat (`CHAT_ROW` en `keys.ts`).
-const CHAT_ROW: &str = "zapdos:chat";
 /// La fila fija «Importar comandos»: el panel de abrir archivo (`app::import`).
 const IMPORT_ROW: &str = "zapdos:importar";
 const IMPORT_TITLE: &str = "Importar comandos";
@@ -48,9 +44,6 @@ const EXPORT_TITLE: &str = "Exportar comandos";
 /// (`None` = cerrar sin ejecutar).
 #[derive(Default)]
 pub struct Picking(Mutex<Option<Picker>>);
-
-/// Lo elegido: el id de la fila, sus argumentos por nombre y la fuente de `{selection|clipboard}`.
-type Choice = (String, HashMap<String, String>, Option<String>);
 
 struct Picker {
     config: Arc<Config>,
@@ -91,6 +84,10 @@ pub struct Row {
     section: Option<&'static str>,
     /// La clave del Borrador (`drafts::Entry::key`) si la fila es uno; Enter lo abre en el editor.
     draft: Option<String>,
+    /// La clase de la fila: de ella decide la UI qué hace Enter.
+    kind: RowKind,
+    /// La etiqueta de la acción de Enter («Ejecutar», «Abrir borrador»…).
+    enter: &'static str,
 }
 
 /// Registra el atajo de `[launcher]` (`hotkey_macos` manda sobre `hotkey`).
@@ -180,38 +177,47 @@ fn pick_and_run(
         pressed.elapsed().as_secs_f64() * 1e3
     );
     // Cerrar sin elegir suelta `launch`, que no leyó nada.
-    let Ok(Some((id, arguments, source))) = choice.recv() else {
+    let Ok(Some(choice)) = choice.recv() else {
         return;
     };
-    if id == CHAT_ROW {
-        super::BACK_TO_LAUNCHER.store(true, Ordering::Relaxed);
-        match super::run_chat(app, &window, launch, ticket) {
-            Ok(r) => report(app, &window, "Chat", &r),
-            Err(e) => {
-                hide(app);
-                notify(app, &e);
+    let (id, arguments, source) = match choice {
+        Choice::Chat => {
+            super::BACK_TO_LAUNCHER.store(true, Ordering::Relaxed);
+            match super::run_chat(app, &window, launch, ticket) {
+                Ok(r) => report(app, &window, "Chat", &r),
+                Err(e) => {
+                    hide(app);
+                    notify(app, &e);
+                }
             }
+            return;
         }
-        return;
-    }
-    if id == NOTES_ROW {
-        hide(app);
-        return super::notes::toggle(app);
-    }
-    if id == CLIPBOARD_ROW {
-        let destination = launch.destination();
-        return super::clipboard::deliver(app, destination, &arguments, &mut || {
-            yield_keyboard(&window)
-        });
-    }
-    if id == IMPORT_ROW {
-        hide(app);
-        return super::import::run(app, None);
-    }
-    if id == EXPORT_ROW {
-        hide(app);
-        return super::export::run(app, arguments.get("command").cloned(), None);
-    }
+        Choice::Notes => {
+            hide(app);
+            return super::notes::toggle(app);
+        }
+        Choice::Paste { entry, action } => {
+            let destination = launch.destination();
+            return super::clipboard::deliver(app, destination, &entry, action, &mut || {
+                yield_keyboard(&window)
+            });
+        }
+        Choice::Import => {
+            hide(app);
+            return super::import::run(app, None);
+        }
+        Choice::Export { command } => {
+            hide(app);
+            return super::export::run(app, command, None);
+        }
+        // La UI las resuelve sin pasar por aquí (editor, Ajustes): el launcher no ejecuta nada.
+        Choice::Create | Choice::Settings | Choice::Draft { .. } => return,
+        Choice::Run {
+            id,
+            arguments,
+            source,
+        } => (id, arguments, source),
+    };
     let Some(command) = config.command(&id) else {
         return;
     };
@@ -271,18 +277,28 @@ impl Picker {
         let notes = self.config.notes.hotkey.as_deref().map(symbols);
         let clipboard = self.config.clipboard.hotkey.as_deref().map(symbols);
         let fixed = [
-            (NOTES_ROW, NOTES_TITLE, notes),
-            (CLIPBOARD_ROW, CLIPBOARD_TITLE, clipboard),
-            (CREATE_ROW, CREATE_TITLE, None),
-            (IMPORT_ROW, IMPORT_TITLE, None),
-            (EXPORT_ROW, EXPORT_TITLE, None),
-            (SETTINGS_ROW, SETTINGS_TITLE, Some("⌘,".to_string())),
+            (NOTES_ROW, NOTES_TITLE, notes, RowKind::Notes),
+            (
+                CLIPBOARD_ROW,
+                CLIPBOARD_TITLE,
+                clipboard,
+                RowKind::Clipboard,
+            ),
+            (CREATE_ROW, CREATE_TITLE, None, RowKind::Create),
+            (IMPORT_ROW, IMPORT_TITLE, None, RowKind::Import),
+            (EXPORT_ROW, EXPORT_TITLE, None, RowKind::Export),
+            (
+                SETTINGS_ROW,
+                SETTINGS_TITLE,
+                Some("⌘,".to_string()),
+                RowKind::Settings,
+            ),
         ];
         let searching = !query.trim().is_empty();
         // Con la búsqueda vacía los Borradores van aparte, primero y en su sección; al buscar se
         // rankean por título junto con las filas fijas.
         let ranked: &[drafts::Entry] = if searching { &self.drafts } else { &[] };
-        let titles: Vec<&str> = (fixed.iter().map(|(_, title, _)| *title))
+        let titles: Vec<&str> = (fixed.iter().map(|(_, title, ..)| *title))
             .chain(ranked.iter().map(|d| d.title.as_str()))
             .collect();
         let hits = rank(commands, &titles, query, &self.recents);
@@ -303,6 +319,8 @@ impl Picker {
             sources: vec![],
             section,
             draft: Some(d.key.clone()),
+            kind: RowKind::Draft,
+            enter: RowKind::Draft.enter_label(),
         };
         let leading = if searching { &[][..] } else { &self.drafts[..] };
         let mut rows: Vec<Row> = leading
@@ -331,10 +349,12 @@ impl Picker {
                         sources: c.sources(),
                         section,
                         draft: None,
+                        kind: RowKind::Command,
+                        enter: RowKind::Command.enter_label(),
                     }
                 }
                 Hit::Fixed(i) if i < fixed.len() => {
-                    let (id, title, hotkey) = fixed[i].clone();
+                    let (id, title, hotkey, kind) = fixed[i].clone();
                     Row {
                         id: id.into(),
                         title: title.into(),
@@ -346,6 +366,8 @@ impl Picker {
                         sources: vec![],
                         section,
                         draft: None,
+                        kind,
+                        enter: kind.enter_label(),
                     }
                 }
                 Hit::Fixed(i) => draft_row(&ranked[i - fixed.len()], section),
@@ -382,17 +404,11 @@ pub fn search(state: tauri::State<Picking>, query: String) -> Vec<Row> {
         .map_or_else(Vec::new, |p| p.rows(&query))
 }
 
-/// Enter (o ⌘Enter: la vista no ofrece la acción primaria) sobre una fila, con lo escrito
-/// en sus campos de argumento (por nombre).
+/// Enter (o ⌘Enter: la vista no ofrece la acción primaria) sobre una fila: lo elegido, tipado.
 #[tauri::command]
-pub fn launch(
-    state: tauri::State<Picking>,
-    id: String,
-    arguments: HashMap<String, String>,
-    source: Option<String>,
-) {
+pub fn launch(state: tauri::State<Picking>, choice: Choice) {
     if let Some(p) = state.0.lock().unwrap().take() {
-        let _ = p.choice.send(Some((id, arguments, source)));
+        let _ = p.choice.send(Some(choice));
     }
 }
 
@@ -460,5 +476,48 @@ pub fn close_launcher(app: AppHandle, state: tauri::State<Picking>) {
     if let Some(p) = state.0.lock().unwrap().take() {
         hide(&app);
         let _ = p.choice.send(None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn picker() -> Picker {
+        let config = Config::parse(
+            "[[command]]\nid = \"fix\"\ntitle = \"Corregir\"\nprompt = \"{selection}\"\n",
+        )
+        .unwrap();
+        let draft = drafts::Entry {
+            key: "fix".into(),
+            title: "Corregir v2".into(),
+            draft: Default::default(),
+        };
+        Picker {
+            config: Arc::new(config),
+            recents: Recents::default(),
+            drafts: vec![draft],
+            choice: mpsc::channel().0,
+        }
+    }
+
+    #[test]
+    fn cada_fila_lleva_su_clase_y_la_etiqueta_de_su_enter() {
+        let got: Vec<_> = (picker().rows("").iter())
+            .map(|r| (r.kind, r.enter))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (RowKind::Draft, "Abrir borrador"),
+                (RowKind::Command, "Ejecutar"),
+                (RowKind::Notes, "Abrir Notes"),
+                (RowKind::Clipboard, "Abrir historial"),
+                (RowKind::Create, "Crear comando"),
+                (RowKind::Import, "Importar"),
+                (RowKind::Export, "Exportar"),
+                (RowKind::Settings, "Abrir Ajustes"),
+            ]
+        );
     }
 }
