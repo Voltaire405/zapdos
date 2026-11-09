@@ -145,3 +145,4 @@ Por dentro:
 - `docs/agents/design-system.md` rige el aspecto de la sección y de la etiqueta «Borrador» (estética Raycast en acrílico). Hay que leerlo antes de tocar `app/ui`.
 - Hay que actualizar `TESTING.md` con los tests nuevos y con los casos del e2e `editor` que cambian.
 - **Historias 3, 5 y 6 frente a la 23 (revisión):** con el editor a la vista, un atajo de la ventana (launcher o historial) deja el Borrador y abre su vista directamente, sin cerrarla. Con cualquier otra vista visible, el atajo sigue cerrando la ventana (23).
+- **Menú de marcadores del editor (revisión):** no usa `Popup`; sí comparte `navigate` (↑/↓ se detienen, Enter, Esc). `Popup` toma las teclas de la ventana y trae su propio filtro, y el menú de marcadores deja el foco en el textarea (lo que se escribe sigue entrando en el prompt) y lleva dentro el campo para nombrar el argumento. Usarlo cambiaría el comportamiento, así que se queda como está.
