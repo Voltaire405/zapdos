@@ -24,7 +24,7 @@ type View = {
   version: string;
 };
 
-/** Pestañas de la barra superior, al estilo de los Ajustes de Raycast (⌘1…⌘5). */
+/** El orden fija ⌘1…⌘5. */
 const TABS = [
   { id: "general", label: "General", icon: "settings" },
   { id: "ia", label: "IA", icon: "sparkles" },
@@ -34,7 +34,7 @@ const TABS = [
 ] as const;
 type Tab = (typeof TABS)[number]["id"];
 
-/** La pestaña de una sección de `open_settings` (Rust abre `permisos`, `ia`, `atajos`…). */
+/** Rust abre también secciones que no son pestañas (`permisos`, `comandos`, `tiempos`). */
 function tabOf(section: string): Tab | null {
   if (section === "permisos") return "general";
   if (section === "comandos" || section === "tiempos") return "avanzado";
@@ -77,7 +77,6 @@ function General({ view, reload }: { view: View; reload: () => void }) {
   );
 }
 
-/** IA: la key de Anthropic (se comprueba al guardar) y el modelo predeterminado. */
 function Ai({ view, reload }: { view: View; reload: () => void }) {
   const [key, setKey] = useState("");
   const [msg, setMsg] = useState("");
@@ -172,7 +171,7 @@ function Advanced({ view, timings, setTimings }: { view: View; timings: Timings;
   );
 }
 
-/** Acerca de, como el de Raycast: en inglés, con la empresa que produce la app. */
+/** En inglés a propósito, como el de Raycast. */
 function About({ version }: { version: string }) {
   return (
     <div className="about">
@@ -184,7 +183,7 @@ function About({ version }: { version: string }) {
   );
 }
 
-/** Ventana de Ajustes (`index.html#settings:<sección>`): una pestaña a la vez. */
+/** Se abre en `index.html#settings:<sección>`. */
 export function Settings() {
   const [view, setView] = useState<View>();
   const [timings, setTimings] = useState<Timings>();
@@ -199,8 +198,7 @@ export function Settings() {
       const t = tabOf(e.payload);
       if (t) setTab(t);
     });
-    // Esc o ⌘W cierran; ⌘1…⌘5 cambian de pestaña. El grabador de atajos y los desplegables se
-    // quedan sus teclas (preventDefault).
+    // El grabador de atajos y los desplegables se quedan sus teclas (preventDefault).
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
       const plain = !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;

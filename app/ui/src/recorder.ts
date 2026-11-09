@@ -1,4 +1,4 @@
-// Grabador de atajos sin React: lo prueba `recorder.test.ts`.
+// Sin React: lo prueba `recorder.test.ts`.
 
 type Pressed = { code: string; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; metaKey: boolean };
 

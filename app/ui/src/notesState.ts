@@ -1,12 +1,12 @@
-// Estado y selectores de Zapdos Notes, sin React ni CodeMirror: lo prueba `notesState.test.ts`.
+// Sin React ni CodeMirror: lo prueba `notesState.test.ts`.
 
 /** Lo que manda Rust (`zapdos_core::notes::Summary`). `at`: abierta (en la papelera, borrada), ms. */
 export type NoteSummary = { id: string; title: string; chars: number; pinned: boolean; at: number };
 
 import type { PopupItem } from "./Popup";
 
-/** El título: la primera línea con texto sin las `#` (como `notes::title` en Rust). Recibe las
- * líneas para parar en la primera con texto sin recorrer la nota entera. */
+/** Debe coincidir con `notes::title` en Rust. Recibe líneas para parar en la primera con texto sin
+ * recorrer la nota entera. */
 export function noteTitle(lines: Iterable<string>): string {
   for (const line of lines) {
     const t = line.trim();
@@ -15,13 +15,12 @@ export function noteTitle(lines: Iterable<string>): string {
   return "Sin título";
 }
 
-/** Una opción de un menú de Notes; `pinned` lo usan los botones de explorar. */
+/** `pinned` lo usan los botones de explorar. */
 export type Option = PopupItem & { pinned?: boolean };
 
-/** Si la opción casa con lo escrito en la búsqueda del menú. */
 export const matches = (o: { label: string }, q: string) => o.label.toLowerCase().includes(q.trim().toLowerCase());
 
-/** Menú ⌘K. `back`/`forward` solo si hay adonde ir: solo se muestra un atajo que funciona. */
+/** `back`/`forward` solo si hay adonde ir: solo se muestra un atajo que funciona. */
 export function actionOptions(c: { pinned: boolean; back: boolean; forward: boolean; effects: boolean }, query = ""): Option[] {
   const o = (id: string, label: string, icon: string, group: number, keys?: string[], danger?: boolean): Option => ({ id, label, icon, group, keys, danger });
   return [
@@ -67,7 +66,6 @@ export function ago(ms: number, now: number): string {
 
 export const chars = (n: number) => `${n} ${n === 1 ? "carácter" : "caracteres"}`;
 
-/** Explorar notas (⌘P): fijadas y el resto, cada grupo con su encabezado; la actual, marcada. */
 export function browseOptions(notes: NoteSummary[], current: string | null, query: string, now: number): Option[] {
   return notes
     .map((n) => ({
@@ -80,7 +78,6 @@ export function browseOptions(notes: NoteSummary[], current: string | null, quer
     .filter((o) => matches(o, query));
 }
 
-/** Notas borradas: Enter restaura. */
 export function trashOptions(notes: NoteSummary[], query: string, now: number): Option[] {
   return notes
     .map((n) => ({ id: n.id, label: n.title, icon: "retry", sub: `Borrada ${ago(n.at, now)} · ${chars(n.chars)}` }))
@@ -92,25 +89,22 @@ export const COPY_OPTIONS: Option[] = [
   { id: "plain", label: "Texto plano", icon: "copy" },
 ];
 
-/** Atrás/adelante entre las notas abiertas, como un navegador. */
 export type History = { stack: string[]; at: number };
 
 export const EMPTY_HISTORY: History = { stack: [], at: -1 };
 
-/** Abrir `id` descarta lo que había por delante. */
 export function visit(h: History, id: string): History {
   if (h.stack[h.at] === id) return h;
   const stack = [...h.stack.slice(0, h.at + 1), id];
   return { stack, at: stack.length - 1 };
 }
 
-/** `step` -1 atrás, 1 adelante; `null` si no hay adonde. */
 export function go(h: History, step: -1 | 1): { history: History; id: string } | null {
   const at = h.at + step;
   return at >= 0 && at < h.stack.length ? { history: { ...h, at }, id: h.stack[at] } : null;
 }
 
-/** Una nota borrada sale del historial. */
+/** Al sacarla, dos visitas a la misma nota que quedan juntas se funden en una. */
 export function forget(h: History, id: string): History {
   const stack: string[] = [];
   let at = -1;
@@ -140,13 +134,11 @@ export function plainText(md: string): string {
     .join("\n");
 }
 
-/** Zoom del editor: de 0,6 a 2 en pasos de 0,1. */
 export function zoom(z: number, step: -1 | 0 | 1): number {
   if (step === 0) return 1;
   return Math.min(2, Math.max(0.6, Math.round((z + step * 0.1) * 10) / 10));
 }
 
-/** Palabras de un texto (racha de la sesión: las escritas desde que se abrió la nota). */
 export const words = (text: string) => (text.match(/[\p{L}\p{N}_]+/gu) ?? []).length;
 
 /** Lo que escribe el selector tras ```: el nombre del lenguaje en minúsculas («javascript»,
@@ -173,7 +165,6 @@ const DETECT: [string, RegExp][] = [
   ["yaml", /^[\w-]+:\s*\S*\n[\w-]+:/m],
 ];
 
-/** El lenguaje de un bloque sin etiqueta, o `null` si no se reconoce. */
 export function detectLanguage(code: string): string | null {
   const t = code.trim();
   if (!t) return null;

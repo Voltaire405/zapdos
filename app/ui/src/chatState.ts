@@ -1,4 +1,4 @@
-// Estado y selectores del chat, sin React: lo prueba `chatState.test.ts`.
+// Sin React: lo prueba `chatState.test.ts`.
 
 export type Msg = { role: "user" | "assistant"; text: string; label: string | null };
 export type Failure = { message: string; no_key: boolean };
@@ -41,32 +41,27 @@ export const EMPTY: ChatState = {
   input: false,
 };
 
-/** «Pegar en Notas»: la app que tenía el foco al abrir la vista. */
 export const pasteLabel = (c: ChatState) => (c.target ? `Pegar en ${c.target}` : "Pegar respuesta");
 
 export const EFFORT_LABEL: Record<string, string> = { low: "Bajo", medium: "Medio", high: "Alto" };
 
-/** «anthropic» → «Anthropic». */
 export const providerName = (id: string) => id.charAt(0).toUpperCase() + id.slice(1);
 
 export type PopupKind = "actions" | "model" | "effort";
 export type Option = {
   id: string;
   label: string;
-  /** Texto a la derecha (proveedor, «Actual»). */
   hint: string;
   current: boolean;
   icon?: string;
-  /** Glifos de las teclas del atajo. */
   keys?: string[];
-  /** Los grupos del menú de acciones se separan con una línea. */
   group?: number;
 };
 
 const supportsEffort = (c: ChatState) => !!c.models.find((m) => m.id === c.model_id)?.efforts.length;
 
-/** Menú ⌘K. `model` y `effort` abren un selector; el resto es el argumento del comando `menu` de
- * Rust y solo aparece si hay algo sobre lo que actuar. `review`: sin acción primaria (↵). */
+/** Los ids salvo `model` y `effort` son el argumento del comando `menu` de Rust. `review`: sin
+ * acción primaria (↵). */
 export function actionOptions(c: ChatState, review: boolean): Option[] {
   const answered = c.messages.at(-1)?.role === "assistant";
   const item = (id: string, label: string, icon: string, group: number, keys?: string[]): Option => ({ id, label, icon, group, keys, hint: "", current: false });
@@ -81,7 +76,7 @@ export function actionOptions(c: ChatState, review: boolean): Option[] {
   ];
 }
 
-/** Lo que lista un menú, filtrado por `query`. El esfuerzo `""` es el del modelo. */
+/** El esfuerzo `""` es el predeterminado del modelo. */
 export function options(kind: PopupKind, c: ChatState, query: string, review = false): Option[] {
   const all: Option[] =
     kind === "actions"
@@ -102,15 +97,13 @@ export function options(kind: PopupKind, c: ChatState, query: string, review = f
   return all.filter((o) => o.label.toLowerCase().includes(q) || o.hint.toLowerCase().includes(q));
 }
 
-/** Los argumentos de `chat_configure` al elegir `id` en un selector. Un modelo nuevo conserva el
- * esfuerzo si lo admite. */
+/** Los argumentos de `chat_configure` al elegir `id` en un selector. */
 export function configure(kind: "model" | "effort", c: ChatState, id: string): { model: string; effort: string | null } {
   if (kind === "effort") return { model: c.model_id, effort: id || null };
   const efforts = c.models.find((m) => m.id === id)?.efforts ?? [];
   return { model: id, effort: c.effort && efforts.includes(c.effort) ? c.effort : null };
 }
 
-/** El esfuerzo que muestra la cabecera; `null` si el modelo no admite esfuerzos. */
 export function effortLabel(c: ChatState): string | null {
   return supportsEffort(c) ? (c.effort ? (EFFORT_LABEL[c.effort] ?? c.effort) : "Predeterminado") : null;
 }

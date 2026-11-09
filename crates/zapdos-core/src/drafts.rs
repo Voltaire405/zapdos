@@ -1,28 +1,20 @@
-//! Borradores: los cambios sin guardar de un editor de comandos que se dejó. Uno por comando
-//! editado, uno por comando duplicado y uno para el comando nuevo, en `drafts.json` junto a
-//! `commands.toml`.
-
 use crate::config::Draft;
 use crate::json_file::{read_or_default, write_atomic};
 use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::PathBuf;
 
-/// Qué editor deja el Borrador: la clave con que se guarda y se reabre. La UI la recibe tal cual
-/// en la fila (`DraftKey` en `keys.ts`, espejo a mano) y la devuelve para descartarlo.
+/// La UI la recibe tal cual en la fila y la devuelve para descartarlo: `DraftKey` en `keys.ts`
+/// es su espejo a mano.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Key {
-    /// Editar el comando `id`.
     Command { id: String },
-    /// Duplicar el comando `from`: uno por comando de origen, aparte del comando nuevo.
     Copy { from: String },
-    /// «Crear comando».
     New,
 }
 
 impl Key {
-    /// La clave del editor abierto con `id` (editar), `from` (duplicar) o ninguno (comando nuevo).
     pub fn of(id: Option<&str>, from: Option<&str>) -> Key {
         match (id, from) {
             (Some(id), _) => Key::Command { id: id.into() },
@@ -32,7 +24,7 @@ impl Key {
     }
 }
 
-/// El texto de la clave (el id de la fila del launcher: `borrador:<clave>`).
+/// Va en el id de la fila del launcher: `borrador:<clave>`.
 impl std::fmt::Display for Key {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -43,10 +35,8 @@ impl std::fmt::Display for Key {
     }
 }
 
-/// El título de la fila cuando el formulario aún no tiene nombre.
 const UNTITLED: &str = "Comando sin nombre";
 
-/// Un Borrador: el formulario del editor y el título con que lo muestra el launcher.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     pub key: Key,
@@ -59,12 +49,11 @@ pub struct Store {
 }
 
 impl Store {
-    /// Los Borradores de `path` (el archivo y su carpeta se crean al guardar el primero).
+    /// El archivo y su carpeta se crean al guardar el primero.
     pub fn new(path: impl Into<PathBuf>) -> Store {
         Store { path: path.into() }
     }
 
-    /// Un archivo ilegible equivale a no tener Borradores (ver `json_file::read_or_default`).
     fn read(&self) -> Vec<Entry> {
         read_or_default(&self.path)
     }
@@ -86,8 +75,6 @@ impl Store {
         self.read().into_iter().find(|e| e.key == *key)
     }
 
-    /// Guarda `draft` como el Borrador de `key`, reemplazando el que hubiera, y lo sube al primer
-    /// lugar de la lista.
     pub fn save(&self, key: &Key, draft: &Draft) -> io::Result<()> {
         let title = draft.title.trim();
         let entry = Entry {
@@ -101,7 +88,6 @@ impl Store {
         self.write(&entries)
     }
 
-    /// Quita el Borrador de `key`; sin él, no hace nada (y no escribe).
     pub fn discard(&self, key: &Key) -> io::Result<()> {
         let mut entries = self.read();
         let before = entries.len();
@@ -112,8 +98,7 @@ impl Store {
         self.write(&entries)
     }
 
-    /// Al dejar el editor: `form` es un Borrador si difiere de `saved` (lo guardado del
-    /// comando, o el formulario vacío si es nuevo); si coincide, no queda ninguno.
+    /// `saved`: lo guardado del comando, o el formulario vacío si es nuevo.
     pub fn keep(&self, key: &Key, saved: &Draft, form: &Draft) -> io::Result<()> {
         if form == saved {
             self.discard(key)
@@ -227,10 +212,8 @@ mod tests {
         s.keep(&cmd("a"), &saved, &form("A", "uno editado"))
             .unwrap();
         assert_eq!(s.get(&cmd("a")).unwrap().draft.prompt, "uno editado");
-        // Volvió a coincidir con lo guardado: no queda nada.
         s.keep(&cmd("a"), &saved, &saved).unwrap();
         assert_eq!(s.get(&cmd("a")), None);
-        // Sin cambios y sin borrador previo: tampoco se escribe nada.
         s.keep(&cmd("b"), &saved, &saved).unwrap();
         assert!(s.list().is_empty());
     }

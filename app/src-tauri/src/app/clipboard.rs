@@ -1,6 +1,4 @@
-//! Historial del portapapeles: un hilo vigila el clipboard y guarda cada copia del usuario con
-//! `zapdos_core::clipboard`, en la carpeta `clipboard/` junto a `commands.toml`. La vista vive
-//! en el launcher: pega en el destino que este capturó al abrirse.
+//! La vista vive en el launcher: pega en el destino que este capturó al abrirse.
 
 use super::shortcut::Shortcut;
 use super::{config_path, current_config, notify};
@@ -14,7 +12,6 @@ use zapdos_core::paste::{self, Payload};
 use zapdos_core::ports::{ClipboardStore, Destination, FocusTracker};
 use zapdos_platform::macos::{MacOs, file_path, own_change, png, ports};
 
-/// Cada cuánto se mira el `changeCount` del clipboard.
 // ponytail: sondeo como Maccy o Raycast (macOS no avisa de los cambios del clipboard); una copia
 // sustituida antes de `POLL` no llega al historial.
 const POLL: Duration = Duration::from_millis(500);
@@ -43,7 +40,6 @@ fn with_store<T>(
     })
 }
 
-/// Arranca el vigilante: poda lo caducado y guarda cada copia nueva que no sea de Zapdos.
 pub fn watch(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
@@ -83,7 +79,6 @@ fn record(app: &AppHandle) {
     }
 }
 
-/// El atajo de `[clipboard]`: lo decide `shortcut::decide`.
 pub fn toggle(app: &AppHandle) {
     super::shortcut::press(
         app,
@@ -93,7 +88,6 @@ pub fn toggle(app: &AppHandle) {
     );
 }
 
-/// Enter (pegar), ⇧Enter (pegar como texto plano) o ⌘Enter (copiar) sobre una entrada.
 /// `yield_keyboard` oculta la ventana y dice si soltó el teclado. Como en Raycast, lo pegado se
 /// queda en el clipboard y la entrada sube a la primera.
 pub fn deliver(
@@ -182,8 +176,7 @@ pub async fn clipboard_delete_all(app: AppHandle) -> Result<(), String> {
     with_store(&app, |s| s.delete_all())
 }
 
-/// Quick Look (⌘Y) o Mostrar en Finder (⇧⌘O) de una imagen o un archivo. La ventana se cierra:
-/// Quick Look quedaría debajo del panel, que está siempre al frente.
+/// La ventana se cierra: Quick Look quedaría debajo del panel, que está siempre al frente.
 #[tauri::command]
 pub async fn clipboard_open(app: AppHandle, id: String, quick_look: bool) -> Result<(), String> {
     let path = with_store(&app, |s| {

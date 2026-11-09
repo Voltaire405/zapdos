@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# E2E de la Fase 1 (tickets 06–08) contra un LLM real: el spike ejecuta un comando de
+# E2E de la Fase 1 contra un LLM real: el spike ejecuta un comando de
 # commands.toml sobre una selección de TextEdit y pega la respuesta; después cancela una
 # Invocación en vuelo pulsando ⌃⌥U dos veces. Requiere la key de Anthropic en el llavero
 # (service `zapdos`, account `anthropic`).
 #
-# Uso: ./scripts/e2e-fase1.sh [anthropic]   (el único proveedor del registro, ADR-0004)
+# Uso: ./scripts/e2e-fase1.sh [anthropic]   (el único proveedor del registro)
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -54,7 +54,6 @@ printf '# E2E Fase 1 (%s, %s) — %s\n\n| Prueba | Resultado | Detalle |\n|---|-
 trap 'stop_spike; forget_test_keys "$KEYS"' EXIT
 say "Si macOS pregunta por el llavero («zapdos-spike wants to use… zapdos»), pulsa Always Allow."
 
-# 1. Invocación real: la respuesta del LLM reemplaza la selección y el clipboard se restaura.
 say "Invocación real ($PROVIDER, $MODEL)"
 start_command mayus
 clip_set; clip_fingerprint > "$OUT/clip-antes.txt"
@@ -71,7 +70,6 @@ else
 fi
 clip_intact "Clipboard tras la Invocación"
 
-# 2. Cancelación: segundo ⌃⌥U con el stream en curso → no se pega nada.
 say "Cancelación en vuelo"
 start_command largo
 new_doc "los relámpagos"

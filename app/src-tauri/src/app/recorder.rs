@@ -1,7 +1,3 @@
-//! Grabador de atajos (ticket 14): comandos para la sección «Atajos» de Ajustes y la
-//! comprobación de conflictos tras cada carga de `commands.toml`. Las reglas viven en
-//! `crate::hotkey`; la escritura que conserva el formato, en `zapdos_core::config`.
-
 use super::{applied, current_config, rearm_shortcuts, status_icon};
 use crate::hotkey::symbols;
 use crate::hotkey::{Verdict, check, system_hotkeys};
@@ -24,7 +20,7 @@ const LAUNCHER: &str = "launcher";
 const NOTES: &str = "notes";
 const CLIPBOARD: &str = "clipboard";
 
-/// El dueño del atajo que nombra `target` (como lo manda el grabador de Ajustes).
+/// `target` como lo manda el grabador de Ajustes.
 fn owner(target: &str) -> HotkeyOwner<'_> {
     match target {
         LAUNCHER => HotkeyOwner::Launcher,
@@ -67,7 +63,6 @@ pub struct Applied {
     message: String,
 }
 
-/// El launcher, Zapdos Notes, el historial del portapapeles y cada comando, con su atajo actual.
 fn entries(config: &Config) -> Vec<Entry> {
     let launcher = Entry::new(
         LAUNCHER.into(),
@@ -134,8 +129,7 @@ fn conflict(app: &AppHandle, hotkey: &str) -> String {
     reason
 }
 
-/// Valida, escribe `commands.toml` y recarga al instante. Si no vale o macOS no lo deja
-/// registrar, el archivo no se toca y sigue el atajo anterior.
+/// Si no vale o macOS no lo deja registrar, el archivo no se toca y sigue el atajo anterior.
 pub fn apply(app: &AppHandle, target: &str, hotkey: &str) -> Applied {
     let result = |status, message: String| {
         eprintln!("zapdos: atajo {target} = {hotkey}: {status} {message}");
@@ -176,8 +170,7 @@ fn same(a: &str, b: &str) -> bool {
     matches!((a.parse::<Shortcut>(), b.parse::<Shortcut>()), (Ok(a), Ok(b)) if a.id() == b.id())
 }
 
-/// Si `hotkey` vale para `target` (`launcher`, el id de un comando o `""` si es nuevo): no
-/// choca con otro atajo de Zapdos ni con el sistema y macOS lo deja registrar.
+/// `target`: el de `owner`, o `""` si es un comando nuevo.
 fn validate(
     app: &AppHandle,
     config: &Config,
@@ -217,8 +210,7 @@ fn validate(
     Ok(())
 }
 
-/// El editor de comandos: el atajo de un comando (`target` vacío si es nuevo) antes de
-/// guardarlo. El mismo que ya tiene vale sin comprobarlo.
+/// `target` vacío si el comando es nuevo.
 pub fn validate_command(
     app: &AppHandle,
     config: &Config,
@@ -232,8 +224,7 @@ pub fn validate_command(
     validate(app, config, target, hotkey).map_err(|(_, message)| message)
 }
 
-/// El grabador del editor: comprueba el atajo sin guardarlo. Con `ok`, `message` es el
-/// atajo con los símbolos de macOS, para mostrarlo.
+/// Con `ok`, `message` es el atajo con los símbolos de macOS.
 #[tauri::command]
 pub async fn check_hotkey(app: AppHandle, target: String, hotkey: String) -> Applied {
     let Some(config) = current_config(&app) else {
@@ -254,9 +245,6 @@ pub async fn check_hotkey(app: AppHandle, target: String, hotkey: String) -> App
     }
 }
 
-/// Tras registrar los atajos de `config`: avisa en el icono del primero que choca con el
-/// sistema o que no quedó registrado. En el arranque, si es el del launcher, abre Ajustes con
-/// su grabador enfocado.
 pub fn audit(app: &AppHandle, config: &Config) {
     let first = !STARTED.swap(true, Ordering::Relaxed);
     let system = system();
@@ -289,7 +277,6 @@ pub async fn save_hotkey(app: AppHandle, target: String, hotkey: String) -> Appl
     apply(&app, &target, &hotkey)
 }
 
-/// El grabador toma o suelta el foco. Al soltarlo vuelven los atajos de la config vigente.
 /// `async`: fuera del hilo principal, que el plugin de atajos necesita libre.
 #[tauri::command]
 pub async fn record(app: AppHandle, on: bool) {

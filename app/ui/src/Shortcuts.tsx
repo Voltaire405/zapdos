@@ -9,16 +9,14 @@ import { Recorder } from "./HotkeyRecorder";
 type Entry = { target: string; title: string; hotkey: string | null; label: string | null };
 type Applied = { status: "ok" | "unchanged" | "spotlight" | "rejected"; message: string };
 
-/** Sección «Atajos» de Ajustes: un grabador por atajo. Rust valida, guarda y aplica. */
 export function Shortcuts() {
   const [entries, setEntries] = useState<Entry[]>([]);
   const [result, setResult] = useState<{ target: string } & Applied>();
   const fields = useRef(new Map<string, HTMLButtonElement>());
 
   const load = () => invoke<Entry[]>("hotkeys").then(setEntries);
-  // La pestaña monta al abrirse (también cuando Rust abre Ajustes en «atajos», p. ej. si el
-  // atajo del launcher falló al arrancar): enfoca su grabador. Enfocar no graba; Espacio o un
-  // clic, sí.
+  // Enfoca el grabador del launcher: Rust abre Ajustes en «atajos» si ese atajo falló al arrancar.
+  // Enfocar no graba; Espacio o un clic, sí.
   useEffect(() => {
     const focus = () => fields.current.get("launcher")?.focus();
     load().then(() => setTimeout(focus));

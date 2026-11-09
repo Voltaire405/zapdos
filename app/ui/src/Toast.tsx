@@ -2,8 +2,7 @@ import { useEffect, useState } from "react";
 
 export type ToastState = { ok: boolean; title: string; detail?: string; n: number } | null;
 
-/** El resultado de una acción que deja la ventana abierta: `show` lo pone y se retira solo
- * (los errores se quedan más, para leerlos). Cada `show` reinicia el plazo, aunque repita el texto. */
+/** Los errores duran más, para leerlos. Cada `show` reinicia el plazo, aunque repita el texto. */
 export function useToast() {
   const [toast, setToast] = useState<ToastState>(null);
   useEffect(() => {
@@ -16,8 +15,7 @@ export function useToast() {
   return { toast, show, clear: () => setToast(null) };
 }
 
-/** La píldora de resultado del pie, como la de Raycast: punto verde o rojo, el título y el detalle atenuado.
- * Va dentro de `footer.actions`, a la izquierda de la píldora de acciones. */
+/** Va dentro de `footer.actions`: sus estilos cuelgan de ese selector. */
 export function Toast({ toast }: { toast: ToastState }) {
   if (!toast) return null;
   return (

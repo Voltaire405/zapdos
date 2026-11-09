@@ -1,5 +1,3 @@
-//! `commands.toml`: carga, validación con línea y render de marcadores.
-
 pub mod raycast;
 
 use crate::models::{self, MODELS, Model};
@@ -13,7 +11,7 @@ use toml::Spanned;
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
-    /// Modelo predeterminado (registro de modelos); sin él, `models::DEFAULT_MODEL`.
+    /// Sin él, `models::DEFAULT_MODEL`.
     pub default_model: Option<Spanned<String>>,
     #[serde(default)]
     pub launcher: Launcher,
@@ -21,7 +19,6 @@ pub struct Config {
     pub notes: Notes,
     #[serde(default)]
     pub clipboard: ClipboardHistory,
-    /// Sección `[tray]` (nombre fijado por la spec).
     #[serde(default, rename = "tray")]
     pub status_icon: StatusIconConfig,
     #[serde(default, rename = "command")]
@@ -36,7 +33,6 @@ pub struct Launcher {
     pub hotkey_windows: Option<String>,
 }
 
-/// Sección `[notes]`: Zapdos Notes.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Notes {
@@ -45,21 +41,18 @@ pub struct Notes {
     pub hotkey: Option<String>,
 }
 
-/// Sección `[clipboard]`: el historial del portapapeles. Sin atajo salvo que se indique.
+/// Sin atajo salvo que se indique.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ClipboardHistory {
     pub hotkey: Option<String>,
 }
 
-/// Atajo de Zapdos Notes si `[notes]` no indica ninguno.
 pub const DEFAULT_NOTES_HOTKEY: &str = "Alt+Cmd+N";
 
-/// Atajo del launcher si `[launcher]` no indica ninguno.
 pub const DEFAULT_LAUNCHER_HOTKEY: &str = "Alt+Space";
 
 impl Launcher {
-    /// El atajo del launcher en macOS: `hotkey_macos` manda sobre `hotkey`.
     pub fn effective_hotkey(&self) -> &str {
         (self.hotkey_macos.as_deref())
             .or(self.hotkey.as_deref())
@@ -88,16 +81,15 @@ pub struct Command {
     pub hotkey: Option<String>,
     #[serde(default)]
     pub output: Output,
-    /// Id del registro de modelos; sin él, el modelo predeterminado.
     pub model: Option<Spanned<String>>,
-    /// Esfuerzo de razonamiento; sin él no se envía y el modelo usa el suyo.
+    /// Sin él no se envía y el modelo usa el suyo.
     pub effort: Option<Spanned<String>>,
     pub prompt: Spanned<String>,
     #[serde(default)]
     pub keywords: Vec<String>,
     #[serde(default)]
     pub strip_code_fence: bool,
-    /// El modelo del registro que usa: `model` o el predeterminado (lo fija `parse`).
+    /// Lo fija `parse`: `model` o el predeterminado.
     #[serde(skip, default = "default_model")]
     registry_model: &'static Model,
 }
@@ -106,7 +98,6 @@ fn default_model() -> &'static Model {
     models::find(models::DEFAULT_MODEL).expect("el predeterminado está en el registro")
 }
 
-/// Un hueco del prompt que se rellena al ejecutar el comando.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Marker {
     Selection,
@@ -114,7 +105,6 @@ pub enum Marker {
     /// `{selection|clipboard}`: un solo hueco con dos fuentes; el usuario elige una en el
     /// launcher y, sin elegir, vale la primera.
     Either(Vec<Marker>),
-    /// Un argumento que el usuario escribe en el launcher.
     Argument(Argument),
 }
 
@@ -130,7 +120,6 @@ pub struct Argument {
 const BARE_ARGUMENT: &str = "argumento";
 
 impl Marker {
-    /// El aviso cuando el marcador queda vacío (no se llama al proveedor).
     pub fn empty_message(&self) -> String {
         match self {
             Marker::Selection => "No hay texto seleccionado".into(),
@@ -140,7 +129,6 @@ impl Marker {
         }
     }
 
-    /// El marcador cuyo contenido entre llaves es `inner`; `None` si no es uno admitido.
     fn parse(inner: &str) -> Option<Marker> {
         if !inner.starts_with("argument")
             && let Some((a, b)) = inner.split_once('|')
@@ -196,7 +184,6 @@ impl Marker {
         }
     }
 
-    /// La fuente con ese id; `None` si no es una.
     pub fn from_source(id: &str) -> Option<Marker> {
         [Marker::Selection, Marker::Clipboard]
             .into_iter()
@@ -212,13 +199,11 @@ impl Marker {
     }
 }
 
-/// Un trozo del prompt: texto literal o un marcador.
 enum Piece<'a> {
     Text(&'a str),
     Marker(Marker),
 }
 
-/// Parte el prompt en una sola pasada: lo que no es un marcador admitido queda literal.
 fn pieces(template: &str) -> Vec<Piece<'_>> {
     let mut out = Vec::new();
     let mut rest = template;
@@ -246,8 +231,7 @@ fn braced(s: &str) -> Option<&str> {
     (s.as_bytes()[end] == b'}').then(|| &s[1..end])
 }
 
-/// Los marcadores con forma de Raycast (`{snippet}`, `{browser-tab name="…"}`) que Zapdos
-/// no rellena: quedan como texto literal. En orden y sin repetir.
+/// Con forma de Raycast (`{snippet}`, `{browser-tab name="…"}`): quedan como texto literal.
 pub fn unsupported_markers(prompt: &str) -> Vec<&str> {
     let mut found: Vec<&str> = Vec::new();
     for (start, _) in prompt.match_indices('{') {
@@ -280,7 +264,7 @@ fn yes() -> bool {
     true
 }
 
-/// Error de configuración con la línea afectada (1-based) si se conoce.
+/// `line` es 1-based.
 #[derive(Debug, PartialEq, Eq)]
 pub struct ConfigError {
     pub line: Option<usize>,
@@ -320,7 +304,6 @@ const LEGACY: [(&str, &str); 4] = [
     ),
 ];
 
-/// La lista de ids del registro, para los mensajes de error.
 fn model_ids() -> String {
     MODELS.map(|m| m.id).join(", ")
 }
@@ -355,7 +338,6 @@ impl Config {
             None => default_model(),
         };
         let mut commands = HashSet::new();
-        // Dueño y atajo de los ya vistos, empezando por el launcher.
         let mut hotkeys = vec![("Launcher".to_string(), config.launcher.effective_hotkey())];
         if let Some(h) = &config.notes.hotkey {
             if let Some((owner, _)) = hotkeys.iter().find(|(_, o)| same_hotkey(o, h)) {
@@ -430,7 +412,6 @@ impl Config {
         Ok(config)
     }
 
-    /// El modelo de los comandos sin `model`: `default_model` o `models::DEFAULT_MODEL`.
     pub fn registry_default(&self) -> &'static Model {
         (self.default_model.as_ref())
             .and_then(|m| models::find(m.get_ref()))
@@ -441,7 +422,6 @@ impl Config {
         self.commands.iter().find(|c| c.id.get_ref() == id)
     }
 
-    /// El atajo vigente de `owner` (`None` si no tiene o el comando no existe).
     pub fn hotkey_of(&self, owner: HotkeyOwner) -> Option<&str> {
         match owner {
             HotkeyOwner::Launcher => Some(self.launcher.effective_hotkey()),
@@ -489,8 +469,6 @@ fn legacy_variable(template: &str) -> Option<&str> {
     Some(template[start..start + len].trim())
 }
 
-/// Contenido de un `commands.toml` recién creado: válido, con el modelo predeterminado y el
-/// atajo del launcher a la vista para que Ajustes pueda cambiarlos, y tres ejemplos.
 const SEED: &str = r#"# Comandos de Zapdos. Cada [[command]] puede llevar su propio `hotkey`.
 # Marcadores del prompt: {selection} (la selección) y {clipboard}.
 
@@ -524,11 +502,11 @@ prompt = """Traduce el texto al inglés. Conserva el tono y el formato. Devuelve
 {selection}"""
 "#;
 
-/// El `commands.toml` que creaba la 0.1.0: sin comandos, solo el atajo del launcher.
+/// El `commands.toml` que creaba la 0.1.0.
 const SEED_0_1: &str = "# Comandos de Zapdos. Cada [[command]] puede llevar su propio `hotkey`.\n\n[launcher]\nhotkey = \"Alt+Space\"\n";
 
-/// Crea `path` (y su carpeta) con `SEED` si no existe, o si es la semilla de la 0.1.0 sin
-/// tocar; nunca pisa un archivo que el usuario haya editado.
+/// También reemplaza la semilla de la 0.1.0 sin tocar; nunca pisa un archivo que el usuario
+/// haya editado.
 pub fn seed(path: &Path) -> std::io::Result<()> {
     use std::io::{ErrorKind, Write};
     if let Some(dir) = path.parent() {
@@ -548,19 +526,18 @@ pub fn seed(path: &Path) -> std::io::Result<()> {
     }
 }
 
-/// `commands.toml` en disco y su última versión válida (recarga en caliente). Seguro entre
-/// hilos: `current` nunca espera a una lectura del disco.
+/// Seguro entre hilos: `current` nunca espera a una lectura del disco.
 pub struct ConfigHandle {
     path: PathBuf,
-    /// Lo último leído. Su lock serializa lecturas y escrituras del archivo.
+    /// Su lock serializa lecturas y escrituras del archivo.
     file: Mutex<Seen>,
-    /// La última configuración válida; una versión inválida no la sustituye.
+    /// Una versión inválida no la sustituye.
     current: Mutex<Option<Arc<Config>>>,
 }
 
 #[derive(Default)]
 struct Seen {
-    /// Contenido o error de lectura: sin cambios no se vuelve a validar.
+    /// Sin cambios no se vuelve a validar.
     read: Option<Result<String, String>>,
     /// Fecha de modificación y tamaño: si no cambian, no se lee.
     stamp: Option<(std::time::SystemTime, u64)>,
@@ -579,7 +556,6 @@ impl ConfigHandle {
         &self.path
     }
 
-    /// La última configuración válida.
     pub fn current(&self) -> Option<Arc<Config>> {
         self.current
             .lock()
@@ -594,7 +570,7 @@ impl ConfigHandle {
         self.poll(&mut seen)
     }
 
-    /// Reescribe el archivo con `edit` y lo recarga sin que otra recarga lo vea a medias.
+    /// Lo recarga sin que otra recarga lo vea a medias.
     pub fn edit(
         &self,
         edit: impl FnOnce(&str) -> Result<String, String>,
@@ -634,7 +610,6 @@ impl ConfigHandle {
     }
 }
 
-/// Quién tiene un atajo en `commands.toml`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HotkeyOwner<'a> {
     Launcher,
@@ -643,9 +618,8 @@ pub enum HotkeyOwner<'a> {
     Command(&'a str),
 }
 
-/// Escribe el atajo de `owner` en el texto de `commands.toml`, sin tocar comentarios ni
-/// formato: solo cambia el valor (conserva su comentario de línea) o añade la clave al final de
-/// su tabla. El launcher escribe en `hotkey_macos` si existe, porque manda sobre `hotkey`.
+/// Sin tocar comentarios ni formato. El launcher escribe en `hotkey_macos` si existe, porque
+/// manda sobre `hotkey`.
 pub fn set_hotkey(src: &str, owner: HotkeyOwner, hotkey: &str) -> Result<String, String> {
     use toml_edit::{DocumentMut, Value};
     let mut doc: DocumentMut = src.parse().map_err(|e| format!("{e}"))?;
@@ -663,7 +637,7 @@ pub fn set_hotkey(src: &str, owner: HotkeyOwner, hotkey: &str) -> Result<String,
     Ok(doc.to_string())
 }
 
-/// La tabla `[name]`, creada si no existe.
+/// Creada si no existe.
 fn section<'a>(
     doc: &'a mut toml_edit::DocumentMut,
     name: &str,
@@ -675,7 +649,6 @@ fn section<'a>(
         .ok_or_else(|| format!("`{name}` no es una tabla"))
 }
 
-/// La tabla `[[command]]` con ese `id`.
 fn command_table<'a>(
     doc: &'a mut toml_edit::DocumentMut,
     id: &str,
@@ -684,7 +657,6 @@ fn command_table<'a>(
     Ok(commands.get_mut(index).expect("índice de `command_at`"))
 }
 
-/// La lista `[[command]]` y la posición del comando con ese `id`.
 fn command_at<'a>(
     doc: &'a mut toml_edit::DocumentMut,
     id: &str,
@@ -701,20 +673,17 @@ fn command_at<'a>(
         .ok_or_else(|| format!("el comando `{id}` no existe"))
 }
 
-/// Un comando tal como lo edita el editor de comandos (y lo recibe para editarlo).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Draft {
     pub title: String,
     pub prompt: String,
-    /// `None`: el modelo predeterminado.
     pub model: Option<String>,
-    /// `None`: no se envía y el modelo usa el suyo.
     pub effort: Option<String>,
     pub output: Output,
     pub hotkey: Option<String>,
 }
 
-/// Añade un `[[command]]` al final con un id nuevo sacado del título. Devuelve el texto y el id.
+/// Devuelve el texto y el id.
 pub fn create_command(src: &str, draft: &Draft) -> Result<(String, String), String> {
     use toml_edit::{ArrayOfTables, DocumentMut, Item, Table};
     let mut doc: DocumentMut = src.parse().map_err(|e| format!("{e}"))?;
@@ -731,7 +700,6 @@ pub fn create_command(src: &str, draft: &Draft) -> Result<(String, String), Stri
     Ok((doc.to_string(), id))
 }
 
-/// Un id del título que no use ningún comando: `base`, `base-2`, `base-3`…
 fn fresh_id(commands: &toml_edit::ArrayOfTables, title: &str) -> String {
     let taken: HashSet<&str> = commands
         .iter()
@@ -749,8 +717,7 @@ pub(super) fn free_id(title: &str, taken: impl Fn(&str) -> bool) -> String {
         .expect("los sufijos no se acaban")
 }
 
-/// Añade al final una copia del comando `from` con los campos del editor y un id nuevo:
-/// lo que el editor no edita (`keywords`…) se copia con sus comentarios.
+/// Lo que el editor no edita (`keywords`…) se copia con sus comentarios.
 pub fn duplicate_command(src: &str, from: &str, draft: &Draft) -> Result<(String, String), String> {
     let mut doc: toml_edit::DocumentMut = src.parse().map_err(|e| format!("{e}"))?;
     let (commands, index) = command_at(&mut doc, from)?;
@@ -765,7 +732,7 @@ pub fn duplicate_command(src: &str, from: &str, draft: &Draft) -> Result<(String
     Ok((doc.to_string(), id))
 }
 
-/// Quita el comando `id` y los comentarios de encima de su tabla; el resto no cambia.
+/// También quita los comentarios de encima de su tabla.
 pub fn delete_command(src: &str, id: &str) -> Result<String, String> {
     let mut doc: toml_edit::DocumentMut = src.parse().map_err(|e| format!("{e}"))?;
     let (commands, index) = command_at(&mut doc, id)?;
@@ -773,17 +740,15 @@ pub fn delete_command(src: &str, id: &str) -> Result<String, String> {
     Ok(doc.to_string())
 }
 
-/// Reescribe el comando `id` con los campos del editor; el id no cambia (recientes y atajos).
+/// El id no cambia: lo usan los recientes y los atajos.
 pub fn update_command(src: &str, id: &str, draft: &Draft) -> Result<String, String> {
     let mut doc: toml_edit::DocumentMut = src.parse().map_err(|e| format!("{e}"))?;
     write_draft(command_table(&mut doc, id)?, draft)?;
     Ok(doc.to_string())
 }
 
-/// Lo que hace ⌘Enter en el editor: actualiza el comando `id`, o crea uno si no existe (se
-/// borró tras dejar su Borrador: el Borrador gana), copia `from` si duplica (si `from` se borró,
-/// crea uno nuevo), o crea uno nuevo.
-/// Devuelve el texto y el id del comando guardado.
+/// Si `id` ya no existe (se borró tras dejar su Borrador), crea uno: el Borrador gana. Si
+/// `from` se borró, también crea uno. Devuelve el texto y el id del comando guardado.
 pub fn save_command(
     src: &str,
     id: Option<&str>,
@@ -821,8 +786,8 @@ fn slug(title: &str) -> String {
     }
 }
 
-/// Escribe los campos del editor en la tabla de un comando: cambia los valores conservando
-/// su comentario de línea y quita los opcionales vacíos. `keywords` y demás no se tocan.
+/// Conserva el comentario de línea de cada valor y quita los opcionales vacíos; `keywords` y
+/// demás no se tocan.
 fn write_draft(table: &mut dyn toml_edit::TableLike, draft: &Draft) -> Result<(), String> {
     use toml_edit::Value;
     let title = draft.title.trim();
@@ -853,7 +818,7 @@ fn write_draft(table: &mut dyn toml_edit::TableLike, draft: &Draft) -> Result<()
     Ok(())
 }
 
-/// Escribe `[tray] visible` sin tocar comentarios ni formato (Ajustes → General).
+/// Sin tocar comentarios ni formato.
 pub fn set_status_icon_visible(src: &str, visible: bool) -> Result<String, String> {
     use toml_edit::{DocumentMut, Value};
     let mut doc: DocumentMut = src.parse().map_err(|e| format!("{e}"))?;
@@ -861,8 +826,7 @@ pub fn set_status_icon_visible(src: &str, visible: bool) -> Result<String, Strin
     Ok(doc.to_string())
 }
 
-/// Escribe `default_model` sin tocar comentarios ni formato (Ajustes → IA). Solo acepta
-/// modelos del registro (ADR-0004).
+/// Sin tocar comentarios ni formato.
 pub fn set_default_model(src: &str, model: &str) -> Result<String, String> {
     if models::find(model).is_none() {
         return Err(format!("el modelo `{model}` no está en el registro"));
@@ -888,19 +852,17 @@ fn set_value(table: &mut dyn toml_edit::TableLike, key: &str, new: toml_edit::Va
     }
 }
 
-/// Los textos capturados para los marcadores de una Invocación.
 #[derive(Debug, Default, Clone)]
 pub struct Inputs {
     pub selection: Option<String>,
     pub clipboard: Option<String>,
     /// La fuente que el usuario eligió para los `{selection|clipboard}`; sin ella, la primera.
     pub pick: Option<Marker>,
-    /// Lo escrito en los campos del launcher, por nombre de argumento.
+    /// Por nombre de argumento.
     pub arguments: HashMap<String, String>,
 }
 
 impl Inputs {
-    /// El marcador concreto de `marker`: una alternativa resuelve a la elegida o a la primera.
     pub fn resolve<'a>(&'a self, marker: &'a Marker) -> &'a Marker {
         match marker {
             Marker::Either(alts) => alts
@@ -911,7 +873,6 @@ impl Inputs {
         }
     }
 
-    /// El valor de `marker` (un argumento vacío toma su `default`); `None` si está vacío.
     pub fn get<'a>(&'a self, marker: &'a Marker) -> Option<&'a str> {
         let value = match self.resolve(marker) {
             Marker::Selection => self.selection.as_deref(),
@@ -926,7 +887,6 @@ impl Inputs {
 }
 
 impl Command {
-    /// Los marcadores del prompt, en orden y sin repetir.
     pub fn markers(&self) -> Vec<Marker> {
         let mut found: Vec<Marker> = Vec::new();
         for piece in pieces(self.prompt.get_ref()) {
@@ -939,7 +899,6 @@ impl Command {
         found
     }
 
-    /// Los marcadores con cada `{a|b}` resuelto a la fuente `pick` (o a la primera), sin repetir.
     pub fn resolved(&self, pick: Option<&Marker>) -> Vec<Marker> {
         let inputs = Inputs {
             pick: pick.cloned(),
@@ -955,15 +914,12 @@ impl Command {
         out
     }
 
-    /// Lo que se lee del destino al ejecutar con la fuente `pick`: sin argumentos.
     pub fn reads(&self, pick: Option<&Marker>) -> Vec<Marker> {
         (self.resolved(pick).into_iter())
             .filter(|m| !matches!(m, Marker::Argument(_)))
             .collect()
     }
 
-    /// Los ids de las fuentes entre las que elige el usuario (las del primer `{a|b}`); vacío
-    /// si el prompt no tiene alternativa.
     // ponytail: una sola elección por comando; con dos `{a|b}` distintos manda el primero.
     pub fn sources(&self) -> Vec<&'static str> {
         (self.markers().into_iter())
@@ -976,7 +932,6 @@ impl Command {
             })
     }
 
-    /// Los argumentos del prompt, en orden y sin repetir.
     pub fn arguments(&self) -> Vec<Argument> {
         (self.markers().into_iter())
             .filter_map(|m| match m {
@@ -986,8 +941,7 @@ impl Command {
             .collect()
     }
 
-    /// El prompt con sus marcadores rellenos, o el primer marcador vacío (no se envía).
-    /// El texto insertado no se vuelve a interpretar.
+    /// `Err`: el primer marcador vacío. El texto insertado no se vuelve a interpretar.
     pub fn render_prompt(&self, inputs: &Inputs) -> Result<String, Marker> {
         let markers = self.markers();
         if let Some(m) = markers.iter().find(|m| inputs.get(m).is_none()) {
@@ -1010,12 +964,10 @@ impl Command {
         Ok(out)
     }
 
-    /// El modelo del registro que usa: el suyo o el predeterminado.
     pub fn registry_model(&self) -> &'static Model {
         self.registry_model
     }
 
-    /// Lo que edita el editor de comandos, tal como está en el archivo.
     pub fn draft(&self) -> Draft {
         Draft {
             title: self.title.clone(),
@@ -1027,7 +979,6 @@ impl Command {
         }
     }
 
-    /// El esfuerzo de razonamiento, si el comando fija uno.
     pub fn effort(&self) -> Option<&str> {
         self.effort.as_ref().map(|e| e.get_ref().as_str())
     }
@@ -1051,7 +1002,6 @@ mod tests {
         );
         assert_eq!(c.sources(), ["selection", "clipboard"]);
         assert_eq!(c.arguments()[0].name, "a|b");
-        // Sin elegir, la primera; con `pick`, esa.
         assert_eq!(c.reads(None), [Marker::Selection]);
         assert_eq!(c.reads(Some(&Marker::Clipboard)), [Marker::Clipboard]);
         let c = prompt("{clipboard | selection}");
@@ -1209,7 +1159,6 @@ mod tests {
 
     #[test]
     fn guardar_un_borrador_sobrescribe_el_comando_aunque_el_toml_haya_cambiado() {
-        // El comando se editó a mano después de dejar el Borrador: gana el Borrador.
         let src = VALID.replace("title = \"Corregir\"", "title = \"Editado a mano\"");
         let d = draft("Del editor", "lo último que escribí");
         let (out, id) = save_command(&src, Some("fix"), None, &d).unwrap();
@@ -1332,7 +1281,7 @@ mod tests {
         seed(&path).unwrap();
         let live = ConfigHandle::new(path.clone());
         live.edit(|src| delete_command(src, "explicar")).unwrap();
-        seed(&path).unwrap(); // arrancar otra vez
+        seed(&path).unwrap();
         let config = live
             .reload()
             .unwrap()
@@ -1702,7 +1651,6 @@ prompt = "{clipboard}"
                 arg("texto", None)
             ]
         );
-        // `{argument}` sin nombre es un argumento más (el de la v1).
         assert_eq!(command("{argument}").markers(), [arg("argumento", None)]);
     }
 
@@ -1769,7 +1717,7 @@ prompt = "{clipboard}"
             cmd.render_prompt(&inputs("sel", "")),
             Err(Marker::Clipboard)
         );
-        // Ya no hay respaldo: con selección, el clipboard no cuenta si el prompt no lo pide.
+        // Con selección, el clipboard no cuenta si el prompt no lo pide.
         assert_eq!(
             command("{selection}").render_prompt(&inputs("", "clip")),
             Err(Marker::Selection)

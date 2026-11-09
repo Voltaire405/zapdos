@@ -1,6 +1,4 @@
-//! El icono de estado en la barra de menús: su modelo puro (estado, tooltip y menú), que se
-//! aplica a la bandeja de Tauri, y su menú. Se crea una vez; después solo cambian icono,
-//! tooltip, menú y visibilidad.
+//! El icono se crea una vez; después solo cambian icono, tooltip, menú y visibilidad.
 
 use super::{CONFIG_INVALID, QUITTING, current_config, hide, rearm_shortcuts, start};
 use crate::hotkey::symbols;
@@ -21,7 +19,6 @@ use zapdos_core::invocation::Action;
 const COPYRIGHT: &str = "© Micromegasoft 2026. All Rights Reserved.";
 const ID: &str = "zapdos";
 
-/// Estado del icono; prioridad `attention > running > paused > idle`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
     Idle,
@@ -30,14 +27,12 @@ pub enum Status {
     Attention,
 }
 
-/// Lo que el icono sabe de Zapdos. Todo cambio pasa por aquí y el icono se redibuja entero.
+/// Todo cambio pasa por aquí y el icono se redibuja entero.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Model {
     /// Atajo del launcher tal como está en `commands.toml` (`Alt+Space`).
     pub launcher_hotkey: Option<String>,
-    /// Atajo de Zapdos Notes (`None`: sin atajo).
     pub notes_hotkey: Option<String>,
-    /// Título del comando en vuelo.
     pub running: Option<String>,
     pub paused: bool,
     /// Avisos de atención por origen (`config`, `permiso`…), en orden de llegada.
@@ -62,22 +57,19 @@ impl Model {
         }
     }
 
-    /// `[tray] visible = false` lo oculta, salvo en `attention`.
     pub fn shown(&self) -> bool {
         self.visible || self.status() == Status::Attention
     }
 
-    /// Empieza el stream de `title`: `running`.
     pub fn stream_started(&mut self, title: &str) {
         self.running = Some(title.to_string());
     }
 
-    /// El stream terminó: un resultado pendiente ya no está en vuelo.
+    /// Un resultado pendiente ya no está en vuelo.
     pub fn stream_finished(&mut self) {
         self.running = None;
     }
 
-    /// Un comando recién lanzado pasa al frente de los recientes.
     pub fn push_recent(&mut self, id: &str, title: &str) {
         self.recent.retain(|(i, _)| i != id);
         self.recent.insert(0, (id.into(), title.into()));
@@ -107,7 +99,7 @@ impl Model {
     }
 }
 
-/// Una entrada del menú. El `id` es lo que llega en el evento de clic.
+/// El `id` es lo que llega en el evento de clic.
 #[derive(Debug, PartialEq)]
 pub struct Item {
     pub id: String,
@@ -203,7 +195,6 @@ pub fn config_alert(message: &str) -> String {
     }
 }
 
-/// El modelo del icono.
 #[derive(Default)]
 pub struct StatusIcon {
     model: Mutex<Model>,
@@ -211,7 +202,7 @@ pub struct StatusIcon {
     drawn: Mutex<Option<Model>>,
 }
 
-/// Crea el icono en `idle`. Va en `setup()`, antes de registrar los atajos.
+/// Va en `setup()`, antes de registrar los atajos.
 pub fn install(app: &AppHandle) -> tauri::Result<()> {
     let model = Model {
         visible: true,
@@ -233,8 +224,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Cambia el modelo y redibuja el icono en el hilo principal si cambió. Seguro desde
-/// cualquier hilo: el lock del modelo se suelta antes de tocar la bandeja.
+/// Seguro desde cualquier hilo: el lock del modelo se suelta antes de tocar la bandeja.
 pub fn update(app: &AppHandle, change: impl FnOnce(&mut Model)) {
     let icon = app.state::<StatusIcon>();
     let mut model = icon.model.lock().unwrap();
@@ -264,7 +254,6 @@ pub fn paused(app: &AppHandle) -> bool {
     app.state::<StatusIcon>().model.lock().unwrap().paused
 }
 
-/// Refleja la configuración recién cargada: atajo del launcher, visibilidad y sin aviso.
 pub fn loaded(app: &AppHandle, config: &Arc<Config>) {
     let hotkey = config.launcher.effective_hotkey().to_string();
     update(app, |m| {
@@ -284,7 +273,6 @@ pub fn listen_config(app: &AppHandle) {
     });
 }
 
-/// El icono de `status`, decodificado una sola vez por sesión.
 fn icon(status: Status) -> Image<'static> {
     static ICONS: OnceLock<[Image<'static>; 4]> = OnceLock::new();
     // @2x: tray-icon fija la altura en 18 pt, así se ve nítido en Retina.
@@ -364,7 +352,7 @@ fn apply(app: &AppHandle, model: &Model) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Un clic en el menú (o `--icono=<id>` en una segunda instancia de depuración).
+/// También `--icono=<id>` en una segunda instancia de depuración.
 pub fn on_menu(app: &AppHandle, id: &str) {
     eprintln!("zapdos: menú {id}");
     let config = current_config(app);
@@ -412,8 +400,7 @@ pub fn on_menu(app: &AppHandle, id: &str) {
     }
 }
 
-/// «Iniciar con la sesión», desde el menú o desde Ajustes: aplica y refleja en los dos el
-/// estado real del LaunchAgent.
+/// Refleja en el menú y en Ajustes el estado real del LaunchAgent, no el pedido.
 pub fn set_autostart(app: &AppHandle, on: bool) -> bool {
     let auto = app.autolaunch();
     let _ = if on { auto.enable() } else { auto.disable() };
@@ -423,8 +410,8 @@ pub fn set_autostart(app: &AppHandle, on: bool) -> bool {
     on
 }
 
-/// Salir: desregistra los atajos, cancela la Invocación en vuelo y espera a que su guard
-/// restaure el clipboard. Espera en otro hilo: la Invocación necesita el principal.
+/// Espera a que el guard de la Invocación cancelada restaure el clipboard, en otro hilo: la
+/// Invocación necesita el principal.
 fn quit(app: &AppHandle) {
     QUITTING.store(true, Ordering::Relaxed);
     rearm_shortcuts(app);

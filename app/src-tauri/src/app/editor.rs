@@ -1,6 +1,4 @@
-//! Editor de comandos (ticket 05): una vista más de la ventana main. Lee el comando de la
-//! configuración vigente y guarda por `ConfigHandle` (toml_edit, recarga y rearme al
-//! instante); la UI nunca escribe el toml.
+//! La UI nunca escribe el toml: guarda desde aquí.
 
 use super::{config_path, current_config, edit_config, launcher, recorder};
 use serde::Serialize;
@@ -13,20 +11,17 @@ use zapdos_core::models::{self, MODELS};
 /// Serializa las lecturas y escrituras de `drafts.json` (cada una lee y reescribe el archivo).
 static DRAFTS: Mutex<()> = Mutex::new(());
 
-/// Los Borradores (`drafts.json`, junto a `commands.toml`) para `f`, con el archivo bloqueado.
 pub fn with_drafts<T>(app: &AppHandle, f: impl FnOnce(&Store) -> T) -> Option<T> {
     let path = config_path(app)?.with_file_name("drafts.json");
     let _lock = DRAFTS.lock().unwrap_or_else(|e| e.into_inner());
     Some(f(&Store::new(path)))
 }
 
-/// Lo que muestra el formulario: el Borrador si lo hay, si no `saved`.
 fn shown(store: &Store, key: &Key, saved: &Draft) -> Draft {
     store.get(key).map_or_else(|| saved.clone(), |e| e.draft)
 }
 
-/// Las lecturas y escrituras de Borradores que pueden fallar: `verb` («guardar», «descartar») dice
-/// qué se intentaba, para el log y para el error que ve el usuario.
+/// `verb` («guardar», «descartar») va al log y al error que ve el usuario.
 pub fn try_drafts<T>(
     app: &AppHandle,
     verb: &str,
@@ -102,9 +97,8 @@ pub fn editor_state(
     })
 }
 
-/// Lo guardado del comando `id`, una copia de `from` sin atajo (Duplicar, sin guardar aún) o el
-/// formulario vacío (`New`: «Crear comando»). Si el comando se borró, su Borrador sigue como el
-/// de un comando nuevo: parte del formulario vacío.
+/// Si el comando se borró, su Borrador sigue como el de un comando nuevo: parte del formulario
+/// vacío.
 fn baseline(config: &Config, key: &Key) -> Draft {
     let saved = |id: &str| config.command(id).map(|c| c.draft());
     match key {
@@ -131,20 +125,17 @@ fn form() -> std::sync::MutexGuard<'static, Option<Form>> {
     FORM.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// El editor entrega su formulario cada vez que cambia.
 #[tauri::command]
 pub fn editor_form(id: Option<String>, from: Option<String>, draft: Draft) {
     let key = Key::of(id.as_deref(), from.as_deref());
     *form() = Some(Form { key, draft });
 }
 
-/// El formulario ya no vale (el editor se cerró o se abrió otro).
 pub fn forget_form() {
     *form() = None;
 }
 
-/// Un atajo deja el editor abierto (`launcher::EDITING`): su formulario queda como Borrador, si
-/// difiere de lo guardado (`Store::keep`), y el editor ya no tiene formulario.
+/// Sin cambios sobre lo guardado no deja Borrador (`Store::keep`).
 ///
 /// ponytail: el formulario es el último que entregó `editor_form` (IPC asíncrono, del orden de
 /// ms): una tecla pulsada justo antes del atajo puede no haber llegado y perderse del Borrador.
@@ -156,8 +147,7 @@ pub fn keep_open_form(app: &AppHandle) {
     }
 }
 
-/// Esc o ←: el editor se deja. Si el formulario difiere de lo guardado queda como Borrador; si
-/// no, no queda ninguno. Una copia (Duplicar) deja el suyo, sin tocar el del comando nuevo.
+/// Una copia (Duplicar) deja su Borrador sin tocar el del comando nuevo.
 #[tauri::command]
 pub fn leave_editor(
     app: AppHandle,
@@ -169,16 +159,14 @@ pub fn leave_editor(
     keep_form(&app, &Key::of(id.as_deref(), from.as_deref()), &draft)
 }
 
-/// Deja `draft` como Borrador del editor `key` si difiere de lo guardado, o ninguno si coincide.
 fn keep_form(app: &AppHandle, key: &Key, draft: &Draft) -> Result<(), String> {
     let config = current_config(app).ok_or("No hay una configuración válida")?;
     let saved = baseline(&config, key);
     try_drafts(app, "guardar", |s| s.keep(key, &saved, draft))
 }
 
-/// ⌘Enter: crea (`id` vacío; copia de `from` si duplica) o actualiza el comando y vuelve al
-/// launcher con la config nueva. Con el toml inválido en disco no escribe nada y el error
-/// trae la línea. `async`: rearmar los atajos necesita el hilo principal libre.
+/// `id` vacío crea (copia de `from` si duplica). Con el toml inválido en disco no escribe nada
+/// y el error trae la línea. `async`: rearmar los atajos necesita el hilo principal libre.
 #[tauri::command]
 pub async fn save_command(
     app: AppHandle,

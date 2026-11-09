@@ -1,4 +1,4 @@
-/** Iconos de trazo (24×24, estilo Lucide) de los menús y desplegables; heredan el color del texto. */
+/** Trazos 24×24 estilo Lucide. */
 const GLYPHS: Record<string, string> = {
   paste: "M9 2h6v4H9zM9 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-3",
   copy: "M9 9h11v11H9zM5 15H4V4h11v1",
@@ -47,8 +47,8 @@ export function Glyph({ name }: { name?: string }) {
   );
 }
 
-/** Máscara CSS (`url(...)`) con los iconos `names` en fila, para un pseudo-elemento: 28×24 por
- * icono, así que ocupa `names.length * 28 / 24` de su alto. */
+/** Para la máscara de un pseudo-elemento: 28×24 por icono, así que su ancho es
+ * `names.length * 28 / 24` de su alto. */
 export function glyphsUrl(names: string[]): string {
   const paths = names.map((n, i) => `<path transform="translate(${i * 28} 0)" d="${GLYPHS[n]}"/>`).join("");
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${names.length * 28}" height="24" viewBox="0 0 ${names.length * 28} 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${paths}</svg>`;

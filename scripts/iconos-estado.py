@@ -80,15 +80,13 @@ for name in STATES:
     draw(name, 36).save(OUT / f"{name}@2x.png")
     print(OUT / f"{name}.png")
 
-# Marca de agua de la interfaz: el rayo solo, 256 px, como máscara (`#root::before` en style.css).
+# El rayo solo, como máscara para la interfaz (style.css).
 MARCA = ROOT / "app/ui/src/rayo.png"
 marca = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
 marca.putalpha(bolt(256))
 marca.save(MARCA)
 print(MARCA)
 
-# Comprobación: tamaños de 18 pt, monocromos (template: solo negro con alfa) y un dibujo
-# distinto por estado.
 for px, suffix in [(18, ""), (36, "@2x")]:
     imgs = [Image.open(OUT / f"{n}{suffix}.png") for n in STATES]
     for n, im in zip(STATES, imgs):
@@ -101,7 +99,6 @@ for px, suffix in [(18, ""), (36, "@2x")]:
             diff = ImageChops.difference(imgs[i], imgs[j]).getbbox()
             assert diff, f"{STATES[i]} y {STATES[j]} son iguales a {px} px"
 
-# Lámina: @2x ampliado ×4, teñido como lo hace macOS (negro en barra clara, blanco en oscura).
 SCALE, PAD = 4, 24
 cell = 36 * SCALE
 sheet = Image.new("RGB", (PAD + len(STATES) * (cell + PAD), 2 * (cell + 2 * PAD)))

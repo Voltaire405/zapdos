@@ -1,5 +1,4 @@
-// ⌃⌘↑/↓ en Notes: mueve el ítem de lista del cursor, con sus subítems y líneas, por encima o por
-// debajo de su hermano. Sin vista: lo prueba `listMove.test.ts`.
+// Sin vista: lo prueba `listMove.test.ts`.
 
 import type { EditorState, TransactionSpec } from "@codemirror/state";
 import { syntaxTree } from "@codemirror/language";

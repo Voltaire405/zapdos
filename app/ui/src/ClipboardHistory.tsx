@@ -8,9 +8,8 @@ import { Toast, useToast } from "./Toast";
 import { MENU, menuAsk, step, type Choice, type Menu } from "./keys";
 import { FILTERS, KIND, actions, info, menuItems, section, selectedIndex, shortcut, visible, type ActionId, type Entry, type Filter } from "./clipboardState";
 
-/** El historial del portapapeles, dentro del launcher: lista a la izquierda, la entrada a la
- * derecha. Enter pega en `target` (el destino del launcher), ⌘K abre sus acciones y Esc vuelve
- * al launcher (`onBack`) o, si lo abrió su atajo (`standalone`), oculta la ventana. */
+/** `target`: el destino del launcher, donde pega Enter. `standalone`: lo abrió su atajo, así que
+ * Esc oculta la ventana en vez de volver al launcher. */
 export function ClipboardHistory({ target, standalone, onBack }: { target: string | null; standalone: boolean; onBack: () => void }) {
   const [entries, setEntries] = useState<Entry[]>([]);
   const [query, setQuery] = useState("");
@@ -47,7 +46,6 @@ export function ClipboardHistory({ target, standalone, onBack }: { target: strin
   const items = menu ? menuItems(all, menu.query) : [];
   const now = new Date();
 
-  // La imagen de la entrada resaltada, en un `blob:` que se suelta al cambiar.
   useEffect(() => {
     if (entry?.kind !== "image") return setImage(undefined);
     let url: string | undefined;
@@ -66,7 +64,6 @@ export function ClipboardHistory({ target, standalone, onBack }: { target: strin
   const run = (id: ActionId) => {
     if (!entry) return;
     setMenu(null);
-    // El resultado de cada acción que deja la ventana abierta, en la píldora del pie.
     const done = (p: Promise<unknown>, ok: string, fail: string) =>
       p.then(reload).then(
         () => show(true, ok, entry.title),

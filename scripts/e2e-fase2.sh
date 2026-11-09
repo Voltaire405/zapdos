@@ -1,30 +1,30 @@
 #!/usr/bin/env bash
-# E2E de la Fase 2 (ticket 09) contra Anthropic real: compila y firma Zapdos.app, la lanza
+# E2E de la Fase 2 contra Anthropic real: compila y firma Zapdos.app, la lanza
 # con un commands.toml de prueba y conduce TextEdit con osascript:
 #   1. arranque Accessory e instancia única;
 #   2. atajo → vista de resultado → Return → la respuesta reemplaza la selección y el
 #      clipboard queda intacto;
 #   3. `output = "copy"` → Return deja el resultado en el clipboard sin tocar el documento;
 #   4. Esc durante el stream → no se pega nada y el clipboard queda intacto;
-#   5. launcher (ticket 10): atajo → «upp» → Return → Return reemplaza la selección, el uso
+#   5. launcher: atajo → «upp» → Return → Return reemplaza la selección, el uso
 #      reciente se guarda y Tab escribe el argumento (a mano: ver LAUNCHER_TYPING).
-#      Ticket 02: abrir y Esc no tocan el clipboard ni publican teclas; el
-#      comando elegido lee al ejecutar: TextEdit por AX, Chrome por copia simulada, y sin
-#      selección avisa en la ventana sin llamar al proveedor. Con Ajustes abierto, Return
+#      Abrir y Esc no tocan el clipboard ni publican teclas; el
+#      comando elegido lee al ejecutar: TextEdit y Chrome por AX, VS Code por copia simulada, y
+#      sin selección avisa en el launcher sin llamar al proveedor. Con Ajustes abierto, Return
 #      (la tecla, no el gancho) ejecuta en VS Code y el ⌘C llega al destino.
-#   6. recarga en caliente (ticket 15): un comando nuevo en commands.toml registra su atajo
+#   6. recarga en caliente: un comando nuevo en commands.toml registra su atajo
 #      y llega al launcher sin reiniciar, un archivo inválido mantiene la configuración anterior con su línea, y
 #      el log rotativo no contiene los textos ni keys.
-#      Ticket 03: el atajo de un comando con dos argumentos abre el launcher con él
-#      resaltado y, con los valores, pega el resultado; sin uno de ellos no se envía.
-# Ticket 08: exportar todos y uno (gancho `--exportar`); los archivos se leen como JSON.
-# Ticket 05: crear un comando desde el editor (gancho `--editor`), verlo en el launcher y
+# Argumentos: el atajo de un comando con dos argumentos abre el launcher con él
+#   resaltado y, con los valores, pega el resultado; sin uno de ellos no se envía.
+# Exportar todos y uno (gancho `--exportar`); los archivos se leen como JSON.
+# Editor: crear un comando (gancho `--editor`), verlo en el launcher y
 #   ejecutarlo; editarlo y usar su atajo sin reiniciar; con el toml inválido, guardar falla
 #   con la línea y no toca el archivo.
-# Ticket 06: ⌘K → Duplicar y Eliminar, y un atajo de comando con el editor con cambios (lo ejecuta y deja el Borrador).
-# Borradores (launcher-seams 02): Esc en el editor con cambios deja la fila «Borrador», que Enter
+# ⌘K → Duplicar y Eliminar, y un atajo de comando con el editor con cambios (lo ejecuta y deja el Borrador).
+# Borradores: Esc en el editor con cambios deja la fila «Borrador», que Enter
 #   reabre; guardar la elimina.
-# Ticket 11:
+# Vista de resultado (grupo pegar):
 #   7. ⌘K → Copiar respuesta deja el resultado en el clipboard sin tocar el documento;
 #   8. clic fuera (a Script Editor) durante el stream oculta la ventana; un atajo de
 #      comando en vuelo se ignora; el atajo del launcher reabre el resultado y Return pega
@@ -36,17 +36,17 @@
 # La latencia de apertura del launcher (p95 de 20 aperturas) va aparte: scripts/e2e-latencia.sh.
 #
 # Uso: ./scripts/e2e-fase2.sh [grupo…]   # sin grupos, todos; siempre en el orden del script
-#   panel       panel clave, toggle, pérdida de foco y Ajustes (ticket 17); sin key ni teclas
+#   panel       panel clave, toggle, pérdida de foco y Ajustes; sin key ni teclas
 #   arranque    Accessory e instancia única
 #   pegar       atajo de comando y vista de resultado: pegar, copiar, Esc, ⌘K, clic fuera y
 #               resultado pendiente
 #   launcher    abrir y Esc sin efectos, elegir en TextEdit/Chrome/VS Code, Ajustes abierto,
 #               sin selección
-#   argumentos  atajo con argumentos y argumento vacío (ticket 03)
-#   importar    importar el JSON de Raycast y sus conflictos (ticket 07)
-#   exportar    exportar todos y uno (ticket 08)
-#   editor      crear, editar, duplicar y eliminar comandos (tickets 05 y 06) y Borradores
-#   recarga     recarga en caliente y log rotativo (ticket 15); sin key ni teclas
+#   argumentos  atajo con argumentos y argumento vacío
+#   importar    importar el JSON de Raycast y sus conflictos
+#   exportar    exportar todos y uno
+#   editor      crear, editar, duplicar y eliminar comandos y Borradores
+#   recarga     recarga en caliente y log rotativo; sin key ni teclas
 # `--panel` y `--recarga` siguen valiendo como alias.
 set -euo pipefail
 ALL="panel arranque pegar launcher argumentos importar exportar editor recarga"
@@ -73,7 +73,7 @@ FILE_LOG="$HOME/Library/Logs/$BUNDLE_ID/zapdos.log"
 
 [[ -z "$NEEDS_KEY" ]] || require_key anthropic
 
-# Esquema del registro de modelos (ADR-0004): sin proveedores ni `temperature`.
+# Esquema del registro de modelos: sin proveedores ni `temperature`.
 cat > "$TOML" <<EOF
 default_model = "$MODEL"
 
@@ -128,7 +128,6 @@ se_doc() { # texto
 se_text()  { osa 'tell application "Script Editor" to get contents of front document'; }
 se_close() { osa 'tell application "Script Editor" to close front document saving no' >/dev/null || true; }
 
-# 6. Recarga en caliente y log rotativo (no necesita Accesibilidad ni la key).
 check_reload() {
   say "Recarga en caliente de commands.toml"
   cp "$TOML" "$OUT/commands.orig.toml"
@@ -200,8 +199,8 @@ fi
 
 printf '# E2E Fase 2 (anthropic, %s; grupos:%s) — %s\n\n| Prueba | Resultado | Detalle |\n|---|---|---|\n' "$MODEL" "${SEL% }" "$(date '+%F %T')" > "$REPORT"
 
-# Panel (ticket 17): el hook `--icono=launcher` abre y cierra el launcher sin teclas. Va
-# primero: las cuentas de `ajustes …` son desde el arranque.
+# El hook `--icono=launcher` abre y cierra el launcher sin teclas. Panel va primero: las
+# cuentas de `ajustes …` son desde el arranque.
 if want panel; then
   open -a TextEdit; until pgrep -xq TextEdit; do sleep 0.2; done
   osa 'tell application "TextEdit" to activate' >/dev/null; wait_front com.apple.TextEdit 5 || true
@@ -233,7 +232,7 @@ if want panel; then
   else
     row "Ajustes recibe el teclado" "❌" "frente $(frontmost); $(grep 'ajustes key=' "$LOG" | tail -1)"
   fi
-  # Cerrar (como Esc/⌘W) oculta; reabrir reutiliza la misma ventana y sigue siendo clave.
+  # `--settings=close` equivale a Esc/⌘W.
   "$APP/Contents/MacOS/zapdos" --settings=close
   wait_count "ajustes ocultos" 1 5 || true
   "$APP/Contents/MacOS/zapdos" --icono=settings
@@ -246,7 +245,6 @@ if want panel; then
   wait_count "ajustes ocultos" 2 5 || true
 fi
 
-# 1. Accessory (sin Dock ni ⌘Tab) e instancia única.
 if want arranque; then
 policy=$(jxa "ObjC.import('AppKit'); \$.NSRunningApplication.runningApplicationsWithBundleIdentifier('$BUNDLE_ID').firstObject.activationPolicy")
 row "Sin Dock ni ⌘Tab" "$([[ "$policy" == 1 ]] && echo ✅ || echo ❌)" "activationPolicy=$policy (1 = Accessory)"
@@ -259,7 +257,6 @@ n=$(pgrep -x zapdos | wc -l | tr -d ' ')
 row "Instancia única" "$([[ "$n" == 1 ]] && echo ✅ || echo ❌)" "$n proceso(s) tras lanzar una segunda instancia"
 fi
 
-# 2. Return pega la respuesta sobre la selección y restaura el clipboard.
 if want pegar; then
 say "Atajo → vista de resultado → Return (pegar)"
 clip_set; clip_fingerprint > "$OUT/clip-antes.txt"
@@ -282,7 +279,6 @@ fi
 close_doc
 clip_intact "Clipboard tras pegar"
 
-# 3. output = "copy": Return deja el resultado en el clipboard.
 say "output = copy → Return (copiar)"
 new_doc "hola zapdos"
 ready=$(count "resultado listo"); reports=$(count "^zapdos: app=")
@@ -301,7 +297,6 @@ else
 fi
 close_doc
 
-# 4. Esc durante el stream: no se pega nada y el clipboard queda intacto.
 say "Esc durante el stream"
 clip_set; clip_fingerprint > "$OUT/clip-antes.txt"
 new_doc "los relámpagos"
@@ -324,12 +319,10 @@ close_doc
 clip_intact "Clipboard tras Esc"
 fi
 
-# 5. Launcher.
 launcher() { key 40 "control down, option down"; }   # ⌃⌥K
 type_text() { osa "tell application \"System Events\" to keystroke \"$1\""; }
-# Ticket 02: el launcher abre sin leer nada y el comando elegido lee lo que piden sus
-# marcadores. Elegir una fila va por el hook `--launcher=<id>` (escribir en el panel no
-# funciona con System Events, ver abajo); es el mismo canal que Enter.
+# Elegir una fila va por el hook `--launcher=<id>` (escribir en el panel no funciona con
+# System Events, ver abajo); es el mismo canal que Enter.
 pick() { "$APP/Contents/MacOS/zapdos" --launcher="$1" "${@:2}"; } # id, --arg=<nombre>=<valor>…
 # Las teclas del launcher y del editor van por `--launcher-key` y `--editor-key`: no salen en el log.
 lk() { "$APP/Contents/MacOS/zapdos" "--launcher-key=$1"; sleep 0.3; }
@@ -438,7 +431,6 @@ vscode_file() { # abre $OUT/vscode.txt («hola zapdos») con todo seleccionado
   select_all; sleep 0.2   # la selección no deja rastro observable
 }
 
-# Elegir un comando con {selection}: TextEdit por AX y Chrome por copia simulada.
 launch_and_paste() { # nombre, estrategia esperada, orden que lee el texto final
   local ready reports got rep
   ready=$(count "resultado listo"); reports=$(count "^zapdos: app=")
@@ -462,7 +454,7 @@ launch_and_paste() { # nombre, estrategia esperada, orden que lee el texto final
     row "Launcher pega ($1)" "❌" "el launcher no apareció con foco (frente: $(frontmost)); $(tail -1 "$LOG")"
   fi
 }
-# Tras comprobar el clipboard: el texto del campo enfocado, copiado a mano.
+# Pisa el clipboard: solo después de comprobarlo.
 clip_has_text() { [[ -n "$(pbpaste)" ]]; }
 field_text() {
   printf '' | pbcopy; select_all; sleep 0.2   # la selección no deja rastro observable
@@ -539,8 +531,8 @@ fi
 close_doc
 fi
 
-# Ticket 03: el atajo de un comando con argumentos abre el launcher con él resaltado; los
-# valores llegan por el hook (`--arg`), el mismo canal que Enter con los campos rellenos.
+# Los valores de los argumentos llegan por el hook (`--arg`), el mismo canal que Enter con
+# los campos rellenos.
 if want argumentos; then
 say "Atajo de «dos» → launcher resaltado → dos argumentos → Return"
 new_doc ""
@@ -585,8 +577,7 @@ fi
 close_doc
 fi
 
-# Ticket 07: importar el JSON de Raycast del usuario. El hook `--importar=<ruta>` sustituye
-# al panel de abrir archivo y `--conflicto=<reemplazar|ambos|omitir>` a la pregunta.
+# El hook `--importar=<ruta>` sustituye al panel de abrir archivo y `--conflicto=<reemplazar|ambos|omitir>` a la pregunta.
 import_json() { # ruta, conflicto, patrón esperado en el log
   local n; n=$(count "^zapdos: importación ")
   "$APP/Contents/MacOS/zapdos" --importar="$1" --conflicto="$2"
@@ -654,7 +645,7 @@ else
 fi
 fi
 
-# 7. ⌘K → Copiar respuesta (grupo pegar, 2.ª parte: va aquí por el orden de los recientes).
+# Grupo pegar, 2.ª parte: va aquí por el orden de los recientes.
 if want pegar; then
 say "⌘K → Copiar respuesta"
 new_doc "hola zapdos"
@@ -675,7 +666,6 @@ else
 fi
 close_doc
 
-# 8. Clic fuera durante el stream → pendiente; atajo en vuelo ignorado; el launcher reabre.
 say "Clic fuera durante el stream y reabrir con el atajo del launcher"
 new_doc "los relámpagos"
 ready=$(count "resultado listo"); reports=$(count "^zapdos: app=")
@@ -713,7 +703,6 @@ else
 fi
 close_doc
 
-# 9. Un comando con un resultado pendiente terminado lo descarta.
 say "Comando nuevo con un resultado pendiente"
 new_doc "hola zapdos"
 ready=$(count "resultado listo"); reports=$(count "^zapdos: app=")
@@ -736,8 +725,7 @@ fi
 close_doc
 fi
 
-# Ticket 08: exportar todos y uno. El hook `--exportar=<ruta>` (con `--comando=<id>`)
-# sustituye al panel de guardar.
+# El hook `--exportar=<ruta>` (con `--comando=<id>`) sustituye al panel de guardar.
 export_json() { # ruta, patrón esperado en el log, --comando=<id>…
   local n; n=$(count "^zapdos: exportación ")
   "$APP/Contents/MacOS/zapdos" --exportar="$1" "${@:3}"
@@ -762,9 +750,9 @@ else
 fi
 fi
 
-# Ticket 05: crear, ejecutar y editar un comando, y guardar con el toml inválido. Guardar va
-# por el gancho `--editor=<new|id>:<json>`, el mismo camino que ⌘Enter en el editor (escribir
-# en el panel no llega con System Events); el launcher se reabre con la config nueva.
+# Guardar va por el gancho `--editor=<new|id>:<json>`, el mismo camino que ⌘Enter en el
+# editor (escribir en el panel no llega con System Events); el launcher se reabre con la
+# config nueva.
 check_editor() {
   say "Editor de comandos: crear, ejecutar, editar y su atajo sin reiniciar"
   cp "$TOML" "$OUT/commands.orig.toml"
@@ -798,8 +786,8 @@ check_editor() {
   fi
   close_doc
 
-  # ⌘K → Editar sobre el comando (el más reciente, primero) abre su editor; Esc (tecla real)
-  # sin cambios vuelve al launcher. Las teclas del launcher van por `--launcher-key`.
+  # «gritar», el más reciente, es la primera fila: ⌘K actúa sobre él sin resaltarlo. Esc va
+  # por la tecla real.
   local opened editors; opened=$(count "launcher visible_ms"); editors=$(count "editor id=gritar")
   launcher
   if wait_count "launcher visible_ms" $((opened + 1)) 5 && wait_key 3; then
@@ -809,7 +797,7 @@ check_editor() {
     lk Enter
     if wait_count "editor id=gritar" $((editors + 1)) 5; then
       # Clic fuera oculta el panel; el atajo del launcher cierra el editor sin cambios y abre la
-      # búsqueda (launcher-seams 03): ni vuelve al editor ni deja Borrador.
+      # búsqueda: ni vuelve al editor ni deja Borrador.
       local blurred; blurred=$(count "oculta al perder el foco")
       osa 'tell application "Finder" to activate' >/dev/null
       wait_count "oculta al perder el foco" $((blurred + 1)) 3 || true
@@ -820,7 +808,6 @@ check_editor() {
       else
         row "El atajo abre la búsqueda con el editor sin cambios" "❌" "$(grep -E 'launcher visible_ms|editor id=' "$LOG" | tail -2 | tr '\n' ' ')"
       fi
-      # ⌘K → Editar otra vez y Esc: vuelve al launcher.
       wait_key 3 || true
       lk Meta+k; lk ArrowDown; lk ArrowDown; lk Enter
       wait_count "editor id=gritar" $((editors + 2)) 5 || true
@@ -838,7 +825,6 @@ check_editor() {
     row "⌘K → Editar y Esc" "❌" "el launcher no apareció con foco; $(tail -1 "$LOG")"
   fi
 
-  # Editarlo: copiar en vez de pegar y un atajo propio, sin reiniciar.
   new_doc "hola zapdos"
   saved=$(count "comando guardado id=gritar$")
   editor "gritar:$copy"
@@ -863,7 +849,6 @@ check_editor() {
   fi
   close_doc
 
-  # Con el toml inválido en disco, guardar falla con la línea y no toca el archivo.
   printf '\n[[command]]\nid = 3\n' >> "$TOML"
   local bad sum failed; bad=$(grep -n '^id = 3$' "$TOML" | cut -d: -f1); sum=$(shasum "$TOML")
   wait_count "línea $bad:.*se mantiene la configuración anterior" 1 5 || true
@@ -879,10 +864,6 @@ check_editor() {
   wait_count "configuración cargada" $((loads + 1)) 5 || true
 }
 
-# Ticket 06: con el editor abierto y cambios sin guardar, un atajo de comando lo ejecuta y deja
-# el Borrador (launcher-seams 03); ⌘K → Duplicar abre una copia «… (copia)» sin atajo, y
-# ⌘K → Eliminar (confirmado) lo quita del launcher y del toml y su atajo deja de hacer nada.
-# Las teclas van por `--launcher-key` y `--editor-key`, y los campos por `--editor-set`.
 check_duplicate_delete() {
   say "Duplicar y eliminar desde ⌘K; atajo de comando con el editor sin guardar"
   cp "$TOML" "$OUT/commands.orig.toml"
@@ -906,7 +887,7 @@ check_duplicate_delete() {
     else
       row "Atajo de comando con el editor sin guardar" "❌" "$(grep -E 'atajo ignorado|resultado listo' "$LOG" | tail -2 | tr '\n' ' '); $(head -c 200 "$OUT/drafts.json" 2>/dev/null)"
     fi
-    # El Borrador queda arriba del launcher: Esc descarta el resultado, se retoma y ⌘Enter lo guarda.
+    # Esc descarta el resultado; el Borrador queda como primera fila del launcher.
     wait_key 2 || true; key 53; wait_hidden 3 || true
     opened=$(count "launcher visible_ms"); editors=$(count "editor id=mayus"); saved=$(count "comando guardado id=mayus$")
     launcher
@@ -924,7 +905,7 @@ check_duplicate_delete() {
     row "Atajo de comando con el editor sin guardar" "❌" "el launcher no apareció con «mayus»; $(tail -1 "$LOG")"
   fi
 
-  # Guardar reabrió el launcher: ⌘K → Duplicar y ⌘Enter sin tocar nada.
+  # Guardar reabrió el launcher.
   local copy=mayusculas-cambiado-copia
   editors=$(count "editor id=nuevo copia=mayus"); saved=$(count "comando guardado id=$copy$")
   if wait_count "launcher filas=" $((rows + 1)) 5 && wait_key 3 && highlight mayus; then
@@ -977,9 +958,6 @@ check_duplicate_delete() {
   wait_count "configuración cargada" $((loads + 1)) 5 || true
 }
 
-# Borradores (ticket 02 de launcher-seams): Esc en el editor con cambios vuelve al launcher sin
-# diálogo y deja la fila «Borrador» (y `drafts.json`); Esc sin cambios no deja nada; Enter sobre
-# la fila reabre el editor con los cambios y guardar elimina la fila.
 check_drafts() {
   say "Borrador: Esc con cambios, reabrirlo y guardarlo"
   cp "$TOML" "$OUT/commands.orig.toml"
@@ -1014,7 +992,7 @@ check_drafts() {
     row "Borrador: Esc con cambios deja la fila" "❌" "$(grep 'launcher filas=' "$LOG" | tail -1); $(cat "$drafts" 2>/dev/null | head -c 200)"
     return
   fi
-  # Enter sobre la fila (la primera, resaltada) lo reabre con los cambios; ⌘Enter guarda.
+  # La fila del Borrador es la primera, ya resaltada.
   editors=$(count "editor id=mayus"); saved=$(count "comando guardado id=mayus$"); rows=$(count "launcher filas=")
   wait_key 3 || true
   lk Enter
@@ -1027,8 +1005,6 @@ check_drafts() {
   else
     row "Borrador: abrirlo y guardar lo elimina" "❌" "$(grep -E 'comando (guardado|sin guardar)|launcher filas=' "$LOG" | tail -2 | tr '\n' ' ')"
   fi
-  # Atajo del launcher con cambios (launcher-seams 03): con el editor visible el atajo no cierra la
-  # ventana: deja el editor como Borrador y abre la búsqueda directamente.
   pick close; wait_hidden 2 || true
   opened=$(count "launcher visible_ms"); editors=$(count "editor id=mayus")
   launcher

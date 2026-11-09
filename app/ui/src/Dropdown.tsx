@@ -4,9 +4,8 @@ import { Glyph } from "./Glyph";
 
 export type DropdownOption<T> = { value: T; label: string; icon?: string };
 
-/** Desplegable al estilo Raycast: botón en píldora y lista acrílica. Propio y no `<select>`: el
- * desplegable nativo podría quitarle el foco al panel. ↑/↓/Espacio abren, Enter elige, Esc cierra
- * (sin llegar al editor, que volvería al launcher). */
+/** Propio y no `<select>`: el desplegable nativo podría quitarle el foco al panel. El Esc que
+ * cierra la lista no debe llegar al editor, que volvería al launcher. */
 export function Dropdown<T>({ options, value, onChange, label }: { options: DropdownOption<T>[]; value: T; onChange: (v: T) => void; label: string }) {
   const [open, setOpen] = useState<number | null>(null);
   const at = Math.max(

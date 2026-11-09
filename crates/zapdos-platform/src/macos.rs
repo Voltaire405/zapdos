@@ -1,5 +1,3 @@
-//! Adapters de macOS: NSWorkspace, AX, CGEvent y NSPasteboard.
-
 use std::ptr::NonNull;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -22,10 +20,8 @@ use objc2_foundation::{NSArray, NSData, NSString};
 use zapdos_core::invocation::{Ports, StrategyCache};
 use zapdos_core::ports::*;
 
-/// Implementa todos los puertos del spike sobre las APIs de macOS.
 pub struct MacOs;
 
-/// Los puertos de una Invocación en macOS, con la caché de estrategia de la sesión.
 pub fn ports() -> Ports<'static> {
     static CACHE: StrategyCache = StrategyCache::new();
     Ports {
@@ -58,20 +54,18 @@ impl FocusTracker for MacOs {
     }
 
     fn restore(&self, destination: &Destination) -> bool {
-        // El panel no activante deja el destino al frente: esto solo confirma (ADR-0001).
+        // El panel no activante deja el destino al frente: esto solo confirma.
         NSRunningApplication::runningApplicationWithProcessIdentifier(destination.pid)
             .is_some_and(|app| app.activateWithOptions(NSApplicationActivationOptions::empty()))
     }
 }
 
-/// Nombre visible de la app del destino («TextEdit», «Code»); la franja del launcher.
 pub fn app_name(destination: &Destination) -> Option<String> {
     NSRunningApplication::runningApplicationWithProcessIdentifier(destination.pid)?
         .localizedName()
         .map(|s| s.to_string())
 }
 
-/// Lee un atributo AX; `None` si falla o no existe.
 fn ax_attribute(element: &AXUIElement, name: &'static str) -> Option<CFRetained<CFType>> {
     let mut value: *const CFType = std::ptr::null();
     // SAFETY: `value` es un puntero válido; si la llamada tiene éxito nos cede una referencia (+1).
@@ -158,7 +152,6 @@ impl ClipboardStore for MacOs {
     }
 }
 
-/// Tipo vacío que marca una escritura como transitoria.
 const TRANSIENT_TYPE: &str = "org.nspasteboard.TransientType";
 
 /// Cuándo empezó la copia simulada en curso: lo que el destino escriba hasta `COPY_WINDOW` es la
@@ -167,7 +160,6 @@ const TRANSIENT_TYPE: &str = "org.nspasteboard.TransientType";
 static COPYING: Mutex<Option<Instant>> = Mutex::new(None);
 /// Más que la espera de la copia (`COPY_TIMEOUT`) más un sondeo del historial.
 const COPY_WINDOW: Duration = Duration::from_secs(2);
-/// El `changeCount` que dejó la última restauración del clipboard.
 static RESTORED: AtomicU64 = AtomicU64::new(u64::MAX);
 
 /// El cambio `count` del clipboard lo hizo Zapdos (copia simulada o restauración): el historial
@@ -193,8 +185,7 @@ pub fn png(bytes: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
     Some((png, w.try_into().ok()?, h.try_into().ok()?))
 }
 
-/// La ruta de una URL de archivo del clipboard, también las referencias `file:///.file/id=…`
-/// de Finder.
+/// También resuelve las referencias `file:///.file/id=…` de Finder.
 pub fn file_path(url: &str) -> Option<String> {
     use objc2_foundation::NSURL;
     let url = NSURL::URLWithString(&NSString::from_str(url.trim_end_matches('\0')))?;
@@ -273,8 +264,8 @@ impl Permissions for MacOs {
     }
 }
 
-/// Corre el bucle de eventos de AppKit en el hilo principal, sin icono en el Dock.
-/// `global-hotkey` lo necesita para entregar los atajos en macOS. No retorna.
+/// Sin icono en el Dock. `global-hotkey` necesita este bucle para entregar los atajos en
+/// macOS. No retorna.
 pub fn run_event_loop() {
     use objc2::MainThreadMarker;
     use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};

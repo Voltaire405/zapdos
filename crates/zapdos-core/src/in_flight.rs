@@ -1,11 +1,7 @@
-//! La única Invocación viva (`InFlight`): en vuelo (stream activo) o con su resultado pendiente.
-//! Un atajo de comando en vuelo se ignora; con un resultado pendiente, lo descarta.
-
 use crate::invocation::Action;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 
-/// Lo que recibe el hilo de una Invocación nueva.
 pub struct Ticket {
     pub id: u64,
     pub cancel: Arc<AtomicBool>,
@@ -63,8 +59,6 @@ impl InFlight {
         Some(ticket)
     }
 
-    /// Envía la acción del usuario a la Invocación viva; `false` si no hay ninguna.
-    /// `Cancel` también corta el stream.
     pub fn send(&self, action: Action) -> bool {
         let slot = self.slot();
         let Some(current) = &*slot else {
@@ -76,19 +70,17 @@ impl InFlight {
         current.tx.send(action).is_ok()
     }
 
-    /// Hay una Invocación en vuelo o con resultado pendiente.
     pub fn is_live(&self) -> bool {
         self.slot().is_some()
     }
 
-    /// Hay un stream en vuelo.
     pub fn is_streaming(&self) -> bool {
         self.slot()
             .as_ref()
             .is_some_and(|s| s.streaming.load(Ordering::Relaxed))
     }
 
-    /// El hilo de la Invocación `id` terminó: solo libera el hueco si sigue siendo suyo.
+    /// Una Invocación más nueva puede haber tomado ya el hueco.
     pub fn end(&self, id: u64) {
         let mut slot = self.slot();
         if slot.as_ref().is_some_and(|s| s.id == id) {
@@ -123,7 +115,7 @@ mod tests {
     fn un_stream_cancelado_se_reemplaza_aunque_siga_cerrandose() {
         let in_flight = InFlight::default();
         let a = in_flight.begin().unwrap();
-        in_flight.send(Action::Cancel); // Esc: vuelve al launcher mientras el stream se corta
+        in_flight.send(Action::Cancel);
         assert!(a.streaming.load(Ordering::Relaxed));
         assert!(in_flight.begin().is_some());
     }
@@ -132,7 +124,7 @@ mod tests {
     fn la_siguiente_invocacion_descarta_el_resultado_pendiente() {
         let in_flight = InFlight::default();
         let a = in_flight.begin().unwrap();
-        a.streaming.store(false, Ordering::Relaxed); // resultado listo, pendiente
+        a.streaming.store(false, Ordering::Relaxed);
         let b = in_flight.begin().unwrap();
         assert_eq!(a.actions.try_recv(), Ok(Action::Cancel));
         assert!(a.cancel.load(Ordering::Relaxed));

@@ -1,6 +1,4 @@
-//! Ajustes (tickets 13 y 04): la ventana `settings`, la sección «IA» (key de Anthropic en el
-//! llavero y modelo predeterminado), los tiempos de la Invocación y el permiso de
-//! Accesibilidad. El WebView manda una key para guardarla, pero nunca la recibe: solo `has_key`.
+//! El WebView manda una key para guardarla, pero nunca la recibe: solo `has_key`.
 
 use super::status_icon;
 use super::{config_path, current_config, edit_config, hide};
@@ -20,7 +18,7 @@ use zapdos_platform::keychain::{account, has_key};
 use zapdos_platform::macos::MacOs;
 
 const WINDOW: &str = "settings";
-/// Cada cuánto se comprueba el permiso (el icono pasa a `attention` en ≤ 5 s).
+/// El icono debe pasar a `attention` en ≤ 5 s.
 const AX_POLL: Duration = Duration::from_secs(2);
 const AX_PANE: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
@@ -28,7 +26,7 @@ const AX_PANE: &str =
 /// para que el e2e pueda conceder y revocar el permiso.
 const AX_FILE_ENV: &str = "ZAPDOS_AX_FILE";
 
-/// Los ajustes vigentes; cada Invocación los lee al empezar (sin reiniciar).
+/// Cada Invocación los lee al empezar: los cambios valen sin reiniciar.
 #[derive(Default)]
 pub struct Current(Mutex<Settings>);
 
@@ -36,19 +34,17 @@ pub fn get(app: &AppHandle) -> Settings {
     *app.state::<Current>().0.lock().unwrap()
 }
 
-/// `settings.json` junto a `commands.toml`, como `recents.json`.
 fn path(app: &AppHandle) -> Option<std::path::PathBuf> {
     Some(config_path(app)?.with_file_name("settings.json"))
 }
 
-/// Lee `settings.json` (en `setup`).
 pub fn load(app: &AppHandle) {
     let json = path(app).and_then(|p| std::fs::read_to_string(p).ok());
     let s = Settings::parse(json.as_deref().unwrap_or(""));
     app.manage(Current(Mutex::new(s)));
 }
 
-/// Lo que ve el WebView. Sin campo para la key: solo si existe.
+/// Sin campo para la key: solo si existe.
 #[derive(Serialize)]
 pub struct View {
     /// Account del llavero (`anthropic`, o la del gancho de depuración).
@@ -72,7 +68,6 @@ struct ModelRow {
     name: &'static str,
 }
 
-/// El proveedor de los modelos del registro (ADR-0004).
 const PROVIDER: &str = "anthropic";
 
 fn trusted() -> bool {
@@ -134,9 +129,9 @@ pub fn settings_state(app: AppHandle) -> View {
     view
 }
 
-/// «Guardar» en IA: comprueba la key con `GET /v1/models` y la guarda en el llavero salvo si
-/// es inválida (401); sin red se guarda igual. Devuelve el mensaje para el usuario, nunca la
-/// key. Fuera del hilo principal: la petición bloquea hasta el timeout.
+/// Solo una key inválida (401 en `GET /v1/models`) no se guarda; sin red se guarda igual.
+/// Devuelve el mensaje para el usuario, nunca la key. Fuera del hilo principal: la petición
+/// bloquea hasta el timeout.
 #[tauri::command]
 pub async fn save_key(app: AppHandle, key: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || check_and_save(&app, &key))
@@ -162,7 +157,6 @@ fn check_and_save(app: &AppHandle, key: &str) -> Result<String, String> {
     r
 }
 
-/// «Borrar» en IA.
 #[tauri::command]
 pub fn delete_key() -> Result<(), String> {
     zapdos_platform::keychain::delete_key(PROVIDER)?;
@@ -170,7 +164,6 @@ pub fn delete_key() -> Result<(), String> {
     Ok(())
 }
 
-/// IA → modelo predeterminado: escribe `default_model` en `commands.toml` y lo aplica.
 /// `async`: rearmar los atajos necesita el hilo principal libre.
 #[tauri::command]
 pub async fn save_default_model(app: AppHandle, model: String) -> Result<(), String> {
@@ -194,9 +187,8 @@ pub fn save_settings(app: AppHandle, settings: Settings) -> Result<Settings, Str
     Ok(s)
 }
 
-/// General → «Mostrar en la barra de menús»: escribe `[tray] visible` y lo aplica al
-/// instante (en `attention` el icono se sigue viendo). `async`: rearmar los atajos necesita
-/// el hilo principal libre.
+/// En `attention` el icono se sigue viendo. `async`: rearmar los atajos necesita el hilo
+/// principal libre.
 #[tauri::command]
 pub async fn set_menu_bar_visible(app: AppHandle, visible: bool) -> Result<(), String> {
     edit_config(&app, |src| set_status_icon_visible(src, visible))
@@ -205,7 +197,6 @@ pub async fn set_menu_bar_visible(app: AppHandle, visible: bool) -> Result<(), S
     Ok(())
 }
 
-/// General → «Iniciar con la sesión»: el mismo interruptor que el del menú.
 #[tauri::command]
 pub fn set_autostart(app: AppHandle, on: bool) -> bool {
     status_icon::set_autostart(&app, on)
@@ -223,7 +214,7 @@ pub fn open_config(app: AppHandle) {
     status_icon::on_menu(&app, "open-config");
 }
 
-/// El botón del onboarding: *Privacidad y seguridad → Accesibilidad*.
+/// Abre *Privacidad y seguridad → Accesibilidad*.
 #[tauri::command]
 pub fn open_accessibility(app: AppHandle) {
     // Con prompt, macOS añade Zapdos a la lista (y muestra su propio aviso).
@@ -236,9 +227,8 @@ pub fn open_accessibility(app: AppHandle) {
     }
 }
 
-/// Muestra Ajustes en `section` (`permisos`, `atajos`, …). Seguro desde cualquier hilo.
-/// La ventana se crea la primera vez (con la sección en la URL, antes de que su WebView
-/// escuche eventos) y después solo se oculta y se vuelve a mostrar.
+/// `section`: `permisos`, `atajos`, …. Seguro desde cualquier hilo. Al crear la ventana, la
+/// sección va en la URL: su WebView aún no escucha eventos.
 pub fn open(app: &AppHandle, section: Option<&str>) {
     super::recorder::refresh_system();
     let section = section.unwrap_or("").to_string();
@@ -270,7 +260,6 @@ pub fn open(app: &AppHandle, section: Option<&str>) {
     });
 }
 
-/// Oculta Ajustes si está visible (la ventana main va a mostrarse).
 pub fn hide_settings(app: &AppHandle) {
     if super::hide_if_visible(app, WINDOW) {
         eprintln!("zapdos: ajustes ocultos");
@@ -293,8 +282,7 @@ fn keep_alive(app: &AppHandle, window: &WebviewWindow) {
     });
 }
 
-/// ⌘, o la fila «Ajustes» del launcher, y Enter sobre «Configura tu key» (`section = ia`):
-/// cierra el launcher (el guard restaura el clipboard), oculta la ventana y abre Ajustes.
+/// Cerrar el launcher suelta su guard, que restaura el clipboard.
 #[tauri::command]
 pub fn open_settings(app: AppHandle, section: Option<String>) {
     super::launcher::close_launcher(app.clone(), app.state());
@@ -302,8 +290,6 @@ pub fn open_settings(app: AppHandle, section: Option<String>) {
     open(&app, section.as_deref());
 }
 
-/// Sondea el permiso cada `AX_POLL`: sin él, `attention` en el icono; al arrancar sin él,
-/// el onboarding (Ajustes en la sección de permisos).
 pub fn watch_permission(app: &AppHandle) {
     // La primera comprobación, en `setup`: el log y el icono la tienen antes de `residente`.
     let mut last = permission_changed(app, None);
@@ -316,7 +302,6 @@ pub fn watch_permission(app: &AppHandle) {
     });
 }
 
-/// Comprueba el permiso y, si cambió respecto a `last`, lo avisa en el log, el icono y Ajustes.
 fn permission_changed(app: &AppHandle, last: Option<bool>) -> bool {
     let now = trusted();
     if last == Some(now) {

@@ -1,4 +1,3 @@
-// Historial del portapapeles: `pnpm test` (node --test, sin dependencias).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { actions, dayLabel, info, menuItems, section, selectedIndex, shortcut, size, visible, type Entry } from "./clipboardState.ts";
@@ -43,7 +42,6 @@ test("filtra por tipo y por lo escrito, sin tildes, con las fijadas primero", ()
 
 test("la selección sigue a la entrada al fijarla y, si se borra, se queda en su sitio", () => {
   const before = [entry("a"), entry("b"), entry("c")];
-  // Fijar «c» la sube a la primera fila: el resaltado va con ella.
   const pinned = visible([entry("a"), entry("b"), entry("c", { pinned: true })], "", "all");
   assert.equal(selectedIndex(pinned, "c", 2), 0);
   // Borrada «b»: la que ocupa su sitio; al final, la última.
@@ -101,6 +99,5 @@ test("cada atajo anunciado lleva a su acción, solo si la entrada la tiene", () 
   assert.equal(shortcut(key("x", { ctrl: true }), text), "delete");
   assert.equal(shortcut(key("X", { ctrl: true, shift: true }), text), "deleteAll");
   assert.equal(shortcut(key("a"), text), null);
-  // Cada atajo del menú tiene su tecla.
   for (const a of [...text, ...image]) assert.ok(a.keys.length, a.id);
 });

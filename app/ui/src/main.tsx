@@ -12,17 +12,13 @@ import "./style.css";
 // CodeMirror solo en la ventana de notas: el launcher arranca sin él (e2e-latencia).
 const Notes = lazy(() => import("./Notes").then((m) => ({ default: m.Notes })));
 
-/// Una ventana, cuatro vistas: el launcher, el editor de comandos, el historial del portapapeles y
-/// el chat (donde también se ve el resultado de un comando). Tab avanza del launcher al chat; Esc
-/// retrocede.
+// La vista `result` es el chat: ahí se ve también el resultado de un comando.
 function Root() {
   const [view, setView] = useState<"launcher" | "editor" | "result" | "clipboard">("result");
-  // El destino del launcher (donde pega el historial) y si el historial se abrió con su atajo.
-  // `n`: cada apertura monta el historial de cero (búsqueda, selección y lista al día), también
-  // cuando su atajo lo reabre sobre la misma vista.
+  // `target`: donde pega el historial; `clipboard`: se abrió con su atajo. `n`: cada apertura lo
+  // monta de cero, también cuando su atajo lo reabre sobre la misma vista.
   const [opened, setOpened] = useState<{ target: string | null; clipboard: boolean; n: number }>({ target: null, clipboard: false, n: 0 });
-  // El comando del editor (`null`: nuevo; `from`: copia de ese) y cuántas veces se abrió,
-  // para montarlo de cero.
+  // `id: null`: nuevo; `from`: copia de ese. `n` lo monta de cero en cada apertura.
   const [editing, setEditing] = useState<{ id: string | null; from?: string; n: number }>({ id: null, n: 0 });
   const [review, setReview] = useState(false);
   // Lo escrito en la búsqueda al pulsar Tab; `n` distingue dos Tab con el mismo texto.
@@ -37,7 +33,7 @@ function Root() {
     setView("clipboard");
   }, []);
   useEffect(() => {
-    // El atajo de un comando abre directamente la vista de resultado, con acción primaria.
+    // Lanzado por su atajo y no desde el launcher, el comando tiene acción primaria.
     const unlisten = listen("invocation://start", () => {
       if (!launched.current) setReview(false);
       launched.current = false;
@@ -66,8 +62,7 @@ function Root() {
     setDraft((d) => ({ text, n: d.n + 1 }));
     setView("result");
   }, []);
-  // La marca de agua: el icono completo en el launcher, el del historial en su vista y el badge de
-  // comandos en el resto.
+  // `data-bg` elige la marca de agua en el CSS.
   useEffect(() => {
     document.getElementById("root")!.dataset.bg = view === "launcher" ? "" : view === "clipboard" ? "portapapeles" : "comandos";
   }, [view]);

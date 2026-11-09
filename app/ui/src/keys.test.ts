@@ -1,4 +1,3 @@
-// Teclado del launcher: `pnpm test` (node --test, sin dependencias).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { COMMAND_ACTIONS, menuItems, MENU, hints, initial, menuKey, menuPick, menuSearch, navigate, onKey, opened, pickAction, typed, type MenuItem, type Row, type RowKind } from "./keys.ts";
@@ -17,7 +16,6 @@ const row = (id: string, args: Row["arguments"] = [], sources: string[] = []): R
   kind: "command",
   enter: "Ejecutar",
 });
-/** Una fila fija o de Borrador: sin modelo, con la clase y la etiqueta de Enter que manda Rust. */
 const fixedRow = (id: string, kind: RowKind, enter: string): Row => ({ ...row(id), model: "", provider: "", kind, enter });
 const rows = [
   row("fix"),
@@ -74,7 +72,6 @@ test("Tab salta entre los campos del comando resaltado y Enter lo ejecuta con su
   s = onKey(s, rows, key("Tab")).state;
   assert.equal(s.field, 1);
   s = typed(s, "formal");
-  // Tab tras el último vuelve a la búsqueda; ⇧Tab retrocede.
   assert.equal(onKey(s, rows, key("Tab")).state.field, null);
   assert.equal(onKey(s, rows, key("Tab", { shift: true })).state.field, 0);
   assert.deepEqual(onKey(s, rows, key("Enter")).effect, {
@@ -84,7 +81,6 @@ test("Tab salta entre los campos del comando resaltado y Enter lo ejecuta con su
     source: null,
     review: false,
   });
-  // Un comando sin argumentos pasa al chat con la búsqueda como borrador.
   assert.equal(onKey(initial, rows, key("Tab")).state.field, null);
   assert.deepEqual(onKey(initial, rows, key("Tab")).effect, { type: "chat", text: "" });
   assert.deepEqual(onKey({ ...initial, query: "hola" }, rows, key("Tab")).effect, { type: "chat", text: "hola" });
@@ -96,7 +92,6 @@ test("un argumento vacío sin default bloquea Enter y marca el campo; con defaul
   assert.equal(blocked.effect, null);
   assert.deepEqual(blocked.state.marked, [0]);
   assert.equal(blocked.state.field, 0, "el foco va al campo que falta");
-  // Escribir en el campo lo desmarca; el vacío con default no bloquea.
   const s = typed(blocked.state, "inglés");
   assert.deepEqual(s.marked, []);
   assert.deepEqual(onKey(s, rows, key("Enter")).effect, {
@@ -165,14 +160,13 @@ test("⌘K sobre un comando abre su menú y ⌘K lo cierra; sus teclas son del P
   const open = onKey({ ...initial, selected: 2 }, rows, key("k", { meta: true })).state;
   assert.deepEqual(open.menu, MENU);
   assert.equal(COMMAND_ACTIONS[0].label, "Ejecutar");
-  // Con el menú abierto el launcher no atiende flechas, Enter, Esc ni letras (las lleva `Popup`).
   for (const k of ["ArrowDown", "Enter", "Escape", "a"]) assert.equal(onKey(open, rows, key(k)).handled, false, k);
   const closed = onKey(open, rows, key("k", { meta: true }));
   assert.equal(closed.state.menu, null);
   assert.equal(closed.state.selected, 2, "la fila sigue resaltada");
 });
 
-/** Elegir en el menú ⌘K de la fila `selected` la acción `id`, como lo hace el `Popup` al llamar a `onPick`. */
+/** Como el `Popup` al llamar a `onPick`. */
 const pick = (selected: number, id: MenuItem["id"]) => {
   const s = { ...onKey({ ...initial, selected }, rows, key("k", { meta: true })).state };
   return pickAction(s, rows, id);
@@ -199,11 +193,9 @@ test("⌘K → Editar y ⌘E abren el editor del comando resaltado; ⌘E solo so
   const edit = { type: "edit", id: "sel" };
   assert.deepEqual(pick(2, "edit").effect, edit);
   assert.deepEqual(onKey({ ...initial, selected: 2 }, rows, key("e", { meta: true })).effect, edit);
-  // Con el menú abierto también, y lo cierra.
   const inMenu = onKey({ ...initial, selected: 2, menu: MENU }, rows, key("e", { meta: true }));
   assert.deepEqual(inMenu.effect, edit);
   assert.equal(inMenu.state.menu, null);
-  // Las filas fijas no se editan, ni con el foco en un argumento.
   assert.equal(onKey({ ...initial, selected: 3 }, [...rows, create], key("e", { meta: true })).effect, null);
   assert.equal(onKey({ ...initial, selected: 1, field: 0 }, rows, key("e", { meta: true })).effect, null);
   assert.deepEqual(COMMAND_ACTIONS.find((a) => a.id === "edit")?.keys, ["⌘", "E"]);
@@ -220,7 +212,6 @@ test("⌘K → Eliminar es un item con confirmación: se elimina al confirmar, n
   assert.equal(item.confirm?.yes, "Eliminar");
   assert.match(item.confirm!.text, /«sel»/);
   const at = menuItems("", rows[2]).indexOf(item);
-  // Enter sobre él pregunta (menuKey), sin elegir; confirmar lo elige y entonces sale el efecto.
   const asked = menuKey({ ...MENU, at }, 7, "Enter", true)!;
   assert.deepEqual([asked.menu?.confirming, asked.pick], [true, null]);
   assert.deepEqual(menuKey(asked.menu!, 7, "Enter", true)!.pick, at);
@@ -257,7 +248,6 @@ test("Tab recorre búsqueda → radios de fuente → argumentos; ←/→ y espac
   let s = initial;
   s = onKey(s, withSource, key("Tab")).state;
   assert.deepEqual([s.radio, s.field], [true, null]);
-  // ←/→ y espacio rotan entre las fuentes; la primera es la predeterminada.
   assert.equal(s.source, 0);
   s = onKey(s, withSource, key("ArrowRight")).state;
   assert.equal(s.source, 1);
@@ -269,11 +259,9 @@ test("Tab recorre búsqueda → radios de fuente → argumentos; ←/→ y espac
   assert.deepEqual([s.radio, s.field, s.source], [false, 0, 1]);
   s = onKey(s, withSource, key("Tab")).state;
   assert.deepEqual([s.radio, s.field], [false, null]);
-  // ⇧Tab desde la búsqueda va al último argumento; Esc sale de los radios.
   assert.equal(onKey(s, withSource, key("Tab", { shift: true })).state.field, 0);
   const radio = onKey(initial, withSource, key("Tab")).state;
   assert.equal(onKey(radio, withSource, key("Escape")).state.radio, false);
-  // Enter ejecuta con la fuente elegida.
   assert.deepEqual(onKey({ ...radio, source: 1 }, withSource, key("Enter")).effect, {
     type: "launch",
     id: "pick",
@@ -294,12 +282,9 @@ test("sin elegir se lanza con la primera fuente; ←/→ fuera de los radios no 
     review: false,
   });
   assert.equal(onKey(initial, only, key("ArrowRight")).handled, false);
-  // Un comando sin fuentes ni argumentos no tiene a dónde saltar: Tab abre el chat.
   assert.equal(onKey(initial, rows, key("Tab")).state.radio, false);
   assert.equal(onKey(initial, rows, key("Tab")).effect?.type, "chat");
-  // Con campos, Tab sigue saltando y no abre el chat.
   assert.equal(onKey(initial, only, key("Tab")).effect, null);
-  // Cambiar de fila reinicia la fuente.
   const two = [...only, row("other", [], ["selection", "clipboard"])];
   const moved = onKey({ ...initial, source: 1 }, two, key("ArrowDown")).state;
   assert.equal(moved.source, 0);
@@ -395,7 +380,6 @@ test("menú: una opción con confirmación pregunta; Enter confirma y Esc cancel
   const m = asked.menu!;
   assert.deepEqual(menuKey(m, 3, "Enter", true), { menu: at(2), pick: 2 });
   assert.deepEqual(menuKey(m, 3, "Escape", true), { menu: null, pick: null }, "Esc cancela siempre");
-  // Preguntando, ninguna otra tecla llega al filtro ni mueve el resaltado.
   assert.deepEqual(menuKey(m, 3, "ArrowUp", true), { menu: m, pick: null });
   assert.deepEqual(menuKey(m, 3, "a", true), { menu: m, pick: null });
 });
@@ -406,7 +390,6 @@ test("menú: el clic elige igual que Enter, preguntando si hace falta", () => {
 });
 
 test("Enter se decide por la clase de la fila, no por su id, y el pie usa la etiqueta de la fila", () => {
-  // Mismo id que un comando cualquiera: lo único que distingue a la fila es su clase.
   const as = (kind: RowKind, enter: string) => [fixedRow("fix", kind, enter)];
   assert.deepEqual(onKey(initial, as("clipboard", "Abrir historial"), key("Enter")).effect, { type: "clipboard" });
   assert.deepEqual(onKey(initial, as("notes", "Abrir Notes"), key("Enter")).effect, { type: "notes" });

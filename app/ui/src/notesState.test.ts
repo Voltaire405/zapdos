@@ -1,4 +1,3 @@
-// Zapdos Notes sin React: `pnpm test` (node --test, sin dependencias).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EMPTY_HISTORY, actionOptions, ago, browseOptions, detectLanguage, forget, go, languageTag, noteTitle, plainText, visit, words, zoom } from "./notesState.ts";

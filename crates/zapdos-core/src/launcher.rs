@@ -1,19 +1,16 @@
-//! Launcher: búsqueda difusa de comandos y uso reciente.
-
 use crate::config::{Argument, Command, Marker};
 use crate::drafts;
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::HashMap;
 
-/// Uso reciente: el último uso de cada comando (segundos Unix), en un archivo local.
+/// Segundos Unix.
 // ponytail: solo recencia, sin frecuencia; añadir un contador si el orden no convence.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Recents(HashMap<String, u64>);
 
 impl Recents {
-    /// Un archivo ilegible o ausente equivale a no tener recientes.
     pub fn parse(src: &str) -> Recents {
         serde_json::from_str(src).unwrap_or_default()
     }
@@ -31,13 +28,12 @@ impl Recents {
     }
 }
 
-/// Lo que el usuario elige en el launcher: una variante por clase de elección. La UI lo envía
-/// tal cual (`Choice` en `keys.ts`, escrito a mano como espejo); una elección mal formada falla
-/// al deserializarse. Crear, Ajustes y abrir un Borrador no están: la UI los resuelve sola.
+/// La UI lo envía tal cual: `Choice` en `keys.ts` es su espejo a mano. Crear, Ajustes y abrir un
+/// Borrador no están: la UI los resuelve sola.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Choice {
-    /// Ejecutar un comando: sus argumentos por nombre y la fuente de `{selection|clipboard}`.
+    /// `source`: la elegida para `{selection|clipboard}`.
     Run {
         id: String,
         arguments: HashMap<String, String>,
@@ -46,13 +42,13 @@ pub enum Choice {
     /// Tab: abrir el chat.
     Chat,
     Notes,
-    /// Pegar, pegar como texto plano o copiar una entrada del Historial del portapapeles.
+    /// `entry`: el id de una entrada del Historial del portapapeles.
     Paste {
         entry: String,
         action: PasteAction,
     },
     Import,
-    /// Exportar todos los comandos, o solo `command`.
+    /// `None`: todos los comandos.
     Export {
         command: Option<String>,
     },
@@ -66,8 +62,7 @@ pub enum PasteAction {
     Copy,
 }
 
-/// La clase de una fila del launcher, que la UI recibe en `kind` y de la que decide qué hace
-/// Enter (`Row.enter` lleva su etiqueta).
+/// De ella decide la UI qué hace Enter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RowKind {
@@ -82,7 +77,6 @@ pub enum RowKind {
 }
 
 impl RowKind {
-    /// La etiqueta de la acción de Enter sobre una fila de esta clase.
     pub fn enter_label(self) -> &'static str {
         match self {
             RowKind::Command => "Ejecutar",
@@ -97,8 +91,7 @@ impl RowKind {
     }
 }
 
-/// Una fila que ordena `rank`: un comando (índice en `commands`), una fila fija del launcher
-/// («Crear comando», «Ajustes»…; índice en `fixed`) o un Borrador (índice en `drafts`).
+/// Índice en `commands`, en `fixed` o en `drafts`, según la variante.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Hit {
     Command(usize),
@@ -106,8 +99,8 @@ enum Hit {
     Draft(usize),
 }
 
-/// Una fila fija del launcher («Crear comando», «Ajustes»…): su id y su atajo (con la sintaxis
-/// de `commands.toml`, `Cmd+,`) los pone la app; el orden de entrada es el de la lista vacía.
+/// El atajo va con la sintaxis de `commands.toml` (`Cmd+,`); el orden de entrada es el de la
+/// lista vacía.
 pub struct Fixed {
     pub id: &'static str,
     pub title: &'static str,
@@ -124,25 +117,18 @@ pub struct Row {
     pub hotkey: Option<String>,
     pub provider: String,
     pub model: String,
-    /// Los campos que aparecen junto a la búsqueda al resaltarlo.
     pub arguments: Vec<Argument>,
-    /// Los tipos de entrada que usa (`selection`, `clipboard`, `either`, `argument`); vacío si ninguno.
     pub uses: Vec<&'static str>,
     /// Las fuentes entre las que elige el usuario (radios); vacío si el prompt no tiene `{a|b}`.
     pub sources: Vec<&'static str>,
-    /// El encabezado que va sobre esta fila («Borradores», «Sugerencias», «Comandos»); solo la
-    /// primera de cada sección, y solo con la búsqueda vacía.
+    /// Solo en la primera fila de cada sección, y solo con la búsqueda vacía.
     pub section: Option<&'static str>,
-    /// La clave del Borrador (`drafts::Entry::key`) si la fila es uno; Enter lo abre en el editor.
     pub draft: Option<drafts::Key>,
-    /// La clase de la fila: de ella decide la UI qué hace Enter.
     pub kind: RowKind,
-    /// La etiqueta de la acción de Enter («Ejecutar», «Abrir borrador»…).
     pub enter: &'static str,
 }
 
 impl Row {
-    /// Una fila sin proveedor, entradas ni argumentos: las fijas y los Borradores.
     fn plain(id: String, title: String, kind: RowKind, section: Option<&'static str>) -> Row {
         Row {
             id,
@@ -291,9 +277,8 @@ fn rank(
     scored.into_iter().map(|(_, _, hit)| hit).collect()
 }
 
-/// Con la búsqueda vacía: cuántas de las primeras filas de `hits` (salida de `rank`) son
-/// «Sugerencias», los hasta 5 comandos usados más recientemente, del más al menos reciente
-/// (`rank` ya los pone primero y en ese orden). 0 si no se ha usado ninguno.
+/// Cuántas de las primeras filas de `hits` son «Sugerencias»: `rank` ya pone primero los usados,
+/// del más al menos reciente.
 fn suggestions(commands: &[Command], hits: &[Hit], recents: &Recents) -> usize {
     hits.iter()
         .take(5)
@@ -301,8 +286,7 @@ fn suggestions(commands: &[Command], hits: &[Hit], recents: &Recents) -> usize {
         .count()
 }
 
-/// Las entradas del comando, una por tipo y en el orden del prompt, para el badge de su fila:
-/// `selection`, `clipboard`, `either` (`{selection|clipboard}`) y `argument`.
+/// Para el badge de la fila.
 fn uses(command: &Command) -> Vec<&'static str> {
     let mut out: Vec<&'static str> = Vec::new();
     for m in command.markers() {
@@ -319,7 +303,6 @@ fn uses(command: &Command) -> Vec<&'static str> {
     out
 }
 
-/// Minúsculas y sin tildes, para comparar como escribe el usuario.
 pub(crate) fn fold(s: &str) -> String {
     s.to_lowercase()
         .chars()
@@ -334,9 +317,8 @@ pub(crate) fn fold(s: &str) -> String {
         .collect()
 }
 
-/// Cuánto coincide `query` con `text` (ya plegados): prefijo > inicio de palabra >
-/// subcadena > subsecuencia que empieza en una palabra («ajs» → «ajustes»); `None` si no
-/// coincide. La subsecuencia suelta no cuenta: «cre» no es «tradu(c)i(r) al ingl(e)s».
+/// `text` y `query` ya plegados. La subsecuencia debe empezar en una palabra: «cre» no es
+/// «tradu(c)i(r) al ingl(e)s».
 fn score(text: &str, query: &str) -> Option<u8> {
     if text.starts_with(query) {
         return Some(4);
@@ -380,7 +362,6 @@ mod tests {
         Config::parse(&src).unwrap()
     }
 
-    /// Los ids de los comandos en el orden de `rank` (sin filas fijas).
     fn ids<'a>(config: &'a Config, query: &str, recents: &Recents) -> Vec<&'a str> {
         rank(&config.commands, &[], &[], query, recents)
             .into_iter()
@@ -401,7 +382,6 @@ mod tests {
         assert_eq!(ids(&c, "cor", &Recents::default()), ["fix"]);
         assert_eq!(ids(&c, "eng", &Recents::default()), ["translate"]);
         assert_eq!(ids(&c, "FIX", &Recents::default()), ["fix"]);
-        // Sin tildes también: «ortografia» encuentra «ortografía».
         assert_eq!(ids(&c, "ortografia", &Recents::default()), ["fix"]);
     }
 
@@ -464,7 +444,6 @@ mod tests {
             ("g", "G", ""),
         ]);
         let n = |r: &Recents| suggestions(&c.commands, &rank(&c.commands, &[], &[], "", r), r);
-        // Sin usos: ninguna sugerencia, solo comandos.
         assert_eq!(n(&Recents::default()), 0);
         let mut r = Recents::default();
         r.record("c", 10);
@@ -556,7 +535,6 @@ mod tests {
         );
         // Sin nada usado ni Borradores, ninguna sección.
         assert!(sections(&rows).is_empty());
-        // Cada fila trae su clase, la etiqueta de su Enter y el atajo con los símbolos de macOS.
         let got: Vec<_> = (rows.iter())
             .map(|r| (r.kind, r.enter, r.hotkey.as_deref()))
             .collect();
@@ -635,9 +613,7 @@ mod tests {
             sections(&rows_for("", &[])),
             [("Sugerencias", "b"), ("Comandos", "a")]
         );
-        // Al buscar, ninguna.
         assert!(sections(&rows_for("b", &[])).is_empty());
-        // Con un Borrador, «Borradores» abre la lista y las demás siguen a los comandos.
         let with_draft = rows_for("", &[draft(command("a"), "A v2")]);
         assert_eq!(
             sections(&with_draft),

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Latencia de apertura del launcher (ticket 02): 20 aperturas con ⌃⌥K y TextEdit al frente.
+# Latencia de apertura del launcher: 20 aperturas con ⌃⌥K y TextEdit al frente.
 # Pasa si el p95 de `launcher visible_ms` (hasta la ventana visible y clave) es < 200 ms en
 # las 20 y la misma tecla la cierra devolviendo el frente a TextEdit (toggle). Abrir no lee
 # nada del destino, así que la app al frente no cambia la latencia (medido el 2026-11-08:

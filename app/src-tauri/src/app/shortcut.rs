@@ -1,6 +1,4 @@
-//! La decisión de los atajos que abren la ventana (launcher e historial del portapapeles): una
-//! función pura que recibe el atajo y el estado y devuelve qué hacer. Los atajos de comando
-//! siguen su camino (`start` en `main.rs`).
+//! Solo los atajos que abren la ventana; los de comando van por `start` en `main.rs`.
 
 use super::{editor, hide, launcher, reopen};
 use std::sync::Arc;
@@ -10,7 +8,6 @@ use tauri::{AppHandle, Manager};
 use zapdos_core::config::Config;
 use zapdos_core::in_flight::InFlight;
 
-/// El atajo que se pulsó.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Shortcut {
     Launcher,
@@ -19,7 +16,6 @@ pub enum Shortcut {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct State {
-    /// La ventana está visible.
     pub visible: bool,
     /// Hay una Invocación viva (en vuelo o con Resultado pendiente).
     pub pending: bool,
@@ -30,19 +26,15 @@ pub struct State {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
     Close,
-    /// Reabre el Resultado pendiente.
     Reopen,
-    /// Abre la búsqueda del launcher.
     OpenLauncher,
-    /// Abre el historial; reemplaza el pendiente, como cualquier Invocación nueva.
+    /// Reemplaza el pendiente, como cualquier Invocación nueva.
     OpenClipboard,
 }
 
-/// Lo que hace el atajo: dejar antes el editor como Borrador (`draft`) y abrir su vista.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Plan {
-    /// El editor estaba abierto: su formulario queda como Borrador antes de la acción (también al
-    /// cerrar). Sin cambios sobre lo guardado no queda ninguno (`Store::keep`).
+    /// Sin cambios sobre lo guardado no queda Borrador (`Store::keep`).
     pub draft: bool,
     pub action: Action,
 }
@@ -78,10 +70,7 @@ pub fn decide(shortcut: Shortcut, state: State) -> Plan {
     }
 }
 
-/// Adapter de los dos atajos: traduce el estado de la app, decide y ejecuta la acción. Dejar el
-/// Borrador (`Plan.draft`) lo hace `spawn_invocation` en las acciones que abren una Invocación
-/// (así el atajo de un comando comparte el mismo sitio); aquí solo en `Reopen`, que no la abre.
-/// `config`: la configuración vigente (`None` si no se pudo leer: no abre ninguna vista).
+/// `config`: `None` si no se pudo leer; entonces no abre ninguna vista.
 pub fn press(app: &AppHandle, shortcut: Shortcut, config: Option<Arc<Config>>, pressed: Instant) {
     let window = app.get_webview_window("main").expect("ventana main");
     let state = State {
@@ -90,7 +79,8 @@ pub fn press(app: &AppHandle, shortcut: Shortcut, config: Option<Arc<Config>>, p
         editor: launcher::EDITING.load(Ordering::Relaxed),
     };
     let plan = decide(shortcut, state);
-    // Las acciones que abren una Invocación dejan el Borrador en `spawn_invocation`.
+    // Las acciones que abren una Invocación dejan el Borrador en `spawn_invocation`, el mismo
+    // sitio que el atajo de un comando.
     if plan.draft && plan.action == Action::Reopen {
         editor::keep_open_form(app);
     }

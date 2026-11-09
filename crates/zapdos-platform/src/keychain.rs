@@ -4,7 +4,6 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-/// Llavero: service `zapdos`, account = id del proveedor.
 pub const SERVICE: &str = "zapdos";
 /// Solo en depuración: directorio con una key de prueba por proveedor (`<dir>/<id>`, 0600).
 /// Los e2e la usan porque cada compilación cambia el cdhash y el llavero volvería a pedir
@@ -14,14 +13,11 @@ const TEST_KEYS_ENV: &str = "ZAPDOS_TEST_KEYS_DIR";
 /// la key real.
 const ACCOUNT_ENV: &str = "ZAPDOS_KEY_ACCOUNT";
 
-/// La account del llavero del proveedor `id` (el gancho de depuración la sustituye).
 pub fn account(id: &str) -> String {
     zapdos_core::debug_env(ACCOUNT_ENV).unwrap_or_else(|| id.to_string())
 }
 
-/// La key del proveedor `id` (`None` si no hay). Solo «no existe» cuenta como falta de
-/// key; otro error (diálogo denegado…) se devuelve. Leerla puede abrir el diálogo del
-/// llavero. Si el proveedor no tiene key de prueba, se sigue con el llavero.
+/// Leerla puede abrir el diálogo del llavero.
 pub fn read_key(id: &str) -> Result<Option<String>, String> {
     let id = &account(id);
     if let Some(dir) = zapdos_core::debug_env(TEST_KEYS_ENV)
@@ -36,14 +32,12 @@ pub fn read_key(id: &str) -> Result<Option<String>, String> {
     }
 }
 
-/// Guarda (o sustituye) la key del proveedor `id`.
 pub fn save_key(id: &str, key: &str) -> Result<(), String> {
     keyring::Entry::new(SERVICE, &account(id))
         .and_then(|e| e.set_password(key))
         .map_err(|e| format!("no se pudo guardar en el llavero: {e}"))
 }
 
-/// Borra la key del proveedor `id`; si no había, no es un error.
 pub fn delete_key(id: &str) -> Result<(), String> {
     match keyring::Entry::new(SERVICE, &account(id)).and_then(|e| e.delete_credential()) {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),

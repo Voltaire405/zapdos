@@ -1,7 +1,3 @@
-//! Importar comandos de Raycast (ticket 07): la fila «Importar comandos» abre el panel de
-//! abrir archivo, pregunta por cada nombre repetido y escribe `commands.toml` de una vez.
-//! Los diálogos son los nativos de AppKit; la lógica vive en `config::raycast`.
-
 use super::{current_config, edit_config, on_main, show};
 use std::path::PathBuf;
 use tauri::AppHandle;
@@ -70,7 +66,6 @@ fn import(
     Ok(plan.summary().clone())
 }
 
-/// Reemplazar, Conservar ambos u Omitir, con «Aplicar a todos».
 fn ask(message: &str) -> (Decision, bool) {
     let buttons = ["Reemplazar", "Conservar ambos", "Omitir"];
     let info = "«Conservar ambos» importa el nuevo con el sufijo « (2)» y sin atajo.";

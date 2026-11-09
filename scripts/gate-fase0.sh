@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Gate de la Fase 0 (ticket 05): ejecuta la matriz del spike en macOS de forma
+# Gate de la Fase 0: ejecuta la matriz del spike en macOS de forma
 # automática con osascript y resume estrategia, latencias p95 y fidelidad del
 # clipboard. Las apps que no se pueden conducir por script (Slack, Terminal)
 # se prueban con una confirmación guiada.
@@ -16,7 +16,7 @@ REPORT="$OUT/resultado.md"
 RUNS="${RUNS:-20}"
 mkdir -p "$OUT"
 
-# Lee el texto de la app enfocada con ⌘A ⌘C (usa el clipboard: solo fuera de la prueba de clipboard).
+# Pisa el clipboard: no sirve en la prueba de clipboard.
 read_focused() { select_all; sleep 0.2; osa 'tell application "System Events" to keystroke "c" using command down'; sleep 0.3; pbpaste; }
 
 start_spike() {
@@ -31,14 +31,12 @@ start_spike() {
     || { echo "El spike no arrancó con permiso de Accesibilidad. Log:"; cat "$LOG"; exit 1; }
 }
 
-# Comprueba una ejecución: compara el texto final con el esperado y anota el reporte del log.
 check() { # nombre, texto_final, esperado, lineas_antes
   local name="$1" got="$2" want="$3" before="$4" rep="-"
   [[ "$(log_lines)" -gt "$before" ]] && rep=$(last_report)
   if [[ "$got" == "$want" ]]; then row "$name" "✅" "$rep"; else row "$name" "❌ («${got}»)" "$rep"; fi
 }
 
-# ── TextEdit: AX, lectura directa del documento ─────────────────────────────
 run_textedit() { # n
   local n="$1" i before got fails=0
   open -a TextEdit; until pgrep -xq TextEdit; do sleep 0.2; done; sleep 1
@@ -56,7 +54,6 @@ run_textedit() { # n
   return 0
 }
 
-# ── Chrome: textarea y contenteditable desde un HTML local ──────────────────
 run_chrome() {
   local kind html before got
   for kind in textarea contenteditable; do
@@ -75,7 +72,6 @@ run_chrome() {
   done
 }
 
-# ── VS Code: archivo temporal, se guarda y se lee del disco ─────────────────
 run_vscode() {
   local f="$PWD/$OUT/vscode.txt" before got
   printf 'hola zapdos' > "$f"
@@ -89,7 +85,6 @@ run_vscode() {
   osa 'tell application "System Events" to keystroke "w" using command down'
 }
 
-# ── Guiado: apps que no se pueden conducir con seguridad por script ─────────
 guided() { # nombre, instrucción
   local name="$1" before ans
   say "$name (guiado)"
@@ -105,13 +100,11 @@ guided() { # nombre, instrucción
   esac
 }
 
-# ── Clipboard: RTF + PNG + tipo propio, idéntico tras N ejecuciones ─────────
 run_clipboard() {
   say "Clipboard: $RUNS ejecuciones seguidas en TextEdit con RTF, imagen y tipo propio"
   clip_set; clip_fingerprint > "$OUT/clip-antes.txt"
   run_textedit "$RUNS"
   sleep 1; clip_fingerprint > "$OUT/clip-despues.txt"
-  # Cuentan los tipos con datos antes de la prueba: deben seguir idénticos.
   # Los tipos derivados por macOS (nil antes) se informan aparte, sin fallar.
   local lost derived
   lost=$(grep -v ' nil$' "$OUT/clip-antes.txt" | grep -vxF -f "$OUT/clip-despues.txt" || true)

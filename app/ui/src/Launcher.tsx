@@ -10,19 +10,16 @@ import { Popup } from "./Popup";
 import { Toast, useToast } from "./Toast";
 import { menuItems, pickAction, SOURCE_LABEL, USES, hints, initial, onKey, opened, step, typed, type Choice, type Result, type Row, type RowKind, type State } from "./keys";
 
-/** El badge de cada fila fija que tiene uno propio; el resto, el de comandos. */
 const BADGES: Partial<Record<RowKind, string>> = { settings: ajustes, notes: notas, clipboard: portapapeles };
 
 const choose = (choice: Choice) => invoke("launch", { choice });
 
-/** Las variables del ::after del nombre: los iconos de todas sus entradas en una sola máscara. */
+/** `--uses` y `--n` los lee el `::after` del nombre, en el CSS. */
 const usesStyle = (uses: string[]) => {
   const icons = uses.flatMap((u) => USES[u].icons);
   return icons.length ? ({ "--uses": glyphsUrl(icons), "--n": icons.length } as CSSProperties) : undefined;
 };
 
-/** Búsqueda de comandos. `onOpen` avisa a la raíz; `onLaunch` pasa a la vista de resultado,
- * `onChat` (Tab) al chat con `text` de borrador y `onEdit`, al editor de comandos (`null`: uno nuevo; `from`: una copia de ese comando). */
 export function Launcher({
   active,
   onOpen,
@@ -31,7 +28,7 @@ export function Launcher({
   onEdit,
   onClipboard,
 }: {
-  /** El launcher es la vista visible: el foco debe estar siempre en uno de sus campos. */
+  /** Visible: el foco debe estar siempre en uno de sus campos. */
   active: boolean;
   /** `target`: el destino; `clipboard`: lo abrió el atajo del historial, que se muestra ya. */
   onOpen: (target: string | null, clipboard: boolean) => void;
@@ -64,7 +61,7 @@ export function Launcher({
     return () => void unlisten.then((f) => f());
   }, [onOpen]);
   // Tras el render: viniendo de la vista de resultado, el campo aún estaba oculto y no
-  // podía recibir el foco. Tab y Enter mueven el foco entre la búsqueda y los argumentos.
+  // podía recibir el foco.
   const target = () =>
     state.menu !== null
       ? null // el menú ⌘K enfoca su propia búsqueda
@@ -89,7 +86,7 @@ export function Launcher({
     if (state.selected > 0) list.current?.querySelectorAll("li:not(.section)")[state.selected]?.scrollIntoView({ block: "nearest" });
   }, [opens]);
 
-  // ↑/↓ llevan la fila resaltada a la vista; `scroll-padding` la deja fuera del degradado.
+  // El `scroll-padding` del CSS deja la fila fuera del degradado.
   useEffect(() => {
     if (!follow.current) return;
     follow.current = false;
@@ -114,7 +111,6 @@ export function Launcher({
     e.stopPropagation?.();
     apply(r);
   };
-  /** Aplica lo que decidió el reducer: el estado nuevo y su efecto. */
   const apply = (r: Result) => {
     follow.current = r.state.selected !== state.selected;
     change(r.state);
@@ -141,12 +137,11 @@ export function Launcher({
       const { key } = fx;
       onEdit(key.type === "command" ? key.id : null, key.type === "copy" ? key.from : undefined);
     } else if (fx?.type === "discard") {
-      // Rust descarta el Borrador y devuelve las filas sin él.
       invoke<Row[]>("discard_draft", { key: fx.key, query: r.state.query }).then(reload);
     } else if (fx?.type === "duplicate") {
       onEdit(null, fx.id);
     } else if (fx?.type === "delete") {
-      // Rust borra, rearma los atajos y devuelve las filas sin el comando.
+      // Rust también rearma los atajos.
       const title = rows.find((row) => row.id === fx.id)?.title;
       invoke<Row[]>("delete_command", { id: fx.id, query: r.state.query }).then(
         (rows) => (reload(rows), show(true, "Comando eliminado", title)),
@@ -185,10 +180,10 @@ export function Launcher({
     return () => (window.removeEventListener("focus", refocus), window.removeEventListener("keydown", onKey, true));
   }, [active]);
 
-  // Solo en depuración (e2e): `zapdos --launcher-key=<tecla>` entra por el mismo camino que el
-  // teclado, porque las teclas de System Events no llegan al campo del panel.
   const keyDownRef = useRef(keyDown);
   keyDownRef.current = keyDown;
+  // Solo en depuración (e2e): `zapdos --launcher-key=<tecla>` entra por el mismo camino que el
+  // teclado, porque las teclas de System Events no llegan al campo del panel.
   const activeRef = useRef(active);
   activeRef.current = active;
   const menuOpenRef = useRef(false);
@@ -218,7 +213,6 @@ export function Launcher({
       onKeyDown={(e) => state.menu !== null && keyDown(e)}
     >
       <div className="query">
-        {/* El rayo de la app, en un solo color. */}
         <span className="app-icon" aria-hidden="true" />
         <input
           ref={input}
@@ -231,7 +225,6 @@ export function Launcher({
           onFocus={() => (state.field !== null || state.radio) && setState({ ...state, field: null, radio: false })}
           onKeyDown={keyDown}
         />
-        {/* La fuente del hueco {selection|clipboard}: clic o Tab + ←/→ para cambiarla. */}
         {sources.length > 0 && (
           <div className="sources" role="radiogroup" aria-label="Fuente">
             {sources.map((id, i) => (
@@ -256,7 +249,6 @@ export function Launcher({
             ))}
           </div>
         )}
-        {/* Los argumentos del comando resaltado: Tab salta entre ellos y Enter ejecuta. */}
         {args.map((a, i) => (
           <input
             key={`${rows[state.selected].id}:${a.name}`}
@@ -271,7 +263,7 @@ export function Launcher({
             onKeyDown={keyDown}
           />
         ))}
-        {/* Con campos, Tab salta entre ellos; sin ellos, avanza al chat. Clic = Tab. */}
+        {/* Clic = Tab, que sin campos avanza al chat. */}
         {!args.length && !sources.length && (
           <button type="button" className="quick-ai" onMouseDown={(e) => (e.preventDefault(), key("Tab"))}>
             Quick AI
@@ -300,7 +292,6 @@ export function Launcher({
             }}
           >
             <img className="icon" src={BADGES[r.kind] ?? comandos} alt="" />
-            {/* Qué entradas usa (selección, portapapeles, ambas, argumentos): el ::after del nombre. */}
             <span
               className="title"
               data-uses={r.uses.length ? r.uses.join(" ") : undefined}
@@ -319,7 +310,6 @@ export function Launcher({
           </Fragment>
         ))}
       </ul>
-      {/* Menú ⌘K al estilo Raycast: el comando arriba, acciones agrupadas y búsqueda abajo. */}
       {state.menu !== null && (
         <Popup
           label="Acciones"
@@ -331,7 +321,7 @@ export function Launcher({
           onPick={(a) => apply(pickAction(state, rows, a.id))}
         />
       )}
-      {/* Píldora acrílica al estilo Raycast: la acción de Enter y Acciones (⌘K); clic = la misma tecla. */}
+      {/* Clic = la misma tecla. */}
       <footer className="actions">
         <Toast toast={toast} />
         {hints(state, rows).length > 0 && (

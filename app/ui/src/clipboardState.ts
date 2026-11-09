@@ -1,5 +1,4 @@
-// Historial del portapapeles sin React: filtro, secciones, acciones y teclas. Lo prueba
-// `clipboardState.test.ts`.
+// Sin React: lo prueba `clipboardState.test.ts`.
 
 import type { Key } from "./keys";
 
@@ -27,7 +26,6 @@ export type Entry = {
 
 export type Filter = "all" | Kind;
 
-/** El desplegable de tipos, como «All Types» de Raycast. */
 export const FILTERS: { value: Filter; label: string; icon: string }[] = [
   { value: "all", label: "Todos los tipos", icon: "list" },
   { value: "text", label: "Solo texto", icon: "input" },
@@ -45,11 +43,10 @@ export const KIND: Record<Kind, { label: string; icon: string }> = {
   file: { label: "Archivo", icon: "file" },
 };
 
-/** Minúsculas y sin tildes, como la búsqueda del launcher. */
+/** Como la búsqueda del launcher. */
 const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
-/** Las entradas que se ven: del tipo elegido y con lo escrito; las fijadas primero y, dentro de
- * cada grupo, en el orden de Rust (la última copia primero). */
+/** Dentro de las fijadas y del resto conserva el orden de Rust (la última copia primero). */
 export function visible(entries: Entry[], query: string, filter: Filter): Entry[] {
   const q = fold(query.trim());
   const shown = entries.filter(
@@ -58,8 +55,8 @@ export function visible(entries: Entry[], query: string, filter: Filter): Entry[
   return [...shown.filter((e) => e.pinned), ...shown.filter((e) => !e.pinned)];
 }
 
-/** La fila resaltada: la entrada `id` donde esté ahora (fijarla o una copia nueva la mueven) y, si
- * ya no está (se borró), la que ocupa su sitio `index`. */
+/** Sigue a la entrada `id` donde esté ahora (fijarla o una copia nueva la mueven); si se borró, la
+ * que ocupa su sitio `index`. */
 export function selectedIndex(shown: Entry[], id: string | null, index: number): number {
   const i = id === null ? -1 : shown.findIndex((e) => e.id === id);
   return i >= 0 ? i : Math.min(index, Math.max(shown.length - 1, 0));
@@ -81,21 +78,19 @@ export function dayLabel(ms: number, now: Date): string {
   return capital(new Date(ms).toLocaleDateString("es", { weekday: "long", day: "numeric", month: "long" }));
 }
 
-/** El título de sección de la lista: «Fijadas» o el día de la última copia. */
 export const section = (e: Entry, now: Date) => (e.pinned ? "Fijadas" : dayLabel(e.last, now));
 
 /** «Hoy, 22:05». */
 export const when = (ms: number, now: Date) =>
   `${dayLabel(ms, now)}, ${new Date(ms).toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" })}`;
 
-/** «223 kB», como Raycast (base 1000). */
+/** Base 1000, como Raycast. */
 export function size(bytes: number): string {
   if (bytes < 1000) return `${bytes} B`;
   if (bytes < 1e6) return `${Math.round(bytes / 1000)} kB`;
   return `${(bytes / 1e6).toFixed(1).replace(".", ",")} MB`;
 }
 
-/** Las filas de «Información» del panel de detalle. */
 export function info(e: Entry, now: Date): [string, string][] {
   const rows: [string, string][] = [
     ["Origen", e.source ?? "—"],
@@ -112,8 +107,6 @@ export function info(e: Entry, now: Date): [string, string][] {
 export type ActionId = "paste" | "copy" | "plain" | "quicklook" | "finder" | "pin" | "delete" | "deleteAll";
 export type Action = { id: ActionId; label: string; icon: string; keys: string[]; group: number; danger?: boolean; confirm?: { text: string; yes: string } };
 
-/** El ⌘K sobre una entrada, al estilo Raycast: pegar y copiar, verla, fijarla y eliminar. Solo
- * lo que vale para su tipo. `target`: la app donde se pega. */
 export function actions(e: Entry | undefined, target: string | null): Action[] {
   if (!e) return [];
   const out: Action[] = [
@@ -137,13 +130,11 @@ export function actions(e: Entry | undefined, target: string | null): Action[] {
   return out;
 }
 
-/** Las acciones del menú que coinciden con su búsqueda. */
 export const menuItems = (all: Action[], query: string) => {
   const q = fold(query.trim());
   return all.filter((a) => fold(a.label).includes(q));
 };
 
-/** La acción del atajo `k`, si la entrada la tiene. */
 export function shortcut(k: Key, available: Action[]): ActionId | null {
   const key = k.key.toLowerCase();
   const id: ActionId | null =

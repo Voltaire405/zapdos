@@ -1,8 +1,6 @@
-//! Zapdos Notes: cada nota es `<id>.md` en una carpeta, legible y versionable fuera de Zapdos;
-//! `notes.json` guarda lo que no es texto (fijada, cuándo se abrió, cuándo se borró y la nota
-//! vigente). Borrar mueve el archivo a `.trash/`, de donde se restaura durante `TRASH_DAYS`.
-//! El id es estable (milisegundos de creación): el título sale de la primera línea y cambia al
-//! escribir, así que nunca nombra el archivo.
+//! Cada nota es `<id>.md` para que se lea y versione fuera de Zapdos; `notes.json` guarda lo
+//! que no es texto. El título nunca nombra el archivo: sale de la primera línea y cambia al
+//! escribir.
 
 use crate::json_file::{read_or_default, write_atomic};
 use serde::{Deserialize, Serialize};
@@ -10,7 +8,6 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// Días que una nota borrada se puede restaurar antes de purgarse.
 const TRASH_DAYS: u64 = 30;
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 const INDEX: &str = "notes.json";
@@ -36,7 +33,6 @@ struct Meta {
     deleted: Option<u64>,
 }
 
-/// Una nota en una lista: la de notas o la de borradas.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Summary {
     pub id: String,
@@ -47,7 +43,6 @@ pub struct Summary {
     pub at: u64,
 }
 
-/// El título de una nota: su primera línea con texto, sin las marcas de título de markdown.
 pub fn title(text: &str) -> String {
     let line = text.lines().map(str::trim).find(|l| !l.is_empty());
     match line.map(|l| l.trim_start_matches('#').trim()) {
@@ -56,7 +51,7 @@ pub fn title(text: &str) -> String {
     }
 }
 
-/// Un id llega del WebView: solo dígitos, letras y guiones, para que nunca salga de la carpeta.
+/// El id llega del WebView: que nunca salga de la carpeta.
 fn valid(id: &str) -> io::Result<&str> {
     let ok = !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
     ok.then_some(id)
@@ -68,7 +63,7 @@ pub struct Store {
 }
 
 impl Store {
-    /// Las notas de `dir` (se crea al escribir la primera).
+    /// `dir` se crea al escribir la primera.
     pub fn new(dir: impl Into<PathBuf>) -> Store {
         Store { dir: dir.into() }
     }
@@ -84,8 +79,7 @@ impl Store {
             .join(self.path(id)?.file_name().expect("nombre de nota")))
     }
 
-    /// Un `notes.json` ilegible se copia a `notes.json.corrupto` antes de que la próxima escritura
-    /// lo reemplace: las fijadas se pierden, pero no sin rastro.
+    /// Si es ilegible, las fijadas se pierden, pero no sin rastro (queda `notes.json.corrupto`).
     fn index(&self) -> Index {
         read_or_default(&self.dir.join(INDEX))
     }
@@ -103,7 +97,6 @@ impl Store {
         Ok(out)
     }
 
-    /// Los ids de los `.md` de `dir`.
     fn ids(dir: &Path) -> Vec<String> {
         let Ok(entries) = std::fs::read_dir(dir) else {
             return vec![];
@@ -117,7 +110,6 @@ impl Store {
             .collect()
     }
 
-    /// Los `.md` de `dir` con su texto.
     fn scan(dir: &Path) -> Vec<(String, String)> {
         let read = |id: String| {
             let text = std::fs::read_to_string(dir.join(format!("{id}.md"))).ok()?;
@@ -136,7 +128,6 @@ impl Store {
         }
     }
 
-    /// Las notas: primero las fijadas y, dentro de cada grupo, la abierta más recientemente.
     pub fn list(&self) -> Vec<Summary> {
         let index = self.index();
         let mut out: Vec<Summary> = Self::scan(&self.dir)
@@ -153,7 +144,7 @@ impl Store {
         out
     }
 
-    /// Las borradas, la última primero. Purga las de más de `TRASH_DAYS`.
+    /// Leer la papelera escribe: purga las de más de `TRASH_DAYS`.
     pub fn trash(&self, now: u64) -> io::Result<Vec<Summary>> {
         let mut index = self.index();
         let mut changed = false;
@@ -178,13 +169,11 @@ impl Store {
         Ok(out)
     }
 
-    /// La nota vigente (la última abierta), si sigue existiendo.
     pub fn current(&self) -> Option<String> {
         let id = self.index().current?;
         self.path(&id).ok()?.exists().then_some(id)
     }
 
-    /// Una nota nueva y vacía, que pasa a ser la vigente.
     pub fn create(&self, now: u64) -> io::Result<String> {
         std::fs::create_dir_all(&self.dir)?;
         let mut ms = now;
@@ -197,7 +186,6 @@ impl Store {
         Ok(id)
     }
 
-    /// El texto de la nota; la marca como abierta ahora y como la vigente.
     pub fn open(&self, id: &str, now: u64) -> io::Result<String> {
         let text = std::fs::read_to_string(self.path(id)?)?;
         self.edit_index(|i| {
@@ -207,7 +195,7 @@ impl Store {
         Ok(text)
     }
 
-    /// Guarda el texto de una nota que existe (borrada no: la papelera manda).
+    /// Una borrada no se guarda: la papelera manda.
     pub fn save(&self, id: &str, text: &str) -> io::Result<()> {
         let path = self.path(id)?;
         if !path.exists() {
@@ -228,17 +216,15 @@ impl Store {
         self.edit_index(|i| i.notes.entry(id.into()).or_default().pinned = pinned)
     }
 
-    /// Mueve la nota a la papelera.
     pub fn delete(&self, id: &str, now: u64) -> io::Result<()> {
         self.delete_many(&[id.to_string()], now)
     }
 
-    /// Todas a la papelera.
     pub fn delete_all(&self, now: u64) -> io::Result<()> {
         self.delete_many(&Self::ids(&self.dir), now)
     }
 
-    /// Mueve las notas a la papelera y anota cuándo con una sola escritura del índice.
+    /// Una sola escritura del índice para todas.
     fn delete_many(&self, ids: &[String], now: u64) -> io::Result<()> {
         std::fs::create_dir_all(self.dir.join(TRASH))?;
         let mut moved = vec![];
@@ -259,7 +245,6 @@ impl Store {
         result
     }
 
-    /// Saca la nota de la papelera y la abre.
     pub fn restore(&self, id: &str, now: u64) -> io::Result<String> {
         let path = self.path(id)?;
         if path.exists() {

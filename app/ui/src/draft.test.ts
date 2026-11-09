@@ -1,4 +1,3 @@
-// Editor de comandos sin React: `pnpm test` (node --test).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { argumentMarker, insert, missing, withModel, type Draft, type ModelInfo } from "./draft.ts";

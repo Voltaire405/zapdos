@@ -1,5 +1,3 @@
-//! LLM: el puerto `LlmProvider` y el adapter `openai_compat` (HTTP con reqwest + rustls).
-
 use serde_json::{Value, json};
 use std::io::{self, BufRead};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -7,11 +5,9 @@ use std::time::Duration;
 
 pub mod anthropic;
 
-/// Error sin key: no se llama a la red.
 pub const NO_KEY: &str = "Configura tu key de Anthropic";
 
-/// Crea el adapter de Anthropic (el proveedor de todos los modelos del registro) con los
-/// timeouts dados. Sin key falla sin tocar la red.
+/// Siempre Anthropic: sirve todos los modelos del registro.
 pub fn connect(
     base_url: &str,
     key: Option<String>,
@@ -21,7 +17,6 @@ pub fn connect(
     Ok(Box::new(anthropic::Anthropic::new(base_url, key, timeouts)))
 }
 
-/// Resultado de comprobar una key con `GET /v1/models`.
 #[derive(Debug, PartialEq, Eq)]
 pub enum KeyCheck {
     Valid,
@@ -32,7 +27,6 @@ pub enum KeyCheck {
 }
 
 impl KeyCheck {
-    /// El texto que ve el usuario en Ajustes.
     pub fn message(&self) -> String {
         match self {
             KeyCheck::Valid => "Key válida".into(),
@@ -42,7 +36,7 @@ impl KeyCheck {
     }
 }
 
-/// Comprueba `key` listando los modelos, sin gastar tokens.
+/// Listar los modelos no gasta tokens.
 pub fn check_key(base_url: &str, key: &str, timeouts: Timeouts) -> KeyCheck {
     let url = format!("{}/models", base_url.trim_end_matches('/'));
     let http = http_client(timeouts)
@@ -57,7 +51,6 @@ pub fn check_key(base_url: &str, key: &str, timeouts: Timeouts) -> KeyCheck {
     }
 }
 
-/// Quién habló en un turno de la conversación.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
     User,
@@ -65,7 +58,6 @@ pub enum Role {
 }
 
 impl Role {
-    /// El nombre del rol en las APIs de chat.
     pub fn as_str(self) -> &'static str {
         match self {
             Role::User => "user",
@@ -74,7 +66,6 @@ impl Role {
     }
 }
 
-/// Un turno de una conversación con el modelo.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Message {
     pub role: Role,
@@ -97,7 +88,6 @@ impl Message {
     }
 }
 
-/// Los mensajes de una petición: los turnos previos y `prompt` como último turno del usuario.
 pub fn wire_messages(request: &ChatRequest) -> Vec<Value> {
     (request.history.iter())
         .map(|m| json!({"role": m.role.as_str(), "content": m.content}))
@@ -108,17 +98,15 @@ pub fn wire_messages(request: &ChatRequest) -> Vec<Value> {
 #[derive(Debug, Clone, Copy)]
 pub struct ChatRequest<'a> {
     pub model: &'a str,
-    /// Los turnos previos de la conversación (vacío en un comando de un solo turno).
     pub history: &'a [Message],
     pub prompt: &'a str,
-    /// Esfuerzo de razonamiento; `None` no envía nada y el modelo usa el suyo.
+    /// `None`: el modelo usa el suyo.
     pub effort: Option<&'a str>,
 }
 
 pub trait LlmProvider {
-    /// Llama al modelo en streaming: entrega cada delta a `on_delta` y devuelve el texto
-    /// completo; corta con `CANCELLED` en cuanto `cancel` se activa. El error es un mensaje
-    /// corto para el usuario.
+    /// Corta con `CANCELLED` en cuanto `cancel` se activa. El error lo ve el usuario: un
+    /// mensaje corto.
     fn stream(
         &self,
         request: &ChatRequest,
@@ -127,10 +115,8 @@ pub trait LlmProvider {
     ) -> Result<String, String>;
 }
 
-/// Error de una Invocación cancelada.
 pub const CANCELLED: &str = "cancelado";
 
-/// Timeouts HTTP de los adapters.
 #[derive(Debug, Clone, Copy)]
 pub struct Timeouts {
     pub connect: Duration,
@@ -147,8 +133,8 @@ impl Default for Timeouts {
     }
 }
 
-/// Cliente HTTP común a los adapters. En reqwest blocking, `timeout` vale para la espera
-/// de la respuesta y para cada lectura del cuerpo: es un timeout de inactividad, no total.
+/// En reqwest blocking, `timeout` vale para la espera de la respuesta y para cada lectura del
+/// cuerpo: es un timeout de inactividad, no total.
 pub fn http_client(timeouts: Timeouts) -> reqwest::blocking::Client {
     reqwest::blocking::Client::builder()
         .connect_timeout(timeouts.connect)
@@ -157,7 +143,6 @@ pub fn http_client(timeouts: Timeouts) -> reqwest::blocking::Client {
         .expect("cliente HTTP")
 }
 
-/// Envía la petición y traduce los fallos de red y los estados HTTP a mensajes cortos.
 pub fn send(
     http: reqwest::blocking::RequestBuilder,
 ) -> Result<reqwest::blocking::Response, String> {
@@ -185,8 +170,6 @@ pub fn send(
     }
 }
 
-/// `error.message` (o `error` si es un string) del cuerpo JSON de un error, recortado a
-/// 200 caracteres y con toda palabra que parezca una key sustituida por `***`.
 fn provider_message(body: &str) -> Option<String> {
     let value: serde_json::Value = serde_json::from_str(body).ok()?;
     let error = value.get("error")?;
@@ -220,9 +203,8 @@ fn looks_like_key(word: &str) -> bool {
             && word.chars().any(|c| c.is_ascii_alphabetic()))
 }
 
-/// Lee el stream SSE hasta que `event` dice que terminó. Antes de cada línea comprueba
-/// `cancel`: al soltar la respuesta se cierra la conexión. `event` recibe el `data:` de
-/// cada evento y los deltas no vacíos que emita van a `on_delta` y al texto completo.
+/// `event` recibe el `data:` de cada evento y devuelve `true` al terminar. Al cancelar, soltar
+/// la respuesta cierra la conexión.
 pub(crate) fn read_sse(
     reader: impl BufRead,
     cancel: &AtomicBool,
@@ -254,12 +236,11 @@ pub(crate) fn read_sse(
     Err(unterminated.into())
 }
 
-/// El JSON de un evento.
 pub(crate) fn parse_event(data: &str) -> Result<Value, String> {
     serde_json::from_str(data).map_err(|e| format!("respuesta inválida: {e}"))
 }
 
-/// Mensaje de un evento de error del stream: solo su `type`, nunca `message` (puede llevar la key).
+/// Nunca `message`: puede llevar la key.
 pub fn provider_error(error: &Value) -> String {
     let kind = error
         .get("type")
@@ -284,8 +265,7 @@ fn read_error(e: &io::Error) -> String {
     }
 }
 
-/// Proveedor compatible con OpenAI (OpenAI, Ollama, LM Studio, OpenRouter, vLLM). Sin uso
-/// hasta que el registro añada un modelo que lo necesite (ADR-0004).
+/// Sin uso hasta que el registro añada un modelo que lo necesite.
 pub struct OpenAiCompat {
     pub base_url: String,
     pub api_key: Option<String>,
@@ -326,8 +306,6 @@ impl LlmProvider for OpenAiCompat {
     }
 }
 
-/// Lee eventos SSE de chat completions hasta `[DONE]`. No asume campos opcionales:
-/// ignora chunks sin `choices`, sin `delta` o con `content` nulo.
 pub fn parse_sse(
     reader: impl BufRead,
     cancel: &AtomicBool,
@@ -361,7 +339,6 @@ pub fn parse_sse(
     )
 }
 
-/// Servidor HTTP mínimo de una sola petición para probar el adapter sin red.
 #[cfg(test)]
 pub(crate) mod fake_server {
     use std::io::{BufRead, BufReader, Read, Write};
@@ -369,19 +346,16 @@ pub(crate) mod fake_server {
     use std::thread::{self, JoinHandle};
     use std::time::Duration;
 
-    /// Petición recibida: línea de petición, cabeceras y cuerpo.
     pub struct Received {
         pub request_line: String,
         pub headers: Vec<String>,
         pub body: String,
     }
 
-    /// Atiende una petición con `status` y `body` (SSE). Devuelve la base_url y la petición.
     pub fn serve_once(status: &'static str, body: &'static str) -> (String, JoinHandle<Received>) {
         serve_chunks(status, vec![(Duration::ZERO, body)])
     }
 
-    /// Como `serve_once`, pero escribe cada trozo tras su pausa: simula un stream lento o colgado.
     pub fn serve_chunks(
         status: &'static str,
         chunks: Vec<(Duration, &'static str)>,

@@ -1,8 +1,6 @@
-/* Tema grafito (único por ahora). Un tema claro solo redefine estos tokens, p. ej. en
-   `:root[data-theme="light"]`. Estos valores son los de «Aumentar contraste» de macOS: `--panel` es
-   semiopaco para que el texto cumpla AA sobre cualquier fondo de escritorio (theme.test.ts); la
-   Liquid Glass de macOS va detrás (`glass` en main.rs). Por defecto, el bloque `prefers-contrast` de abajo aclara el panel
-   (vidrio de Siri) sin exigir AA. */
+/* Valores de «Aumentar contraste» de macOS: `--panel` es semiopaco para que el texto cumpla AA
+   sobre cualquier fondo de escritorio (theme.test.ts); la Liquid Glass de macOS va detrás (`glass`
+   en main.rs). Por defecto, el bloque `prefers-contrast` de abajo aclara el panel sin exigir AA. */
 :root {
   color-scheme: dark;
   font: 14px/1.5 -apple-system, BlinkMacSystemFont, sans-serif;
@@ -16,13 +14,11 @@
      y no AA (theme.test.ts); lo escrito por el usuario sigue en --fg. */
   --faint: rgb(199 199 204 / 0.62);
   --line: rgb(255 255 255 / 0.1);
-  /* Borde de la ventana: el hilo claro de Raycast. */
   --edge: rgb(255 255 255 / 0.16);
   --chip: rgb(255 255 255 / 0.08);
   /* Dorado del rayo del logo. */
   --accent: #f4bc35;
   --selected: rgb(244 188 53 / 0.18);
-  /* Botones redondos del chat en alto relieve: cara con luz arriba, filo claro y sombra. */
   --relief-top: rgb(255 255 255 / 0.16);
   --relief-bottom: rgb(255 255 255 / 0.05);
   --relief-edge: rgb(255 255 255 / 0.14);
@@ -31,17 +27,14 @@
   /* La cara del campo del chat en relieve: más tenue que la de los botones, para que el
      placeholder (--muted) siga en AA sobre ella y el resplandor. */
   --relief-face: rgb(255 255 255 / 0.03);
-  /* Base oscura del campo del chat, bajo la cara en relieve: separa el texto del vidrio claro. */
+  /* Separa el texto del campo del chat del vidrio claro. */
   --chat-input-base: rgb(0 0 0 / 0.25);
-  /* Borde del campo del chat al enfocarlo: el dorado, atenuado. */
   --accent-soft: rgb(244 188 53 / 0.45);
-  /* Interior del campo del chat: un toque synthwave (rosa neón → violeta → cian) que entra desde
-     el 30 % del campo; tenue, y --fg y --muted siguen en AA (theme.test.ts). */
+  /* Synthwave del campo del chat: tenue para que --fg y --muted sigan en AA (theme.test.ts). */
   --synth-pink: rgb(255 42 109 / 0.1);
   --synth-violet: rgb(140 40 220 / 0.1);
   --synth-cyan: rgb(5 217 232 / 0.05);
   --error: #ff6961;
-  /* Píldora de resultado del pie (Toast): el punto y el tinte de cada desenlace sobre el acrílico. */
   --ok: #6fdc8c;
   --toast-ok: rgb(52 199 89 / 0.1);
   --toast-fail: rgb(255 105 97 / 0.1);
@@ -49,22 +42,19 @@
   --fail: #ff8f89;
   /* El detalle de la píldora: --muted baja de AA con el tinte; este es un paso más claro. */
   --toast-detail: #dcdce0;
-  /* Menús emergentes (acrílico claro) y su opción resaltada. */
   --acrylic: rgb(84 84 90 / 0.6);
   --acrylic-selected: rgb(255 255 255 / 0.12);
   --radius: 12px;
-  /* Superficies acrílicas de Ajustes (tarjetas y botones): tintes translúcidos; el texto de los
-     botones es siempre --fg (theme.test.ts mide el contraste sobre el peor fondo). */
+  /* Ajustes: el texto de los botones es siempre --fg, el único que theme.test.ts mide sobre ellos. */
   --card: rgb(255 255 255 / 0.04);
   --btn: rgb(255 255 255 / 0.12);
   --btn-hover: rgb(255 255 255 / 0.16);
-  /* Primario: más blanco que --btn, sin dorado (el dorado es solo foco); 0.18 es el máximo que deja AA sobre escritorio blanco. */
+  /* Sin dorado: el dorado es solo foco. 0.18 es el máximo que deja AA sobre escritorio blanco. */
   --btn-primary: rgb(255 255 255 / 0.17);
   --btn-primary-hover: rgb(255 255 255 / 0.18);
   --btn-danger: rgb(255 105 97 / 0.26);
   --btn-danger-hover: rgb(255 105 97 / 0.38);
-  /* Zapdos Notes: fondo de los bloques de código, enlaces y sintaxis (pasteles: AA sobre el
-     bloque de código en el peor fondo, theme.test.ts), selección y coincidencias de ⌘F. */
+  /* Notes: sintaxis en pastel para cumplir AA sobre el bloque de código en el peor fondo (theme.test.ts). */
   --code-bg: rgb(0 0 0 / 0.22);
   --link: #a9cbff;
   --syn-keyword: #ffb3dc;
@@ -107,8 +97,7 @@ body {
 #root[data-win="main"] {
   --radius: 24px;
 }
-/* Marca de agua centrada tras el contenido (z-index -1 dentro de #root): el icono completo en el
-   launcher y el badge de su categoría en el resto (`data-bg`, lo pone main.tsx). */
+/* `data-bg` lo pone main.tsx. */
 #root {
   --watermark: url("./assets/logo.png");
 }
@@ -174,8 +163,6 @@ footer {
   border-top: 1px solid var(--line);
   font-size: 12px;
 }
-/* Pie al estilo Raycast: una píldora acrílica abajo a la derecha con la acción de Enter y
-   Acciones (⌘K); las teclas en cápsulas con borde. */
 footer.actions {
   display: flex;
   justify-content: flex-end;
@@ -195,7 +182,6 @@ footer.actions .toast {
   backdrop-filter: blur(30px) saturate(1.8);
   border: 1px solid rgb(255 255 255 / 0.14);
 }
-/* El resultado de la última acción, a la izquierda; la píldora de acciones sigue a la derecha. */
 footer.actions {
   justify-content: space-between;
 }
@@ -303,7 +289,6 @@ pre {
   padding: 6px;
   list-style: none;
 }
-/* Acrílico claro de Raycast: vidrio translúcido, más claro que el panel, con desenfoque. */
 .menu,
 .popup {
   background: var(--acrylic);
@@ -342,7 +327,6 @@ pre {
 #root > div {
   height: 100%;
 }
-/* La búsqueda y, a su derecha, los argumentos del comando resaltado. */
 .query {
   display: flex;
   align-items: center;
@@ -402,7 +386,6 @@ pre {
   padding: 8px 10px;
   border-radius: 12px;
 }
-/* Encabezado de sección («Sugerencias», «Comandos»): atenuado, sin fila ni hover. */
 .rows li.section {
   display: block;
   padding: 8px 10px 4px;
@@ -426,8 +409,7 @@ pre {
 .rows kbd {
   color: var(--accent);
 }
-/* Badge de entrada: ::after del nombre, una sola máscara con los iconos de `--uses` (`glyphsUrl`)
-   en `--n` casillas, atenuada y a la derecha del texto. */
+/* `--uses` y `--n` los pone `usesStyle` (Launcher.tsx) con `glyphsUrl`. */
 .rows .title[data-uses]::after {
   content: "";
   display: inline-block;
@@ -446,8 +428,6 @@ pre {
   -webkit-mask-position: left center;
   mask-position: left center;
 }
-/* Ajustes al estilo Raycast: pestañas con icono arriba (arrastran la ventana) y filas
-   «etiqueta a la izquierda, control a la derecha». */
 .settings {
   height: 100%;
   display: flex;
@@ -591,7 +571,6 @@ pre {
   color: var(--accent);
   background: var(--selected);
 }
-/* Botones y campos acrílicos: relleno translúcido con un brillo superior; lo principal, dorado. */
 .settings button,
 .settings input {
   height: 32px;
@@ -667,7 +646,6 @@ pre {
 .recorder {
   min-width: 140px;
 }
-/* Grabando: el anillo dorado del foco, como en el editor. */
 .settings .recorder.recording {
   box-shadow: inset 0 0 0 1px var(--accent);
 }
@@ -689,9 +667,7 @@ pre {
   width: 120px;
   padding: 4px 8px;
 }
-/* Fuente del hueco {a|b}: control segmentado en píldora (chip con borde --line); la elegida se
-   rellena con --acrylic-selected y el foco del teclado dibuja el borde dorado. El radio nativo
-   se oculta pero sigue siendo el que recibe el foco y las flechas. */
+/* El radio nativo se oculta pero sigue siendo el que recibe el foco y las flechas. */
 .query .sources {
   display: flex;
   flex: none;
@@ -730,8 +706,6 @@ pre {
 .query .argument.marked {
   border-color: var(--error);
 }
-/* Editor de comandos al estilo Raycast: el prompt a la izquierda, las opciones a la derecha
-   en controles de píldora, y la píldora de guardar abajo. */
 .editor {
   position: relative;
 }
@@ -816,7 +790,6 @@ pre {
   margin: 0;
   font-size: 12px;
 }
-/* Campos de la derecha: altura y forma comunes (texto, desplegable y grabador). */
 .editor .control,
 .editor .recorder,
 .settings .dropdown .control {
@@ -876,7 +849,6 @@ pre {
 .dropdown-list .label {
   flex: 1;
 }
-/* El menú de marcadores del prompt, sobre el propio campo. */
 .editor .markers {
   right: auto;
   left: 10px;
@@ -903,7 +875,6 @@ pre {
   opacity: 0.09;
 }
 
-/* Chat (Quick AI y resultado de un comando): cabecera con atrás, mensajes y barra inferior. */
 .chat-head {
   display: flex;
   align-items: center;
@@ -1018,7 +989,7 @@ pre {
   gap: 8px;
   padding: 8px 10px 10px;
 }
-/* Del alto del campo del chat, en alto relieve como los de Raycast. */
+/* 40px: el alto del campo del chat. */
 .round {
   width: 40px;
   height: 40px;
@@ -1049,7 +1020,7 @@ pre {
   box-sizing: border-box;
   border-radius: 20px;
   font-size: 15px;
-  /* El mismo alto relieve que los botones redondos; el botón de enviar va dentro, a la derecha. */
+  /* El botón de enviar va dentro, a la derecha. */
   padding-right: 4px;
   background: linear-gradient(to bottom, var(--relief-face), transparent), var(--chat-input-base);
   border: 1px solid var(--relief-edge);
@@ -1062,7 +1033,6 @@ pre {
   isolation: isolate;
   overflow: hidden;
 }
-/* Resplandor synthwave desenfocado que entra desde el 30 % del campo. */
 .chat-input::before {
   content: "";
   position: absolute;
@@ -1072,7 +1042,6 @@ pre {
   background: linear-gradient(100deg, var(--synth-pink), var(--synth-violet) 50%, var(--synth-cyan));
   filter: blur(10px);
 }
-/* La vista del chat, con el mismo resplandor: manchas de neón difusas tras el acrílico. */
 main.chat {
   background:
     radial-gradient(ellipse 45% 55% at 38% 0%, var(--synth-violet), transparent),
@@ -1102,7 +1071,6 @@ main.chat {
 .chat-input input::placeholder {
   color: var(--muted);
 }
-/* La acción de Enter («Pegar en Notas ↵») como píldora en relieve dentro del campo, como Raycast. */
 .chat-hint {
   flex: none;
   display: inline-flex;
@@ -1135,7 +1103,6 @@ main.chat {
   color: var(--fg);
 }
 
-/* «Quick AI ⇥» al final de la búsqueda, como en Raycast. */
 .quick-ai {
   display: inline-flex;
   align-items: center;
@@ -1166,7 +1133,6 @@ main.chat {
   border-color: var(--fg);
 }
 
-/* Modelo y esfuerzo junto al título: cada uno abre su selector. */
 .chat-model {
   display: flex;
   gap: 6px;
@@ -1181,7 +1147,6 @@ main.chat {
 .chat-model button:hover:not(:disabled) {
   color: var(--fg);
 }
-/* Menú emergente del chat (⌘K, modelo, esfuerzo): grupos, iconos, atajos y búsqueda abajo. */
 .popup {
   position: absolute;
   right: 12px;
@@ -1266,8 +1231,6 @@ main.chat {
   opacity: 0.75;
 }
 
-/* Zapdos Notes: cabecera que arrastra la ventana (título y píldora acrílica), el editor y el pie
-   con el contador. */
 .notes {
   height: 100%;
 }
@@ -1343,7 +1306,6 @@ main.chat {
 .notes-foot .streak {
   color: var(--accent);
 }
-/* Markdown en vivo: tamaños de título y marcas atenuadas. */
 .cm-h1 {
   font-size: 1.6em;
   font-weight: 700;
@@ -1426,7 +1388,6 @@ main.chat {
 .tok-property {
   color: var(--syn-property);
 }
-/* Cabecera del bloque de código: su lenguaje (clic para cambiarlo) y copiar. */
 .cm-code-header {
   position: absolute;
   top: 4px;
@@ -1462,7 +1423,6 @@ main.chat {
   accent-color: var(--accent);
   cursor: pointer;
 }
-/* Efecto al escribir: chispas doradas del rayo en el cursor y el contador que late. */
 .cm-spark {
   position: absolute;
   z-index: 5;
@@ -1508,7 +1468,6 @@ main.chat {
     animation: none;
   }
 }
-/* Menús de Notes: bajo la píldora de la cabecera, con encabezados de grupo y filas de dos líneas. */
 .popup.notes-popup {
   top: 46px;
   right: 10px;
@@ -1559,8 +1518,6 @@ main.chat {
   background: var(--acrylic-selected);
 }
 
-/* Historial del portapapeles (dentro del launcher), como Raycast: búsqueda con atrás y el
-   desplegable de tipos; lista a la izquierda y, a la derecha, la entrada con su información. */
 .clipboard .query {
   padding-left: 10px;
 }

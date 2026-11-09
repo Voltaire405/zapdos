@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Capturas del tema (ticket 18) para revisión, sin teclas: el launcher sobre un fondo claro y
+# Capturas del tema para revisión, sin teclas: el launcher sobre un fondo claro y
 # otro oscuro, la vista de resultado (proveedor local falso), Ajustes y el icono de estado en
 # sus cuatro estados. Salen en target/capturas/. Usa los hooks de depuración (`--icono=`,
 # `--settings=`). Requiere permiso de Grabación de pantalla para la terminal, Pillow, y
@@ -62,8 +62,7 @@ prompt = "LENTO {clipboard}"
 EOF
 }
 
-# API de Anthropic falsa: responde siempre el mismo Markdown en streaming (Messages API),
-# salvo a los prompts con LENTO, que deja sin respuesta.
+# API de Anthropic falsa (Messages API en streaming); los prompts con LENTO no reciben respuesta.
 python3 - "$PORT" <<'EOF' & fake=$!
 import json, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer

@@ -20,12 +20,11 @@ import {
 /** Lo que envía Rust (`editor::View`). */
 type View = { draft: Draft; hotkey_label: string | null; models: ModelInfo[]; default_model: ModelInfo };
 type Applied = { status: string; message: string };
-/** El menú `{` del prompt: `typed` si lo abrió la tecla (Esc deja la llave escrita). */
+/** `typed`: lo abrió la tecla `{`, así que Esc deja la llave escrita. */
 type MarkerMenu = { index: number; start: number; end: number; typed: boolean; naming: string | null };
 
-/** Editor de comandos: `id` null crea uno nuevo (`from`: una copia de ese comando). ⌘Enter
- * guarda (Rust vuelve al launcher); Esc o ← vuelven al launcher, y lo que
- * hubiera sin guardar queda como Borrador. */
+/** `id: null`: nuevo (`from`: copia de ese). Tras guardar, Rust vuelve al launcher: `save` no
+ * llama a `onBack`. */
 export function Editor({ id, from, onBack }: { id: string | null; from?: string; onBack: () => void }) {
   const [view, setView] = useState<View>();
   const [draft, setDraft] = useState<Draft>();
@@ -161,7 +160,6 @@ export function Editor({ id, from, onBack }: { id: string | null; from?: string;
         <span>{heading}</span>
       </div>
       <section className="form">
-        {/* Izquierda: el prompt, que es el comando; derecha: cómo se ejecuta. */}
         <div className="column prompt-column">
           <label htmlFor="prompt">Prompt</label>
           <div className="prompt-box">

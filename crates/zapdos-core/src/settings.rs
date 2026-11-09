@@ -1,6 +1,3 @@
-//! Ajustes de la app que no son de `commands.toml`: los tiempos de la Invocación.
-//! Viven en `settings.json` junto a `commands.toml`; se leen en cada Invocación.
-
 use crate::invocation::RESTORE_DELAY;
 use crate::llm::Timeouts;
 use serde::{Deserialize, Serialize};
@@ -11,7 +8,6 @@ use std::time::Duration;
 pub struct Settings {
     /// Retardo antes de restaurar el clipboard tras pegar.
     pub restore_delay_ms: u64,
-    /// Timeout de conexión al proveedor.
     pub connect_s: u64,
     /// Máximo sin recibir datos del stream.
     pub idle_s: u64,
@@ -32,14 +28,13 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// Lee `settings.json`; lo ilegible da los valores por defecto y lo fuera de rango se recorta.
     pub fn parse(json: &str) -> Settings {
         serde_json::from_str::<Settings>(json)
             .unwrap_or_default()
             .clamped()
     }
 
-    /// Limita cada valor a un rango usable (un timeout de 0 s no deja conectar nunca).
+    /// Un timeout de 0 s no dejaría conectar nunca.
     pub fn clamped(self) -> Settings {
         Settings {
             restore_delay_ms: self.restore_delay_ms.min(5000),

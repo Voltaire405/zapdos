@@ -1,12 +1,10 @@
-//! Log rotativo por tamaño. Solo recibe líneas ya saneadas: nunca textos, resultados ni keys
-//! (el `Report` de la Invocación no los lleva).
+//! Solo recibe líneas ya saneadas: nunca textos, resultados ni keys.
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-/// Tamaño máximo de cada archivo del log de la app.
 pub const MAX_LOG_BYTES: u64 = 1024 * 1024;
 
 pub struct RotatingLog {
@@ -25,8 +23,7 @@ impl RotatingLog {
         }
     }
 
-    /// Añade `line`; si el archivo pasaría de `max`, antes lo mueve a `<path>.1` (se pierde
-    /// el `.1` anterior). Los errores de E/S se ignoran: el log nunca tumba la app.
+    /// Rotar pierde el `.1` anterior. Los errores de E/S se ignoran: el log nunca tumba la app.
     pub fn write(&self, line: &str) {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         let size = fs::metadata(&self.path).map_or(0, |m| m.len());

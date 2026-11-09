@@ -1,6 +1,3 @@
-//! La Invocación: captura → LLM → acción del usuario en la vista de resultado → pegar.
-//! El spike de la Fase 0 pega sin preguntar con `Launch::replace_selection`.
-
 use crate::config::{Command, Inputs, Marker, Output};
 use crate::llm::{ChatRequest, LlmProvider, Message, Role};
 use crate::paste::{self, Pasting, Payload, RestoreGuard, protected};
@@ -12,15 +9,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// Cuánto se espera a que el usuario suelte los modificadores del atajo.
 pub const MODIFIER_TIMEOUT: Duration = Duration::from_millis(500);
-/// Cada cuánto se consulta el `change_token` tras el ⌘C simulado.
 pub const COPY_POLL: Duration = Duration::from_millis(10);
-/// Cuánto se espera a que el ⌘C simulado cambie el `change_token`.
 pub const COPY_TIMEOUT: Duration = Duration::from_millis(300);
-/// Cuánto se espera a que el destino recupere el foco antes de pegar.
 pub const FOCUS_TIMEOUT: Duration = Duration::from_millis(300);
-/// Cada cuánto se comprueba la app activa mientras se espera el foco.
 pub const FOCUS_POLL: Duration = Duration::from_millis(20);
 
 /// Procesos del sistema que piden credenciales o confirman algo sensible: Zapdos nunca
@@ -40,9 +32,8 @@ pub struct Ports<'a> {
     pub cache: &'a StrategyCache,
 }
 
-/// Caché de estrategia de lectura, solo en memoria: bundle ids en los que AX falló y la
-/// copia simulada funcionó. En ellos no se repite el intento por AX.
-/// Constante para poder vivir en un `static` durante toda la sesión.
+/// Bundle ids en los que AX falló y la copia simulada funcionó: en ellos no se repite AX.
+/// Solo en memoria; `new` es `const` para poder vivir en un `static` toda la sesión.
 #[derive(Default)]
 pub struct StrategyCache(Mutex<BTreeSet<String>>);
 
@@ -73,61 +64,45 @@ pub enum Outcome {
     Pasted,
     #[default]
     NoDestination,
-    /// Destino protegido (entrada segura o diálogo del sistema): ni se capturó ni se pegó.
     Protected,
-    /// Un marcador del prompt quedó vacío: no se llamó al LLM.
     Empty(Marker),
     LlmFailed(String),
-    /// El usuario canceló la Invocación en vuelo: no se pegó nada.
     Cancelled,
     ClipboardWriteFailed,
     PasteFailed,
-    /// Acción primaria `copy`: el resultado queda en el clipboard.
     Copied,
-    /// El destino no recuperó el foco: el resultado se copió en vez de pegarse.
     CopiedFocusLost,
-    /// Los modificadores del atajo seguían pulsados: el resultado se copió en vez de
-    /// pegarse, para que ⌘V no saliera como otra combinación.
+    /// Copiado en vez de pegado para que ⌘V no saliera como otra combinación.
     CopiedModifiersHeld,
-    /// Menú de acciones: la entrada queda en el clipboard.
     InputCopied,
 }
 
-/// Lo que el usuario hace con el resultado.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
-    /// Enter: la acción primaria del comando (`output`).
+    /// La acción primaria del comando (`output`).
     Primary,
-    /// Esc: descartar sin tocar nada.
     Cancel,
-    /// Menú de acciones: pegar aunque `output = "copy"`.
+    /// Pega aunque `output = "copy"`.
     Paste,
-    /// Menú de acciones: copiar el resultado sin restaurar el clipboard anterior.
+    /// Sin restaurar el clipboard anterior.
     CopyResponse,
-    /// Menú de acciones: copiar la entrada.
     CopyInput,
-    /// Menú de acciones: repetir la llamada con la misma entrada.
     Retry,
     /// La vista se reabrió sobre el resultado: el destino pasa a ser la app activa justo
     /// antes de reabrir. La Invocación sigue esperando otra acción.
     Retarget(Destination),
-    /// Chat: un mensaje del usuario; se contesta con todo el historial.
     Send(String),
-    /// Chat: empezar otra conversación, sin historial ni entrada.
     NewChat,
-    /// Chat: el modelo y el esfuerzo de los siguientes turnos (ya validados contra el registro).
+    /// Ya validados contra el registro.
     Configure {
         model: String,
         effort: Option<String>,
     },
 }
 
-/// La vista de resultado, vista desde la Invocación.
 pub trait Ui {
-    /// Hay entrada: mostrar la vista (el destino ya está capturado).
     fn show(&mut self);
     fn delta(&mut self, text: &str);
-    /// El resultado está completo: espera la acción del usuario.
     /// Si es `Primary` con pegado, la ventana ya debe estar oculta al volver.
     fn decide(&mut self) -> Action;
     /// Antes de pegar: oculta la ventana y dice si soltó el teclado. El destino sigue al
@@ -138,13 +113,12 @@ pub trait Ui {
     /// El historial cambió: con el mensaje del usuario al empezar un turno (la respuesta
     /// viene en streaming) y completo al terminarlo.
     fn messages(&mut self, _messages: &[Message]) {}
-    /// Un turno de chat falló: la conversación sigue abierta.
+    /// La conversación sigue abierta.
     fn error(&mut self, _message: &str) {}
-    /// La entrada de la conversación (lo que copia «Copiar entrada»).
     fn input(&mut self, _input: &str) {}
 }
 
-/// Registro de una ejecución del spike. Nunca contiene el texto.
+/// Nunca contiene el texto.
 #[derive(Debug, Default)]
 pub struct Report {
     pub bundle_id: Option<String>,
@@ -152,12 +126,9 @@ pub struct Report {
     pub capture: Duration,
     pub paste: Option<Duration>,
     pub modifiers_released: Option<bool>,
-    /// Desglose de la captura por etapa, en orden.
     pub stages: Vec<(&'static str, Duration)>,
     pub outcome: Outcome,
-    /// Marcadores del prompt (solo en comandos): lo único que se leyó.
     pub markers: Vec<Marker>,
-    /// Duración del stream del LLM (solo en comandos).
     pub llm: Option<Duration>,
     /// La estrategia salió de la caché: no se intentó AX.
     pub cached: bool,
@@ -206,7 +177,7 @@ impl fmt::Display for Report {
 /// Retardo por defecto entre el ⌘V y la restauración del clipboard (rango útil: 200–400 ms).
 pub const RESTORE_DELAY: Duration = Duration::from_millis(300);
 
-/// Respaldo: simula ⌘C y detecta la copia por el `change_token`, no por el contenido.
+/// Detecta la copia por el `change_token`, no por el contenido.
 fn read_by_copy(p: &Ports, report: &mut Report) -> Option<String> {
     let before = p.clipboard.change_token();
     let t = Instant::now();
@@ -229,7 +200,6 @@ fn read_by_copy(p: &Ports, report: &mut Report) -> Option<String> {
     p.clipboard.read_text().filter(|s| !s.is_empty())
 }
 
-/// Lo capturado antes de transformar: el guard del clipboard y los textos de los marcadores.
 struct Captured<'a> {
     destination: Destination,
     restore: RestoreGuard<'a>,
@@ -237,9 +207,7 @@ struct Captured<'a> {
     clipboard: Option<String>,
 }
 
-/// Destino y, de los textos, solo los que piden `wants`: el clipboard y la selección (AX y,
-/// si falla, copia simulada). `None` si no hay destino o está protegido. El guard restaura
-/// el clipboard en cualquier salida posterior si la copia simulada lo pisó.
+/// El guard restaura el clipboard en cualquier salida posterior si la copia simulada lo pisó.
 fn capture<'a>(p: &Ports<'a>, report: &mut Report, wants: &[Marker]) -> Option<Captured<'a>> {
     let start = Instant::now();
     let destination = p.focus.capture();
@@ -269,8 +237,7 @@ fn capture<'a>(p: &Ports<'a>, report: &mut Report, wants: &[Marker]) -> Option<C
     Some(captured)
 }
 
-/// Los textos de `wants` en `captured`: el clipboard y la selección. `before_copy` corre
-/// justo antes de la copia simulada; `false` = no copiar.
+/// `before_copy` corre justo antes de la copia simulada; `false` = no copiar.
 fn read_texts(
     p: &Ports,
     report: &mut Report,
@@ -292,8 +259,7 @@ fn read_texts(
     }
 }
 
-/// La selección por AX y, si falla (o la caché lo indica), por copia simulada: solo
-/// entonces se toma el snapshot del clipboard, que el guard restaura.
+/// El snapshot del clipboard, que el guard restaura, solo se toma si hay copia simulada.
 fn read_selection(
     p: &Ports,
     report: &mut Report,
@@ -325,7 +291,7 @@ fn read_selection(
 }
 
 impl Report {
-    /// Vuelca lo que pasó al pegar; los tiempos, solo si se llegó a medirlos.
+    /// Los tiempos, solo si se llegó a medirlos.
     fn pasted(&mut self, pasting: Pasting) -> Outcome {
         if pasting.modifiers_released.is_some() {
             self.modifiers_released = pasting.modifiers_released;
@@ -335,10 +301,6 @@ impl Report {
     }
 }
 
-/// La Invocación de un comando: captura de lo que piden sus marcadores → `ui.show` → LLM (deltas a `ui`) → `ui.decide`
-/// → acción (primaria o del menú; Retry vuelve a `ui.show`). El clipboard se restaura tras
-/// capturar, así que un resultado pendiente no retiene el del usuario. Con un marcador vacío
-/// no se muestra nada ni se llama al LLM; ante un error, Esc o `cancel` no se pega.
 pub fn invoke(
     p: &Ports,
     command: &Command,
@@ -353,22 +315,16 @@ pub fn invoke(
     }
 }
 
-/// Una Invocación capturada: el atajo de un comando la abre con sus marcadores; el launcher,
-/// sin ninguno, y `read` lee los del comando elegido. `run` sigue como `invoke`. Soltarla sin `run`
-/// restaura el clipboard.
+/// Soltarla sin `run` restaura el clipboard.
 pub struct Launch<'a> {
     ports: &'a Ports<'a>,
     report: Report,
     captured: Captured<'a>,
-    /// Lo capturado de `wants` (sin argumento todavía).
     pub inputs: Inputs,
-    /// Los marcadores ya leídos.
     read: Vec<Marker>,
 }
 
 impl<'a> Launch<'a> {
-    /// Captura el destino y los textos de los marcadores `wants`. `Err` con el registro si
-    /// no hay destino o está protegido.
     pub fn begin(p: &'a Ports<'a>, wants: &[Marker]) -> Result<Launch<'a>, Box<Report>> {
         let mut report = Report::default();
         let Some(mut captured) = capture(p, &mut report, wants) else {
@@ -388,10 +344,8 @@ impl<'a> Launch<'a> {
         })
     }
 
-    /// Lee lo que pide `command` y no se leyó al abrir (el launcher abre sin leer nada):
-    /// primero por AX y, si falla, por copia simulada tras `hide`, que oculta la ventana y
-    /// devuelve el teclado al destino (`false` = no copiar). `Err` si el destino está
-    /// protegido ahora. `pick`: la fuente elegida para los `{selection|clipboard}`.
+    /// `hide` oculta la ventana y devuelve el teclado al destino antes de la copia simulada
+    /// (`false` = no copiar). `pick`: la fuente elegida para los `{selection|clipboard}`.
     pub fn read(
         mut self,
         command: &Command,
@@ -424,8 +378,7 @@ impl<'a> Launch<'a> {
         &self.captured.destination
     }
 
-    /// Fase 0: pega `transform(selección)` sin vista de resultado y restaura el clipboard
-    /// capturado tras `restore_delay`. Sin selección, `Empty(Selection)`.
+    /// Sin vista de resultado: la usa el spike.
     pub fn replace_selection(
         self,
         transform: impl FnOnce(String) -> String,
@@ -455,7 +408,6 @@ impl<'a> Launch<'a> {
         report
     }
 
-    /// Ejecuta `command` sobre lo capturado y los argumentos escritos en el launcher (por nombre).
     pub fn run(
         self,
         command: &Command,
@@ -489,7 +441,6 @@ impl<'a> Launch<'a> {
                 return report;
             }
         };
-        // La entrada: los valores de los marcadores; sin marcadores, el prompt.
         let values: Vec<&str> = (report.markers.iter())
             .filter_map(|m| inputs.get(m))
             .collect();
@@ -508,9 +459,7 @@ impl<'a> Launch<'a> {
         chat.converse(Some(prompt), llm, cancel, ui)
     }
 
-    /// El chat de Quick AI: sin comando, con el historial de la conversación (vacío o
-    /// restaurado) y a la espera de lo que escriba el usuario. `input`: lo que copia «Copiar
-    /// entrada» (el de la Invocación que originó el chat).
+    /// `input`: lo que copia «Copiar entrada», el de la Invocación que originó el chat.
     pub fn chat(
         self,
         session: &Session,
@@ -541,16 +490,13 @@ impl<'a> Launch<'a> {
     }
 }
 
-/// Lo que fija una conversación: el modelo y cómo se trata su respuesta.
 pub struct Session<'a> {
     pub model: &'a str,
     pub effort: Option<&'a str>,
     pub strip_code_fence: bool,
-    /// La acción primaria de Enter sobre la última respuesta.
     pub output: Output,
 }
 
-/// Una conversación viva: el historial de turnos completos y la última entrada.
 struct Conversation<'a, 'p> {
     p: &'a Ports<'p>,
     session: &'a Session<'a>,
@@ -561,7 +507,6 @@ struct Conversation<'a, 'p> {
     destination: Destination,
     restore_delay: Duration,
     history: Vec<Message>,
-    /// Lo que copia `CopyInput`; `None` = nada que copiar.
     input: Option<String>,
     /// Un error del proveedor no la termina: el usuario puede reintentar o seguir escribiendo.
     /// Una Invocación de comando solo se abre tras su primera respuesta.
@@ -590,15 +535,12 @@ impl<'a, 'p> Conversation<'a, 'p> {
         }
     }
 
-    /// La última respuesta, si el historial termina en una.
     fn last_response(&self) -> Option<String> {
         let last = self.history.last()?;
         (last.role == Role::Assistant).then(|| last.content.clone())
     }
 
-    /// Un turno: `prompt` del usuario y la respuesta en streaming. `ui.messages` ve primero el
-    /// historial con el prompt y, ya contestado, el historial completo. `Err`: el desenlace; el
-    /// historial no cambia.
+    /// En `Err`, el historial no cambia.
     fn turn(
         &mut self,
         prompt: &str,
@@ -622,8 +564,7 @@ impl<'a, 'p> Conversation<'a, 'p> {
         Ok(text)
     }
 
-    /// El bucle de la Invocación: `first` es el prompt del comando (sin él, la conversación
-    /// espera al primer mensaje del usuario); después atiende las acciones de `ui.decide`.
+    /// Sin `first`, la conversación espera al primer mensaje del usuario.
     fn converse(
         mut self,
         first: Option<String>,
@@ -637,7 +578,6 @@ impl<'a, 'p> Conversation<'a, 'p> {
         }
         let mut text = self.last_response();
         let mut pending = first;
-        // El prompt del último turno si falló: `Retry` lo repite.
         let mut failed: Option<String> = None;
         loop {
             if let Some(prompt) = pending.take() {
@@ -732,8 +672,7 @@ impl<'a, 'p> Conversation<'a, 'p> {
     }
 }
 
-/// Un stream: `ui.show`, los deltas a `ui` y el post-proceso. `Err` con el desenlace si
-/// falla, llega vacío o se canceló (la cancelación manda aunque el adapter haya terminado).
+/// La cancelación manda aunque el adapter haya terminado.
 fn stream(
     session: &Session,
     request: &ChatRequest,
@@ -765,7 +704,6 @@ fn copy(p: &Ports, text: &str, ok: Outcome) -> Outcome {
     }
 }
 
-/// Trim y, si se pide, quita un bloque de código que envuelva todo el resultado.
 fn post_process(text: &str, strip_code_fence: bool) -> String {
     let text = text.trim();
     let fenced = text
@@ -788,11 +726,9 @@ pub(crate) mod tests {
 
     const TEXT: &str = "public.utf8-plain-text";
     pub(crate) const TRANSIENT: &str = "org.nspasteboard.TransientType";
-    /// pid del destino y de Zapdos en los fakes.
     pub(crate) const DESTINATION: i32 = 42;
     const ZAPDOS: i32 = 99;
 
-    /// Clipboard con texto enriquecido e imagen: lo que el usuario tenía copiado.
     pub(crate) fn original() -> ClipboardSnapshot {
         vec![
             vec![
@@ -811,25 +747,17 @@ pub(crate) mod tests {
         pub(crate) token: RefCell<u64>,
         pub(crate) copies: RefCell<u32>,
         pub(crate) paste_ok: bool,
-        /// Si falla la escritura del resultado (la copia simulada escribe igual).
+        /// La copia simulada escribe igual.
         pub(crate) write_ok: bool,
-        /// Texto que había en el clipboard en cada ⌘V.
         pub(crate) pasted: RefCell<Vec<Option<String>>>,
-        /// pid de la app activa: el destino al empezar, Zapdos mientras se ve la ventana.
         pub(crate) frontmost: RefCell<i32>,
-        /// Si `restore` devuelve el foco al destino.
         pub(crate) focus_returns: bool,
-        /// Lecturas por accesibilidad intentadas.
         pub(crate) ax_reads: RefCell<u32>,
         pub(crate) cache: StrategyCache,
         pub(crate) bundle_id: RefCell<&'static str>,
-        /// Entrada segura del SO activa (campo de contraseña, diálogo de credenciales).
         pub(crate) secure_input: RefCell<bool>,
-        /// Si el usuario suelta los modificadores antes del timeout.
         pub(crate) modifiers_released: bool,
-        /// Lecturas del clipboard (texto o snapshot).
         pub(crate) clipboard_reads: RefCell<u32>,
-        /// Si la ventana de Zapdos suelta el teclado antes de pegar.
         pub(crate) keyboard_yields: bool,
     }
 
@@ -936,7 +864,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// La Fase 0: la selección en mayúsculas, pegada sin vista de resultado.
     fn run(f: &Fakes) -> Report {
         match Launch::begin(&ports(f), &[Marker::Selection]) {
             Ok(launch) => launch.replace_selection(|s| s.to_uppercase(), Duration::ZERO),
@@ -1036,11 +963,9 @@ pub(crate) mod tests {
         }
     }
 
-    /// LLM fake: guarda cada prompt y responde con `reply` en dos deltas.
     struct FakeLlm {
         reply: Result<&'static str, &'static str>,
         prompts: RefCell<Vec<String>>,
-        /// El modelo y el esfuerzo de cada petición.
         models: RefCell<Vec<(String, Option<String>)>>,
         /// El usuario cancela tras el primer delta; el fake no lo respeta y termina igual.
         cancel_mid_stream: bool,
@@ -1078,10 +1003,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// El prompt de los tests: solo la selección.
     const PROMPT: &str = "Corrige: {selection}";
 
-    /// El comando `fix` con `prompt` y líneas TOML adicionales (`strip_code_fence`, `output`…).
     fn command_with(prompt: &str, extra: &str) -> crate::config::Config {
         crate::config::Config::parse(&format!(
             "[[command]]\nid = \"fix\"\ntitle = \"Corregir\"\n{extra}\nprompt = {prompt:?}\n"
@@ -1319,7 +1242,6 @@ pub(crate) mod tests {
             pasted_with(reply, true).as_deref(),
             Some("fn main() {\n    x();\n}")
         );
-        // Sin salto final ni lenguaje.
         assert_eq!(pasted_with("```\nhola```", true).as_deref(), Some("hola"));
         // Sin la opción, el bloque se respeta.
         assert_eq!(
@@ -1331,10 +1253,8 @@ pub(crate) mod tests {
         assert_eq!(pasted_with(inner, true).as_deref(), Some(inner));
     }
 
-    /// La vista de resultado fake: anota lo que ve el usuario y responde con `action`.
     struct FakeUi<'a> {
         fakes: &'a Fakes,
-        /// Las acciones del usuario, en orden; agotadas, Esc.
         actions: Vec<Action>,
         events: Vec<String>,
     }
@@ -1342,7 +1262,6 @@ pub(crate) mod tests {
     impl Ui for FakeUi<'_> {
         fn show(&mut self) {
             self.events.push("show".into());
-            // La ventana de Zapdos toma el foco.
             *self.fakes.frontmost.borrow_mut() = ZAPDOS;
         }
         fn delta(&mut self, text: &str) {
@@ -1517,10 +1436,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// El launcher: abre sin leer nada, el usuario elige el comando con `prompt` y luego
-    /// Enter. Los eventos empiezan por los `hide` que pide la lectura (con las copias
-    /// simuladas hechas hasta ese momento) y siguen con los de la vista. `reads`: lecturas
-    /// (AX, clipboard, ⌘C) al ejecutar, antes de pegar.
+    /// Los eventos empiezan por los `hide` que pide la lectura y siguen con los de la vista.
+    /// `reads`: lecturas (AX, clipboard, ⌘C) al ejecutar, antes de pegar.
     fn pick(f: &Fakes, llm: &FakeLlm, prompt: &str) -> (Report, Vec<String>) {
         pick_reads(f, llm, prompt).0
     }
@@ -1533,7 +1450,6 @@ pub(crate) mod tests {
         pick_source(f, llm, prompt, None)
     }
 
-    /// Como `pick_reads`, con la fuente elegida en el launcher para los `{selection|clipboard}`.
     fn pick_source(
         f: &Fakes,
         llm: &FakeLlm,
@@ -1648,7 +1564,7 @@ pub(crate) mod tests {
         f.copied = Some("secreto".into());
         let p = ports(&f);
         let launch = Launch::begin(&p, &[]).unwrap();
-        *f.secure_input.borrow_mut() = true; // el foco cayó en un campo de contraseña
+        *f.secure_input.borrow_mut() = true;
         let config = command_with(PROMPT, "");
         let read = launch.read(config.command("fix").unwrap(), None, &mut || true);
         assert_eq!(read.err().map(|r| r.outcome), Some(Outcome::Protected));
@@ -1673,7 +1589,6 @@ pub(crate) mod tests {
     fn el_pendiente_reabierto_pega_en_la_app_activa_al_reabrir() {
         let f = Fakes::with_selection(Some("ola"));
         let llm = FakeLlm::replying(Ok("Hola"));
-        // La ventana se ocultó; el usuario pasó a otra app (pid 7) y reabrió el resultado.
         let other = Destination {
             bundle_id: None,
             pid: 7,
@@ -1717,7 +1632,6 @@ pub(crate) mod tests {
         assert_eq!(e.outcome, Outcome::Pasted);
     }
 
-    /// Elige en el launcher el comando de `prompt` con los argumentos `args` y hace `action`.
     fn launch_with_arguments(
         f: &Fakes,
         llm: &FakeLlm,
@@ -1847,7 +1761,6 @@ pub(crate) mod tests {
         assert_eq!(*f.clipboard.borrow(), original());
     }
 
-    /// La vista que, al pedir la acción, deja el foco en un campo de contraseña.
     struct SecureOnDecide<'a>(FakeUi<'a>);
 
     impl Ui for SecureOnDecide<'_> {
@@ -1951,7 +1864,6 @@ pub(crate) mod tests {
         assert_eq!(llm.prompts.borrow().len(), 1, "no se llamó al proveedor");
     }
 
-    /// El Ui de un chat: responde con `actions` y anota los historiales y errores.
     struct ChatUi {
         actions: Vec<Action>,
         histories: Vec<Vec<(Role, String)>>,
@@ -1980,7 +1892,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// Un chat de Quick AI: sin comando, con `history`, y `actions` del usuario.
     fn chat_with(
         f: &Fakes,
         llm: &FakeLlm,

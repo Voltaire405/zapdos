@@ -2,22 +2,16 @@ import { Fragment, useEffect, useRef, type ReactNode } from "react";
 import { Glyph } from "./Glyph";
 import { menuKey, menuPick, menuSearch, type Menu, type Step } from "./keys";
 
-/** Una opción de un menú emergente. */
 export type PopupItem = {
   id: string;
   label: string;
   icon?: string;
-  /** Texto atenuado a la derecha (proveedor, «Actual»). */
   hint?: string;
-  /** Glifos de las teclas del atajo. */
   keys?: string[];
-  /** Los grupos se separan con una línea; `section` además los titula (Fijadas, Notas). */
   group?: number;
   section?: string;
-  /** Segunda línea atenuada. */
   sub?: string;
   danger?: boolean;
-  /** Elegirla pregunta antes: el texto de la pregunta y el de su botón («Eliminar»). */
   confirm?: { text: string; yes: string };
 };
 
@@ -28,17 +22,14 @@ type Props<T extends PopupItem> = {
   items: T[];
   placeholder: string;
   empty?: string;
-  /** Botones de la fila resaltada (fijar, borrar). */
   extra?: (item: T) => ReactNode;
-  /** El estado del menú, de la vista; `null` en `onMenu` = cerrarlo. */
   menu: Menu;
+  /** `null`: cerrarlo. */
   onMenu: (menu: Menu | null) => void;
   onPick: (item: T) => void;
 };
 
-/** El menú emergente: acrílico, opciones con icono y atajo, búsqueda abajo. Lleva sus teclas (↑/↓,
- * Enter, Esc), el filtro y la confirmación con el reducer `menuKey`. La vista le pasa las opciones
- * y `onPick` (que, si no cambia de menú, lo cierra). Escucha en la ventana, en captura: ninguna otra
+/** `onPick` debe cerrarlo si no cambia de menú. Escucha en la ventana, en captura: ninguna otra
  * vista ve esas teclas mientras está abierto. */
 export function Popup<T extends PopupItem>(p: Props<T>) {
   const live = useRef(p);

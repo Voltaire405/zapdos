@@ -1,7 +1,3 @@
-//! Zapdos Notes: la ventana `notes` (siempre al frente, se abre desde el icono de estado, el
-//! launcher o su atajo) y los comandos de su WebView. Las notas viven en `zapdos_core::notes`,
-//! en la carpeta `notes/` junto a `commands.toml`.
-
 use super::{config_path, present};
 use serde::Serialize;
 use std::sync::Mutex;
@@ -36,7 +32,6 @@ fn with_store<T>(
     })
 }
 
-/// La nota que muestra el editor.
 #[derive(Serialize)]
 pub struct Opened {
     id: String,
@@ -54,7 +49,6 @@ impl Opened {
     }
 }
 
-/// La nota `id`; sin `id`, la vigente, la primera de la lista o una nueva.
 #[tauri::command]
 pub async fn notes_open(app: AppHandle, id: Option<String>) -> Result<Opened, String> {
     with_store(&app, |s| {
@@ -69,7 +63,7 @@ pub async fn notes_open(app: AppHandle, id: Option<String>) -> Result<Opened, St
     })
 }
 
-/// «Nueva nota». Si la vigente está vacía, es esa: no se acumulan notas vacías.
+/// Si la vigente está vacía se reutiliza: no se acumulan notas vacías.
 #[tauri::command]
 pub async fn notes_create(app: AppHandle) -> Result<Opened, String> {
     with_store(&app, |s| {
@@ -118,7 +112,7 @@ pub async fn notes_restore(app: AppHandle, id: String) -> Result<Opened, String>
     })
 }
 
-/// Copiar como… y el botón de copiar de un bloque de código: copia normal, sin marca transitoria.
+/// Sin marca transitoria: es una copia del usuario y el historial la guarda.
 #[tauri::command]
 pub fn notes_copy(text: String) -> Result<(), String> {
     MacOs
@@ -127,14 +121,13 @@ pub fn notes_copy(text: String) -> Result<(), String> {
         .ok_or_else(|| "No se pudo copiar".into())
 }
 
-/// ⌘, en Notes: Ajustes en la pestaña de atajos (ahí está el de Notes).
+/// En la pestaña de atajos: ahí está el de Notes.
 #[tauri::command]
 pub fn notes_settings(app: AppHandle) {
     super::settings::open(&app, Some("atajos"));
 }
 
-/// El atajo de Notes, su fila del launcher y el ítem del icono: la muestra con el teclado, o la
-/// oculta si ya lo tiene. Seguro desde cualquier hilo.
+/// Seguro desde cualquier hilo.
 pub fn toggle(app: &AppHandle) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
@@ -156,8 +149,7 @@ pub fn toggle(app: &AppHandle) {
     });
 }
 
-/// Como Ajustes: panel no activante y translúcido, sin barra (se arrastra por su cabecera); además
-/// redimensionable y en todos los Spaces, sobre las apps en pantalla completa.
+/// Sin barra de título: se arrastra por su cabecera.
 fn create(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let window = super::floating_panel(app, WINDOW, "index.html#notes", |b| {
         b.title("Zapdos Notes")
@@ -176,7 +168,7 @@ fn create(app: &AppHandle) -> tauri::Result<WebviewWindow> {
 static PARKED: AtomicBool = AtomicBool::new(false);
 
 /// La ventana main va a mostrarse: Notes se oculta. Si quedara visible, al ocultarse la main
-/// AppKit le daría la ventana clave y el ⌘V simulado se pegaría en la nota (ADR-0001).
+/// AppKit le daría la ventana clave y el ⌘V simulado se pegaría en la nota.
 pub fn park(app: &AppHandle) {
     if super::hide_if_visible(app, WINDOW) {
         PARKED.store(true, Ordering::Relaxed);

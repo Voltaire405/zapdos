@@ -1,7 +1,5 @@
-//! Zapdos: app residente. El atajo de un comando captura el destino, muestra la vista de
-//! resultado con el stream y espera a Enter (acción primaria) o Esc (ADR-0001).
 //! La Invocación vive en `zapdos-core`; aquí solo se conectan Tauri y los puertos de macOS.
-//! El WebView solo recibe eventos `invocation://*`: ni keys ni HTTP.
+//! El WebView nunca recibe keys ni hace HTTP.
 
 mod hotkey;
 
@@ -54,7 +52,6 @@ mod app {
     /// Solo en depuración: ruta de `commands.toml` para las pruebas; en release, siempre
     /// `app_config_dir`.
     const CONFIG_ENV: &str = "ZAPDOS_CONFIG";
-    /// Cada cuánto se relee `commands.toml` (recarga en caliente).
     const CONFIG_POLL: Duration = Duration::from_secs(1);
     /// Eventos para el icono de estado: `config://invalid` (mensaje con la línea) y
     /// `config://reloaded`.
@@ -147,7 +144,7 @@ mod app {
                     into_panel(window.ns_window()?);
                     float_over_fullscreen(window.ns_window()?);
                 }
-                // Clic fuera: se oculta sin cancelar; el resultado queda pendiente (ADR-0001).
+                // Clic fuera: se oculta sin cancelar; el resultado queda pendiente.
                 let blurred = window.clone();
                 window.on_window_event(move |e| {
                     if let WindowEvent::Focused(false) = e {
@@ -271,7 +268,6 @@ mod app {
         app.try_state::<ConfigHandle>()?.current()
     }
 
-    /// Edita `commands.toml` con `ConfigHandle::edit` y, si cambió, aplica la config nueva.
     pub fn edit_config(
         app: &AppHandle,
         edit: impl FnOnce(&str) -> Result<String, String>,
@@ -286,9 +282,6 @@ mod app {
         Ok(written)
     }
 
-    /// Carga `commands.toml` en un hilo propio y lo relee cada `CONFIG_POLL` o al pedirlo:
-    /// un cambio válido sustituye los atajos; uno inválido se avisa y se sigue con la última
-    /// configuración válida.
     fn watch_config(app: &AppHandle) {
         let Some(path) = config_path(app) else {
             return notify(app, "No se encontró la carpeta de configuración");
@@ -330,7 +323,6 @@ mod app {
         }
     }
 
-    /// Una configuración válida recién cargada: icono, atajos y Ajustes.
     pub fn applied(app: &AppHandle, config: &Arc<Config>) {
         status_icon::loaded(app, config);
         rearm_shortcuts(app);
@@ -341,8 +333,6 @@ mod app {
     /// Saliendo: ningún atajo vuelve a registrarse.
     pub static QUITTING: AtomicBool = AtomicBool::new(false);
 
-    /// El único sitio que toca el registro de atajos: los suelta todos y, salvo en pausa,
-    /// grabando o saliendo, registra el launcher y los comandos de la config vigente.
     /// El plugin despacha al hilo principal: no se llama con ningún lock de config tomado.
     pub fn rearm_shortcuts(app: &AppHandle) {
         let _ = app.global_shortcut().unregister_all();
@@ -354,10 +344,8 @@ mod app {
         }
     }
 
-    /// Una pulsación por atajo, para todos los atajos globales.
     static GATE: PressGate = PressGate::new();
 
-    /// Registra `shortcut`: `on_press` corre una vez por pulsación (ver `PressGate`).
     pub fn on_press(
         app: &AppHandle,
         shortcut: Shortcut,
@@ -371,7 +359,7 @@ mod app {
             })
     }
 
-    /// Registra `hotkey` de `owner` (el log dice `atajo <hotkey> → <owner>`, que leen los e2e).
+    /// El log `atajo <hotkey> → <owner>` lo leen los e2e.
     pub fn bind(
         app: &AppHandle,
         hotkey: &str,
@@ -388,8 +376,6 @@ mod app {
         }
     }
 
-    /// Registra el atajo del launcher, el de Notes, el del historial y el de cada comando de `config` (desde
-    /// `rearm_shortcuts`).
     fn register_commands(app: &AppHandle, config: Arc<Config>) {
         GATE.reset();
         launcher::register(app, config.clone());
@@ -410,7 +396,6 @@ mod app {
         recorder::audit(app, &config);
     }
 
-    /// Reabre la vista de resultado si hay una Invocación pendiente o en vuelo; `false` si no.
     /// Captura antes de mostrar: Enter pegará en la app activa en este momento.
     fn reopen(app: &AppHandle) -> bool {
         let in_flight = app.state::<InFlight>();
@@ -487,8 +472,6 @@ mod app {
         true
     }
 
-    /// El atajo de un comando (o un reciente del menú). Con argumentos abre el launcher con
-    /// el comando resaltado, para escribirlos.
     fn start(app: &AppHandle, config: Arc<Config>, index: usize) {
         let command = &config.commands[index];
         let (id, title) = (command.id.get_ref().clone(), command.title.clone());
@@ -519,8 +502,7 @@ mod app {
         }
     }
 
-    /// Conecta con el proveedor del comando y ejecuta la Invocación ya leída en la vista de
-    /// resultado. `Err` (ya en el log): no se pudo conectar y `launch` se suelta.
+    /// `Err` (ya en el log): no se pudo conectar y `launch` se suelta.
     fn run_launch(
         app: &AppHandle,
         window: &WebviewWindow,
@@ -544,7 +526,6 @@ mod app {
         Ok(launch.run(command, arguments, &*llm, &ticket.cancel, delay, &mut ui))
     }
 
-    /// Registra la Invocación terminada y avisa de su desenlace.
     fn report(app: &AppHandle, title: &str, report: &Report) {
         eprintln!("zapdos: {report}");
         match &report.outcome {
@@ -569,7 +550,6 @@ mod app {
         }
     }
 
-    /// Conecta con el proveedor del modelo del comando, con la key del llavero.
     /// Los timeouts son los de Ajustes en este momento. Sin key, un proveedor que falla con
     /// `NO_KEY` sin tocar la red: la vista de resultado muestra el aviso y Enter abre Ajustes.
     fn llm_for(
@@ -599,7 +579,6 @@ mod app {
         }
     }
 
-    /// La vista de chat de la ventana precreada.
     struct WindowUi {
         app: AppHandle,
         window: WebviewWindow,
@@ -673,8 +652,7 @@ mod app {
         }
     }
 
-    /// Quick AI: el chat del launcher (Tab), con su historial vigente o vacío, sobre el destino
-    /// que capturó el launcher. Espera a lo que escriba el usuario.
+    /// Espera a lo que escriba el usuario.
     pub fn run_chat(
         app: &AppHandle,
         window: &WebviewWindow,
@@ -725,10 +703,8 @@ mod app {
         }
     }
 
-    /// Una ventana flotante como la main (Ajustes, Notes), creada oculta: fondo de vidrio
-    /// (`glass`), sin barra (se arrastra por
-    /// su cabecera; Esc o ⌘W solo la ocultan), siempre al frente y convertida en panel antes de
-    /// mostrarse, para recibir el teclado sin activar Zapdos (ticket 17). En el hilo principal.
+    /// Se convierte en panel antes de mostrarse, para recibir el teclado sin activar Zapdos.
+    /// Esc o ⌘W solo la ocultan. En el hilo principal.
     pub fn floating_panel(
         app: &AppHandle,
         label: &str,
@@ -758,7 +734,7 @@ mod app {
         Ok(window)
     }
 
-    /// Oculta la ventana `label` si está visible; `true` si lo estaba.
+    /// `true` si estaba visible.
     pub fn hide_if_visible(app: &AppHandle, label: &str) -> bool {
         let Some(w) = app
             .get_webview_window(label)
@@ -770,9 +746,8 @@ mod app {
         true
     }
 
-    /// Muestra un panel (la ventana main, Ajustes o Notes) como ventana clave sin activar Zapdos:
-    /// sin `app.show()` ni `set_focus()`, que piden activar la app (ADR-0001). La main va algo
-    /// por debajo del tercio superior; Ajustes y Notes, donde las deje macOS.
+    /// Como ventana clave sin activar Zapdos: sin `app.show()` ni `set_focus()`, que piden
+    /// activar la app.
     pub fn present(window: &WebviewWindow) {
         let main = window.label() == "main";
         if main {
@@ -821,15 +796,14 @@ mod app {
         }
     }
 
-    /// Enter: la acción primaria. La ventana se oculta antes de devolver el foco al destino.
+    /// La ventana se oculta antes de devolver el foco al destino.
     #[tauri::command]
     fn primary(app: AppHandle, in_flight: tauri::State<InFlight>) {
         hide(&app);
         in_flight.send(Action::Primary);
     }
 
-    /// Esc: cancela el stream o descarta el resultado sin tocar nada; el chat se conserva. Si
-    /// la vista viene del launcher (o se reabrió), vuelve a él; si no, oculta la ventana.
+    /// Cancela el stream o descarta el resultado sin tocar nada; el chat se conserva.
     #[tauri::command]
     fn cancel(app: AppHandle, in_flight: tauri::State<InFlight>) {
         let back = BACK_TO_LAUNCHER.swap(false, Ordering::Relaxed);
@@ -842,7 +816,6 @@ mod app {
         }
     }
 
-    /// Un mensaje del usuario en el chat. `Err` si ya no hay una Invocación que lo conteste.
     #[tauri::command]
     fn chat_send(in_flight: tauri::State<InFlight>, text: String) -> Result<(), String> {
         match in_flight.send(Action::Send(text)) {
@@ -851,8 +824,6 @@ mod app {
         }
     }
 
-    /// Modelo y esfuerzo de los siguientes turnos del chat: se guardan con el chat (lo retoma
-    /// Tab) y, si hay una Invocación viva, se le avisan.
     #[tauri::command]
     fn chat_configure(
         app: AppHandle,
@@ -865,7 +836,6 @@ mod app {
         Ok(())
     }
 
-    /// Menú de acciones (⌘K). Retry deja la ventana abierta con el nuevo stream.
     #[tauri::command]
     fn menu(app: AppHandle, in_flight: tauri::State<InFlight>, action: &str) -> Result<(), String> {
         let action = match action {
@@ -893,7 +863,7 @@ mod app {
             .show();
     }
 
-    /// Una alerta nativa con un solo botón, desde cualquier hilo.
+    /// Desde cualquier hilo.
     fn show(app: &AppHandle, message: &'static str, info: String) {
         on_main(app, move || {
             zapdos_platform::dialogs::alert(message, &info, &["Aceptar"], None)

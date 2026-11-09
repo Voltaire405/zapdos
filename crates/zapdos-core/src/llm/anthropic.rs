@@ -1,5 +1,3 @@
-//! Adapter `anthropic`: `POST {base_url}/messages` en streaming (Messages API).
-
 use super::{
     ChatRequest, LlmProvider, Timeouts, http_client, parse_event, provider_error, read_sse, send,
 };
@@ -7,20 +5,17 @@ use serde_json::{Value, json};
 use std::io::BufRead;
 use std::sync::atomic::AtomicBool;
 
-/// La API oficial.
 pub const BASE_URL: &str = "https://api.anthropic.com/v1";
 /// Solo en depuración: otra base para los e2e (un servidor local).
 const BASE_URL_ENV: &str = "ZAPDOS_ANTHROPIC_URL";
 
-/// La base de la API: la oficial, salvo el gancho de depuración.
 pub fn base_url() -> String {
     crate::debug_env(BASE_URL_ENV).unwrap_or_else(|| BASE_URL.to_string())
 }
 
-/// Cabecera `anthropic-version`.
 pub const VERSION: &str = "2023-06-01";
 
-/// Proveedor Anthropic. `base_url` incluye `/v1` (p. ej. `https://api.anthropic.com/v1`).
+/// `base_url` incluye `/v1`.
 pub struct Anthropic {
     base_url: String,
     api_key: String,
@@ -51,7 +46,7 @@ impl LlmProvider for Anthropic {
             "stream": true,
             "messages": super::wire_messages(request),
         });
-        // Nunca `temperature`: los modelos del registro la rechazan (ADR-0004).
+        // Nunca `temperature`: los modelos del registro la rechazan.
         if let Some(effort) = request.effort {
             body["output_config"] = json!({"effort": effort});
         }
@@ -67,8 +62,7 @@ impl LlmProvider for Anthropic {
     }
 }
 
-/// Lee eventos SSE de la Messages API hasta `message_stop`. Cada `data:` lleva su `type`,
-/// así que las líneas `event:` se ignoran; los eventos desconocidos (`ping`, …) también.
+/// Cada `data:` lleva su `type`, así que las líneas `event:` sobran.
 pub fn parse_sse(
     reader: impl BufRead,
     cancel: &AtomicBool,
@@ -118,7 +112,6 @@ mod tests {
         assert_eq!(deltas, ["uno"]);
     }
 
-    /// El cuerpo JSON que recibe el servidor para `request`.
     fn body_for(request: &ChatRequest) -> (crate::llm::fake_server::Received, Value) {
         let (base_url, server) = crate::llm::fake_server::serve_once("200 OK", TEXT);
         let llm = Anthropic::new(&base_url, "sk-prueba".into(), Timeouts::default());

@@ -1,14 +1,11 @@
-//! Registro de modelos (ADR-0004): los únicos modelos que Zapdos ofrece y las opciones que
-//! admite cada uno. Viene con cada versión de la app; el usuario no lo amplía.
+//! Viene con cada versión de la app; el usuario no lo amplía.
 
-/// Un modelo del registro.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Model {
     /// Id de la API.
     pub id: &'static str,
-    /// Nombre visible.
     pub name: &'static str,
-    /// Proveedor que lo sirve; también es la cuenta de su key en el llavero.
+    /// También es la cuenta de su key en el llavero.
     pub provider: &'static str,
     /// Esfuerzos de razonamiento que admite (`output_config.effort`).
     pub efforts: &'static [&'static str],
@@ -38,10 +35,8 @@ pub const MODELS: [Model; 3] = [
     },
 ];
 
-/// El modelo predeterminado si `commands.toml` no fija `default_model`.
 pub const DEFAULT_MODEL: &str = "claude-haiku-5-5";
 
-/// El modelo del registro con ese id.
 pub fn find(id: &str) -> Option<&'static Model> {
     MODELS.iter().find(|m| m.id == id)
 }
@@ -55,8 +50,7 @@ const RAYCAST: [(&str, &str); 3] = [
     ("anthropic-claude-haiku-5-5", "claude-haiku-5-5"),
 ];
 
-/// El modelo del registro para un `model` de Raycast, o para un id del registro (un JSON
-/// exportado por Zapdos). `None`: no es un Claude del registro.
+/// También acepta un id del registro: así lo trae un JSON exportado por Zapdos.
 pub fn from_raycast(id: &str) -> Option<&'static Model> {
     let id = RAYCAST
         .iter()
@@ -65,13 +59,11 @@ pub fn from_raycast(id: &str) -> Option<&'static Model> {
     find(id)
 }
 
-/// El `model` de Raycast para un id del registro (el inverso de `from_raycast`).
 pub fn to_raycast(id: &str) -> Option<&'static str> {
     RAYCAST.iter().find(|(_, z)| *z == id).map(|(r, _)| *r)
 }
 
-/// Si un `outputBehavior` de Raycast copia el resultado; el resto pega. El manual solo
-/// documenta `open-in-raycast` y `replace-selection`, que pegan.
+/// El manual de Raycast solo documenta `open-in-raycast` y `replace-selection`, que pegan.
 pub fn raycast_copies(output_behavior: &str) -> bool {
     output_behavior.contains("copy")
 }

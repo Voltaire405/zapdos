@@ -1,17 +1,13 @@
-//! El JSON de AI Commands de Raycast. Importar (ticket 07): de JSON a comandos, plan de
-//! conflictos por nombre y aplicación atómica sobre `commands.toml`. Exportar (ticket 08):
-//! de comandos a JSON, con los campos de Zapdos que Raycast ignora.
+//! El JSON de AI Commands de Raycast.
 
 use super::{Config, Output};
 use crate::models;
 
-/// Un comando leído del JSON, ya traducido a Zapdos.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Imported {
     pub title: String,
     /// Con los marcadores de Raycast intactos.
     pub prompt: String,
-    /// Id del registro; `None` = el modelo predeterminado.
     pub model: Option<&'static str>,
     pub effort: Option<String>,
     pub output: Output,
@@ -19,14 +15,14 @@ pub struct Imported {
     pub warnings: Vec<Warning>,
 }
 
-/// Avisos de un comando importado, que se importa igual.
+/// El comando se importa igual.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Warning {
     /// El `model` de Raycast no es un Claude del registro: pasa al predeterminado.
     DefaultModel(String),
-    /// Un marcador que Zapdos no rellena (`{snippet}`…), tal cual: queda como texto literal.
+    /// Queda como texto literal.
     UnsupportedMarker(String),
-    /// El atajo ya lo usa otro comando (o el launcher): se importa sin atajo.
+    /// Se importa sin atajo.
     HotkeyTaken { hotkey: String, owner: String },
 }
 
@@ -138,7 +134,7 @@ struct Exported<'a> {
     hotkey: Option<&'a str>,
 }
 
-/// El JSON de todos los comandos (`id: None`) o de uno, con el nombre de archivo sugerido.
+/// `id: None` exporta todos. Devuelve el nombre de archivo sugerido y el JSON.
 pub fn export(config: &Config, id: Option<&str>) -> Result<(String, String), String> {
     let (name, commands) = match id {
         None => (
@@ -188,7 +184,6 @@ pub struct Plan {
     summary: Summary,
 }
 
-/// El resumen que ve el usuario al terminar.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Summary {
     /// Comandos nuevos (también los de «Conservar ambos»).
@@ -220,7 +215,6 @@ impl Summary {
         )
     }
 
-    /// El resumen que ve el usuario, con un aviso por línea.
     pub fn text(&self) -> String {
         let mut text = format!(
             "Importados: {}. Reemplazados: {}. Omitidos: {}. Pasados al modelo predeterminado: {}.",

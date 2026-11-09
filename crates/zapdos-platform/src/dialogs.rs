@@ -1,5 +1,4 @@
-//! Diálogos nativos de AppKit: paneles de abrir y guardar archivo y alertas. Solo en el hilo principal;
-//! fuera de él no muestran nada.
+//! Solo en el hilo principal: fuera de él no muestran nada.
 
 use objc2::MainThreadMarker;
 use objc2_app_kit::{
@@ -16,7 +15,6 @@ fn activate(mtm: MainThreadMarker) {
     NSApplication::sharedApplication(mtm).activateIgnoringOtherApps(true);
 }
 
-/// El panel de abrir archivo, limitado a `.json`. `None` si se cancela.
 pub fn choose_json(message: &str) -> Option<PathBuf> {
     let mtm = MainThreadMarker::new()?;
     activate(mtm);
@@ -34,7 +32,6 @@ pub fn choose_json(message: &str) -> Option<PathBuf> {
     Some(panel.URL()?.path()?.to_string().into())
 }
 
-/// El panel de guardar un `.json`, con `name` sugerido. `None` si se cancela.
 pub fn save_json(name: &str) -> Option<PathBuf> {
     let mtm = MainThreadMarker::new()?;
     activate(mtm);

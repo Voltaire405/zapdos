@@ -2,9 +2,8 @@ import { useState, type KeyboardEvent, type Ref } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { accelerator } from "./recorder";
 
-/** Grabador de atajos (Ajustes y editor de comandos): graba al hacer clic (o Espacio con el
- * foco), no al enfocar. Mientras graba, los atajos globales se sueltan para que la
- * combinación llegue aquí. `onHotkey` valida y guarda o rechaza; Esc cancela. */
+/** Graba al hacer clic, no al enfocar. `record` suelta los atajos globales mientras graba, para
+ * que la combinación llegue aquí. */
 export function Recorder({
   label,
   onHotkey,

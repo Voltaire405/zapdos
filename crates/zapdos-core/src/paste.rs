@@ -1,6 +1,4 @@
-//! Pegar en el Destino: lo comparten la Invocación (el resultado) y el Historial del
-//! portapapeles (una entrada). Decide si se pega, se copia o no se toca nada, y qué queda
-//! en el clipboard después.
+//! Lo comparten la Invocación (el resultado) y el Historial del portapapeles (una entrada).
 
 use crate::invocation::{
     FOCUS_POLL, FOCUS_TIMEOUT, MODIFIER_TIMEOUT, Outcome, PROTECTED_APPS, Ports,
@@ -9,11 +7,9 @@ use crate::ports::{ClipboardSnapshot, ClipboardStore, Destination};
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// Lo que se pega y qué queda en el clipboard después.
 pub enum Payload<'a> {
-    /// El resultado de una Invocación: se escribe como transitorio (no entra al historial) y,
-    /// `delay` después del ⌘V, vuelve `restore` (el clipboard del usuario; `None` = el que hay
-    /// justo antes de pegar).
+    /// Transitorio, para que no entre al historial. `restore: None` = el clipboard de justo antes
+    /// de pegar.
     Result {
         text: &'a str,
         restore: Option<ClipboardSnapshot>,
@@ -25,7 +21,6 @@ pub enum Payload<'a> {
     Snapshot(&'a ClipboardSnapshot),
 }
 
-/// Cómo terminó Pegar, con los tiempos que registra la Invocación.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Pasting {
     pub outcome: Outcome,
@@ -34,11 +29,9 @@ pub struct Pasting {
     pub elapsed: Option<Duration>,
 }
 
-/// Pega `payload` en `destination`. `yield_keyboard` oculta la ventana de Zapdos y dice si
-/// soltó el teclado: su panel no activa la app, así que el destino sigue al frente aunque
-/// Zapdos tenga el teclado y `return_focus` no lo detecta. Sobre un destino protegido no toca
-/// el clipboard; si el teclado o el foco no vuelven, o siguen pulsados los modificadores, deja
-/// el payload copiado en vez de pegarlo.
+/// `yield_keyboard` oculta la ventana de Zapdos y dice si soltó el teclado: su panel no activa
+/// la app, así que el destino sigue al frente aunque Zapdos tenga el teclado y `return_focus`
+/// no lo detecta.
 pub fn to_destination(
     p: &Ports,
     destination: &Destination,
@@ -108,7 +101,7 @@ fn outcome(outcome: Outcome) -> Pasting {
     }
 }
 
-/// Deja el payload en el clipboard sin pegarlo; el resultado, sin marca transitoria.
+/// El resultado va sin marca transitoria: se queda copiado.
 fn keep(c: &dyn ClipboardStore, payload: &Payload, ok: Outcome) -> Outcome {
     let written = match payload {
         Payload::Result { text, .. } | Payload::Text(text) => c.copy_text(text),
@@ -121,7 +114,6 @@ fn keep(c: &dyn ClipboardStore, payload: &Payload, ok: Outcome) -> Outcome {
     }
 }
 
-/// Destino protegido: entrada segura activa o un diálogo del sistema al frente.
 pub(crate) fn protected(p: &Ports, destination: &Destination) -> bool {
     p.focus.secure_input()
         || destination
@@ -130,7 +122,6 @@ pub(crate) fn protected(p: &Ports, destination: &Destination) -> bool {
             .is_some_and(|b| PROTECTED_APPS.contains(&b))
 }
 
-/// Devuelve el foco al destino y espera a que sea la app activa (hasta `FOCUS_TIMEOUT`).
 pub fn return_focus(p: &Ports, destination: &Destination) -> bool {
     let start = Instant::now();
     loop {
@@ -145,7 +136,6 @@ pub fn return_focus(p: &Ports, destination: &Destination) -> bool {
     }
 }
 
-/// Restaura el snapshot al salir de ámbito, también ante errores o pánicos.
 /// `snapshot = None` lo desarma: copiar deja el resultado en el clipboard.
 pub(crate) struct RestoreGuard<'a> {
     pub(crate) clipboard: &'a dyn ClipboardStore,
@@ -169,7 +159,6 @@ mod tests {
     use super::*;
     use crate::invocation::tests::{DESTINATION, Fakes, TRANSIENT, original, ports};
 
-    /// Una entrada del historial: texto con su RTF.
     fn entry() -> ClipboardSnapshot {
         vec![vec![
             ("public.utf8-plain-text".into(), b"de antes".to_vec()),

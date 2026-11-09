@@ -19,14 +19,11 @@ const PLACEHOLDERS: Record<PopupKind, string> = {
   effort: "Buscar esfuerzos…",
 };
 
-/** Vista de chat: la conversación con el modelo, y también donde se ve el resultado de un
- * comando (su primer turno). Sigue montada tras el launcher para no perder eventos; `active`
- * dice si las teclas son suyas, `review` (⌘Enter en el launcher) quita la acción primaria y
- * `draft` precarga el campo (Tab con texto en la búsqueda). */
+/** Sigue montada tras el launcher para no perder eventos. `review` (⌘Enter en el launcher) quita
+ * la acción primaria; `draft` precarga el campo (Tab con texto en la búsqueda). */
 export function Chat({ active, review, draft }: { active: boolean; review: boolean; draft: { text: string; n: number } }) {
   const [chat, setChat] = useState<ChatState>(EMPTY);
   const [value, setValue] = useState("");
-  // Menú emergente (⌘K, modelo o esfuerzo): su filtro y la opción resaltada.
   const [popup, setPopup] = useState<(Menu & { kind: PopupKind }) | null>(null);
   const [sendError, setSendError] = useState("");
   const input = useRef<HTMLInputElement>(null);
@@ -35,12 +32,10 @@ export function Chat({ active, review, draft }: { active: boolean; review: boole
   const live = useRef({ chat, value, popup, active, review });
   live.current = { chat, value, popup, active, review };
 
-  /** Abre un menú con la opción vigente resaltada (en ⌘K, la primera). */
   const open = (kind: PopupKind) => {
     const at = options(kind, live.current.chat, "", live.current.review).findIndex((o) => o.current);
     setPopup({ ...MENU, kind, at: Math.max(at, 0) });
   };
-  /** Enter o clic sobre una opción del menú abierto. */
   const select = (kind: PopupKind, o: Option) => {
     if (kind === "actions" && (o.id === "model" || o.id === "effort")) return open(o.id);
     setPopup(null);
@@ -62,20 +57,18 @@ export function Chat({ active, review, draft }: { active: boolean; review: boole
     return () => unlisten.forEach((p) => p.then((f) => f()));
   }, []);
 
-  // Al mostrarse: el chat vigente (o vacío, pasado el tiempo sin actividad).
+  // Rust lo vacía pasado un tiempo sin actividad: se pide al mostrarse.
   useEffect(() => {
     if (!active) return;
     setPopup(null);
     setSendError("");
     invoke<ChatState>("chat_state").then(setChat);
   }, [active]);
-  // El foco vuelve al campo de mensaje al mostrarse y al cerrar un menú.
   useEffect(() => {
     if (active && !popup) input.current?.focus();
   }, [active, popup === null]);
   useEffect(() => setValue(draft.text), [draft]);
 
-  // Al fondo mientras llega la respuesta.
   useEffect(() => {
     list.current?.scrollTo({ top: list.current.scrollHeight });
   }, [chat.messages.length, chat.partial, chat.error]);
@@ -225,7 +218,7 @@ export function Chat({ active, review, draft }: { active: boolean; review: boole
               }
             }}
           />
-          {/* Enviar es un botón dentro del campo; clic = Enter, por el mismo camino del teclado. */}
+          {/* Clic = Enter, por el mismo camino del teclado. */}
           {hint === "Enviar" ? (
             <button
               type="button"
@@ -259,8 +252,7 @@ export function Chat({ active, review, draft }: { active: boolean; review: boole
 
 const measure = document.createElement("canvas").getContext("2d");
 
-/** Una chispa dorada del rayo en el cursor del campo, como al escribir en Zapdos Notes
- * (`.cm-spark`, que respeta «reducir movimiento»). */
+/** Reusa `.cm-spark` de Notes, que ya respeta «reducir movimiento». */
 function spark(input: HTMLInputElement) {
   const box = input.parentElement;
   if (!box || !measure) return;

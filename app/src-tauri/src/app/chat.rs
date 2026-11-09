@@ -1,7 +1,6 @@
-//! Quick AI: la conversación que muestra la vista de chat. Un comando es su primer turno; el
-//! launcher (Tab) la retoma y, sin actividad durante `chat_ttl_min`, se limpia (al abrirla,
-//! sin temporizador). Aquí vive el estado que ve la vista; el historial que se envía al
-//! modelo sale de aquí al retomarla y lo mantiene la Invocación mientras está viva.
+//! Sin actividad durante `chat_ttl_min` se limpia al abrirla, sin temporizador. El historial
+//! que se envía al modelo sale de aquí al retomarla; mientras la Invocación vive, lo mantiene
+//! ella.
 
 use super::{current_config, settings};
 use serde::Serialize;
@@ -12,7 +11,6 @@ use zapdos_core::config::{Command, Output};
 use zapdos_core::llm::{Message, NO_KEY, Role};
 use zapdos_core::models::{self, Model};
 
-/// El título de un chat que no viene de un comando.
 const NEW_CHAT: &str = "Nuevo chat";
 
 #[derive(Default)]
@@ -22,7 +20,7 @@ pub struct Store(Mutex<Chat>);
 struct Chat {
     /// Vacío: un chat nuevo.
     title: String,
-    /// Id del modelo del comando que lo abrió; vacío: el predeterminado.
+    /// Id del modelo; vacío: el predeterminado.
     model: String,
     effort: Option<String>,
     copy: bool,
@@ -32,7 +30,6 @@ struct Chat {
     label: Option<String>,
     input: Option<String>,
     messages: Vec<Message>,
-    /// Lo que lleva el stream en curso.
     partial: String,
     streaming: bool,
     error: Option<Failure>,
@@ -60,7 +57,6 @@ pub struct State {
     model: String,
     model_id: String,
     effort: Option<String>,
-    /// El registro, para los selectores.
     models: Vec<ModelOpt>,
     messages: Vec<Msg>,
     partial: String,
@@ -68,7 +64,6 @@ pub struct State {
     error: Option<Failure>,
     /// La acción primaria sobre la última respuesta es copiar (no pegar).
     copy: bool,
-    /// La app donde pega la acción primaria.
     target: Option<String>,
     /// Hay una entrada que copiar.
     input: bool,
@@ -82,7 +77,6 @@ struct ModelOpt {
     efforts: &'static [&'static str],
 }
 
-/// Lo que necesita retomar el chat con una Invocación nueva.
 pub struct Resume {
     pub model: &'static Model,
     pub effort: Option<String>,
@@ -98,7 +92,6 @@ impl Chat {
             .unwrap_or(&models::MODELS[0])
     }
 
-    /// Sin actividad durante `ttl`: se vacía.
     fn expire(&mut self, ttl: std::time::Duration) {
         if self.last.is_some_and(|t| t.elapsed() > ttl) {
             *self = Chat::default();
@@ -149,13 +142,11 @@ fn with<T>(app: &AppHandle, f: impl FnOnce(&mut Chat) -> T) -> T {
     f(&mut chat)
 }
 
-/// Avisa a la vista del estado actual.
 fn emit(app: &AppHandle) {
     let state = with(app, |c| c.state(app));
     let _ = app.emit_to("main", "chat://state", state);
 }
 
-/// Un comando empieza una conversación nueva: reemplaza a la anterior.
 pub fn start(app: &AppHandle, command: &Command) {
     with(app, |c| {
         *c = Chat {
@@ -171,13 +162,12 @@ pub fn start(app: &AppHandle, command: &Command) {
     emit(app);
 }
 
-/// La app donde pegará la acción primaria: la capturada al abrir la vista o al reabrirla.
 pub fn set_target(app: &AppHandle, name: Option<String>) {
     with(app, |c| c.target = name);
     emit(app);
 }
 
-/// El historial cambió (ver `Ui::messages`): termina en el usuario mientras contesta el modelo.
+/// Si termina en el usuario, el modelo está contestando.
 pub fn set_messages(app: &AppHandle, messages: &[Message]) {
     with(app, |c| {
         c.messages = messages.to_vec();
@@ -206,7 +196,7 @@ pub fn push_delta(app: &AppHandle, delta: &str) {
     with(app, |c| c.partial.push_str(delta));
 }
 
-/// El turno terminó sin respuesta: `Esc` descarta, `Enter` abre Ajustes si falta la key.
+/// Con `no_key`, Enter en la vista abre Ajustes.
 pub fn error(app: &AppHandle, message: &str) {
     let failure = Failure {
         message: message.into(),
@@ -221,8 +211,7 @@ pub fn error(app: &AppHandle, message: &str) {
     emit(app);
 }
 
-/// El usuario elige modelo y esfuerzo para los siguientes turnos. El esfuerzo debe admitirlo
-/// el modelo (ADR-0004); `None` deja el del modelo.
+/// `effort`: `None` deja el del modelo.
 pub fn configure(app: &AppHandle, model: &str, effort: Option<&str>) -> Result<(), String> {
     let found = models::find(model).ok_or_else(|| format!("modelo desconocido: {model}"))?;
     if effort.is_some_and(|e| !found.efforts.contains(&e)) {
@@ -236,7 +225,6 @@ pub fn configure(app: &AppHandle, model: &str, effort: Option<&str>) -> Result<(
     Ok(())
 }
 
-/// La vista se abre: el chat vigente o, pasado el tiempo sin actividad, uno vacío.
 #[tauri::command]
 pub fn chat_state(app: AppHandle) -> State {
     let ttl = settings::get(&app).chat_ttl();
@@ -246,8 +234,6 @@ pub fn chat_state(app: AppHandle) -> State {
     })
 }
 
-/// Retoma el chat con una Invocación nueva (Tab en el launcher): su historial, sin un turno
-/// del usuario sin contestar.
 pub fn resume(app: &AppHandle) -> Resume {
     let ttl = settings::get(app).chat_ttl();
     with(app, |c| {

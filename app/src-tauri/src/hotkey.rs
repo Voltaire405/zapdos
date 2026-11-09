@@ -1,5 +1,3 @@
-//! Reglas del grabador de atajos, sin Tauri: qué combinación se acepta y por qué no.
-
 use std::sync::Mutex;
 use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut, ShortcutState};
 
@@ -14,7 +12,6 @@ impl PressGate {
         PressGate(Mutex::new(Vec::new()))
     }
 
-    /// `true` si es un `Pressed` que hay que atender.
     pub fn pass(&self, id: u32, state: ShortcutState) -> bool {
         let mut down = self.0.lock().unwrap_or_else(|e| e.into_inner());
         match state {
@@ -35,7 +32,6 @@ impl PressGate {
     }
 }
 
-/// Lo que el grabador hace con una combinación.
 #[derive(Debug)]
 pub enum Verdict {
     Valid(Shortcut),
@@ -71,8 +67,8 @@ const RESERVED: [&str; 18] = [
     "Cmd+Z",
 ];
 
-/// Valida `hotkey` contra las reglas, los atajos de Zapdos (`others`: dueño y atajo, sin el
-/// que se está editando) y los del sistema (`system_hotkeys`).
+/// `others`: dueño y atajo de los de Zapdos, sin el que se está editando; `system`: los de
+/// `system_hotkeys`.
 pub fn check(hotkey: &str, others: &[(String, String)], system: &[(Shortcut, &str)]) -> Verdict {
     let reject = |reason: String| Verdict::Rejected {
         reason,

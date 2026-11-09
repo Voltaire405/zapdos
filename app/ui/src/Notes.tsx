@@ -34,7 +34,7 @@ import {
 type Opened = { id: string; text: string; pinned: boolean };
 type Note = { id: string; pinned: boolean };
 type PopupKind = "actions" | "browse" | "trash" | "copy" | "language";
-/** El menú abierto; el de lenguaje trae la etiqueta que reemplaza (`range`) y el código del bloque. */
+/** Solo el de lenguaje: `range`, la etiqueta que reemplaza; `code`, el del bloque. */
 type Menu = KeysMenu & { kind: PopupKind; range?: [number, number]; code?: string };
 
 const PLACEHOLDERS: Record<PopupKind, string> = {
@@ -68,10 +68,9 @@ const store = (key: string, value: number) => {
   }
 };
 
-/** Zapdos Notes: una nota markdown a la vez en una ventana siempre al frente. Se guarda sola. */
 export function Notes() {
   const [note, setNote] = useState<Note | null>(null);
-  // El documento de CodeMirror (inmutable): título y contador sin copiarlo a un string.
+  // `Text` y no string: título y contador sin copiar el documento.
   const [doc, setDoc] = useState<Text>(Text.empty);
   const [list, setList] = useState<NoteSummary[]>([]);
   const [trash, setTrash] = useState<NoteSummary[]>([]);
@@ -95,8 +94,7 @@ export function Notes() {
   const fail = (e: unknown) => setError(String(e));
   const refresh = () => invoke<NoteSummary[]>("notes_list").then(setList, fail);
 
-  /** Guarda ya lo pendiente (antes de cambiar de nota u ocultar la ventana): el texto es el del
-   * editor, que siempre muestra la nota pendiente. */
+  /** El texto sale del editor, que siempre muestra la nota pendiente. */
   const flush = async () => {
     const p = pending.current;
     if (!p || !view.current) return;
@@ -107,7 +105,7 @@ export function Notes() {
     await invoke("notes_save", { id: p.id, text }).catch(fail);
   };
 
-  /** Muestra una nota: estado nuevo de CodeMirror (su deshacer es de esa nota). */
+  /** Estado nuevo de CodeMirror: el deshacer es de cada nota. */
   const show = (o: Opened, remember = true) => {
     const v = view.current;
     if (!v) return;
@@ -156,7 +154,6 @@ export function Notes() {
     getCurrentWindow().close(); // Rust solo la oculta
   };
 
-  /** Abre (o cierra, si ya está abierto) un menú; explorar y borradas traen antes su lista. */
   const toggle = async (kind: PopupKind) => {
     if (latest.current.menu?.kind === kind) return setMenu(null);
     if (kind === "browse") await flush().then(refresh);
@@ -169,7 +166,6 @@ export function Notes() {
     if (id === note?.id) setNote({ id, pinned });
   };
 
-  /** Una acción del ⌘K (y de su atajo). */
   const run = async (id: string) => {
     const v = view.current;
     setMenu(null);
@@ -220,7 +216,7 @@ export function Notes() {
     }
   };
 
-  /** Borra `id`; si es la abierta, abre la anterior del historial (o la que elija Rust). */
+  /** Si era la abierta y no queda historial, Rust elige cuál abrir. */
   const remove = async (id: string) => {
     if (id === note?.id) await flush();
     await invoke("notes_delete", { id }).catch(fail);
@@ -232,7 +228,6 @@ export function Notes() {
     refresh();
   };
 
-  /** Enter o clic en una opción del menú abierto. */
   const pick = async (m: Menu, o: Option) => {
     setMenu(null);
     const v = view.current;
@@ -287,7 +282,6 @@ export function Notes() {
   const latest = useRef({ note, menu, effects, items, run, pick, close, toggle, onChange, flush, open });
   latest.current = { note, menu, effects, items, run, pick, close, toggle, onChange, flush, open };
 
-  // El editor se crea una vez; cada nota le da un estado nuevo.
   useEffect(() => {
     view.current = new EditorView({ parent: host.current!, state: EditorState.create({ extensions: ext }) });
     open();
@@ -352,7 +346,7 @@ export function Notes() {
   }, []);
 
   const count = doc.length;
-  // Botón de la cabecera o de una fila de explorar (sin elegir la fila: no propaga).
+  // `stopPropagation`: en una fila de explorar, pulsarlo no elige la fila.
   const tool = (title: string, label: string, onPress: () => unknown, content: ReactNode) => (
     <button type="button" title={title} aria-label={label} onMouseDown={(e) => (e.preventDefault(), e.stopPropagation(), onPress())}>
       {content}

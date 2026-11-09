@@ -66,8 +66,7 @@ test("--fg sobre la fila seleccionada cumple AA", () => {
   assert.ok(c >= 4.5, `${c.toFixed(2)}:1`);
 });
 
-// Botones de Ajustes: texto --fg sobre cada fondo acrílico, apilado sobre la tarjeta y el panel
-// (peor caso: escritorio blanco).
+// Botones de Ajustes: sobre la tarjeta y el panel (peor caso: escritorio blanco).
 const card = over(parse(token("card")), panel);
 for (const bg of ["btn", "btn-hover", "btn-primary", "btn-primary-hover", "btn-danger", "btn-danger-hover"]) {
   test(`--fg sobre --${bg} cumple AA`, () => {
@@ -89,8 +88,7 @@ test("--fg sobre la opción resaltada del acrílico cumple AA", () => {
   assert.ok(c >= 4.5, `${c.toFixed(2)}:1`);
 });
 
-// Píldora de resultado del pie (Toast): título (--fg) y detalle (--toast-detail) sobre el acrílico con el
-// tinte de cada desenlace; el punto es decorativo y pide 3:1 sobre el acrílico.
+// Toast: el punto es decorativo y pide 3:1, no AA.
 for (const tint of ["toast-ok", "toast-fail"]) {
   for (const fg of ["fg", "toast-detail"]) {
     test(`--${fg} sobre --${tint} de la píldora de resultado cumple AA`, () => {
@@ -106,14 +104,13 @@ for (const dot of ["ok", "fail"]) {
   });
 }
 
-// Botones redondos del chat: --fg sobre la parte más clara del relieve, ya con hover.
+// Botones del chat: la parte más clara del relieve, ya con hover, es el peor caso.
 test("--fg sobre los botones en relieve del chat cumple AA", () => {
   const c = contrast(parse(token("fg")), over(parse(token("relief-shine")), panel));
   assert.ok(c >= 4.5, `${c.toFixed(2)}:1`);
 });
 
-// Campo del chat: cada parada del degradado synthwave sobre su cara en relieve, su base oscura y el panel (peor caso: escritorio
-// blanco). Sin --chip debajo: con él, --muted ya baja de AA.
+// Peor caso: escritorio blanco. Sin --chip debajo: con él, --muted ya baja de AA.
 for (const stop of ["synth-pink", "synth-violet", "synth-cyan"]) {
   for (const fg of ["fg", "muted"]) {
     test(`--${fg} sobre --${stop} del campo del chat cumple AA`, () => {
@@ -137,8 +134,7 @@ test("el contraste se mide de verdad: blanco sobre blanco no pasa", () => {
   assert.ok(contrast(white, white) < 1.01);
 });
 
-// Zapdos Notes: enlaces y sintaxis sobre el fondo del bloque de código (peor caso: escritorio
-// blanco); el texto normal de las notas ya es --fg sobre el panel.
+// Peor caso: escritorio blanco. El texto normal de las notas ya se mide como --fg sobre el panel.
 const code = over(parse(token("code-bg")), panel);
 for (const fg of ["link", "syn-keyword", "syn-string", "syn-number", "syn-comment", "syn-type", "syn-function", "syn-property", "muted"]) {
   test(`--${fg} sobre un bloque de código de Notes cumple AA`, () => {

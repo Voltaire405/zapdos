@@ -1,8 +1,5 @@
-//! Historial del portapapeles: cada copia del usuario es una entrada con la copia entera (todos
-//! sus tipos, para pegarla igual que se copió) en `<id>.bin`, la imagen en `<id>.png` (la vista,
-//! Quick Look y Finder la leen de ahí) y lo que no es copia en `history.json`. Las entradas
-//! caducan a los `KEEP_DAYS` y no pasan de `MAX_ENTRIES`, salvo las fijadas. Una copia igual a
-//! una anterior (mismo texto, misma imagen o mismos archivos) sube esa entrada en vez de repetirla.
+//! `<id>.bin` guarda la copia con todos sus tipos, para pegarla igual que se copió. La imagen va
+//! además en `<id>.png`: la vista, Quick Look y Finder la leen de ahí.
 
 use crate::ports::ClipboardSnapshot;
 use serde::{Deserialize, Serialize};
@@ -12,10 +9,9 @@ use std::path::PathBuf;
 
 pub const KEEP_DAYS: u64 = 7;
 pub const MAX_ENTRIES: usize = 500;
-/// Una copia más grande no se guarda (una imagen enorme no llena el disco).
+/// Que una imagen enorme no llene el disco.
 pub const MAX_BYTES: usize = 20 * 1024 * 1024;
-/// Del texto se guarda en el índice solo el principio: la vista previa y la búsqueda. La copia
-/// entera sigue en `<id>.bin`.
+/// La vista previa y la búsqueda; la copia entera sigue en `<id>.bin`.
 // ponytail: la búsqueda no ve más allá de este prefijo; leer los `.bin` si hiciera falta.
 const PREVIEW_CHARS: usize = 2000;
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
@@ -45,25 +41,21 @@ pub enum Kind {
     File,
 }
 
-/// Lo que se ve de una copia.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Content {
     Text(String),
     /// PNG (convertido si la copia era TIFF), ancho y alto en píxeles.
     Image(Vec<u8>, u32, u32),
-    /// Rutas de los archivos copiados.
     Files(Vec<String>),
 }
 
-/// Una entrada tal como la ve la vista. Un campo nuevo no invalida un índice ya guardado.
+/// La lee la vista. Un campo nuevo no invalida un índice ya guardado.
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Entry {
     pub id: String,
     pub kind: Kind,
-    /// Primera línea del texto, «Imagen (an×al)» o la ruta del archivo.
     pub title: String,
-    /// El principio del texto o las rutas, una por línea; `None` en una imagen.
     pub text: Option<String>,
     pub chars: usize,
     pub words: usize,
@@ -82,7 +74,6 @@ pub struct Entry {
     key: u64,
 }
 
-/// La copia debe saltarse: lo pide la app que copió o no trae nada.
 pub fn skip(snapshot: &ClipboardSnapshot) -> bool {
     snapshot.is_empty()
         || (snapshot.iter().flatten()).any(|(t, _)| SKIP_TYPES.contains(&t.as_str()))
@@ -123,14 +114,12 @@ pub fn content(
     }
 }
 
-/// El texto sin formato de la copia (en una de archivos, sus nombres), para «Pegar como texto
-/// plano».
+/// En una copia de archivos son sus nombres.
 pub fn plain_text(snapshot: &ClipboardSnapshot) -> Option<String> {
     let text = data(snapshot.first()?, TEXT)?;
     Some(String::from_utf8_lossy(text).into_owned())
 }
 
-/// Un texto que es solo un enlace o solo un correo.
 fn kind_of(text: &str) -> Kind {
     let t = text.trim();
     if t.contains(char::is_whitespace) {
@@ -203,7 +192,7 @@ pub fn decode(mut bytes: &[u8]) -> Option<ClipboardSnapshot> {
     b.is_empty().then_some(out)
 }
 
-/// Un id llega del WebView: solo dígitos, para que nunca salga de la carpeta.
+/// El id llega del WebView: que nunca salga de la carpeta.
 fn valid(id: &str) -> io::Result<&str> {
     let ok = !id.is_empty() && id.chars().all(|c| c.is_ascii_digit());
     ok.then_some(id)
@@ -219,8 +208,7 @@ impl Store {
         Store { dir: dir.into() }
     }
 
-    /// Un índice ilegible se copia a `history.json.corrupto` y equivale a un historial vacío; sus
-    /// copias se quedan en la carpeta (nada borra un archivo sin su entrada).
+    /// Ilegible, sus copias se quedan en la carpeta: nada borra un archivo sin su entrada.
     fn index(&self) -> Vec<Entry> {
         let path = self.dir.join(INDEX);
         let json = std::fs::read(&path).unwrap_or_default();
@@ -233,7 +221,6 @@ impl Store {
         })
     }
 
-    /// Borra las copias de `id` (las de una entrada que se quita).
     fn remove_files(&self, id: &str) {
         for ext in ["bin", "png"] {
             if let Ok(path) = self.file(id, ext) {
@@ -254,7 +241,7 @@ impl Store {
         Ok(self.dir.join(format!("{}.{ext}", valid(id)?)))
     }
 
-    /// Guarda una copia, o sube la entrada igual que ya había. `None` si es demasiado grande.
+    /// Una copia igual a una anterior sube esa entrada. `None`: demasiado grande.
     pub fn add(
         &self,
         snapshot: &ClipboardSnapshot,
@@ -348,7 +335,6 @@ impl Store {
         Ok(Some(entry))
     }
 
-    /// Quita las entradas no fijadas que caducaron o sobran (las más antiguas), con sus copias.
     // ponytail: una copia escrita sin llegar al índice (corte a mitad, índice corrupto) se queda
     // en la carpeta; barrer los huérfanos si algún día ocupan.
     fn prune(&self, mut entries: Vec<Entry>, now: u64) -> io::Result<()> {
@@ -374,7 +360,6 @@ impl Store {
         self.prune(self.index(), now)
     }
 
-    /// Las entradas, de la última copia a la más antigua.
     pub fn list(&self) -> Vec<Entry> {
         let mut entries = self.index();
         entries.sort_by_key(|e| std::cmp::Reverse(e.last));
@@ -388,13 +373,11 @@ impl Store {
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "la entrada ya no existe"))
     }
 
-    /// La copia entera de `id`, para volver a ponerla en el portapapeles.
     pub fn snapshot(&self, id: &str) -> io::Result<ClipboardSnapshot> {
         let bytes = std::fs::read(self.file(id, "bin")?)?;
         decode(&bytes).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "copia ilegible"))
     }
 
-    /// El PNG de una imagen.
     pub fn image(&self, id: &str) -> io::Result<PathBuf> {
         self.file(id, "png")
     }

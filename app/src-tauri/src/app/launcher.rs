@@ -1,7 +1,3 @@
-//! Launcher (tickets 10 y 02): su atajo solo consulta el destino y muestra la búsqueda; el
-//! comando elegido lee lo que piden sus marcadores y sigue en la misma ventana como vista
-//! de resultado.
-
 use super::shortcut::{self, Shortcut};
 use super::{
     config_path, current_config, hide, notify, present, report, run_launch, spawn_invocation,
@@ -20,27 +16,20 @@ use zapdos_core::invocation::{Launch, Outcome};
 use zapdos_core::launcher::{Choice, Fixed, Recents, Row, RowKind, rows};
 use zapdos_platform::macos::ports;
 
-/// La fila fija «Ajustes»: Enter la abre como ⌘,.
 const SETTINGS_ROW: &str = "zapdos:ajustes";
 const SETTINGS_TITLE: &str = "Ajustes";
-/// La fila fija «Zapdos Notes»: abre la ventana de notas.
 const NOTES_ROW: &str = "zapdos:notas";
 const NOTES_TITLE: &str = "Zapdos Notes";
-/// La fila fija «Historial del portapapeles»: la vista del historial, dentro del launcher.
 pub const CLIPBOARD_ROW: &str = "zapdos:portapapeles";
 const CLIPBOARD_TITLE: &str = "Historial del portapapeles";
-/// La fila fija «Crear comando»: abre el editor vacío.
 const CREATE_ROW: &str = "zapdos:crear";
 const CREATE_TITLE: &str = "Crear comando";
-/// La fila fija «Importar comandos»: el panel de abrir archivo (`app::import`).
 const IMPORT_ROW: &str = "zapdos:importar";
 const IMPORT_TITLE: &str = "Importar comandos";
-/// La fila fija «Exportar comandos»: el panel de guardar (`app::export`).
 const EXPORT_ROW: &str = "zapdos:exportar";
 const EXPORT_TITLE: &str = "Exportar comandos";
 
-/// El launcher abierto: lo que necesita la búsqueda y el canal por el que llega la elección
-/// (`None` = cerrar sin ejecutar).
+/// La elección `None` cierra sin ejecutar.
 #[derive(Default)]
 pub struct Picking(Mutex<Option<Picker>>);
 
@@ -52,10 +41,9 @@ struct Picker {
     choice: mpsc::Sender<Option<Choice>>,
 }
 
-/// Lo que recibe la vista al abrirse: las filas y, si lo abrió el atajo de un comando con
-/// argumentos, ese comando resaltado con el foco en su primer campo. `clipboard`: lo abrió el
-/// atajo del historial, que se muestra directamente. `target`: el nombre del destino («Pegar en
-/// Notas»).
+/// `highlight`: si lo abrió el atajo de un comando con argumentos, ese comando, con el foco en
+/// su primer campo. `clipboard`: lo abrió el atajo del historial, que se muestra directamente.
+/// `target`: el nombre del destino («Pegar en Notas»).
 #[derive(Clone, Serialize)]
 struct Opened {
     rows: Vec<Row>,
@@ -82,7 +70,6 @@ pub fn notice(ok: bool, title: String, detail: Option<String>) {
     *NOTICE.lock().unwrap() = Some(Notice { ok, title, detail });
 }
 
-/// Registra el atajo de `[launcher]` (`hotkey_macos` manda sobre `hotkey`).
 pub fn register(app: &AppHandle, config: Arc<Config>) {
     let hotkey = config.launcher.effective_hotkey().to_string();
     super::bind(app, &hotkey, "launcher", move |app| {
@@ -90,7 +77,6 @@ pub fn register(app: &AppHandle, config: Arc<Config>) {
     });
 }
 
-/// El atajo del launcher (y «Abrir launcher» del icono): lo decide `shortcut::decide`.
 pub fn toggle(app: &AppHandle, config: Arc<Config>, pressed: Instant) {
     shortcut::press(app, Shortcut::Launcher, Some(config), pressed);
 }
@@ -99,7 +85,6 @@ pub fn toggle(app: &AppHandle, config: Arc<Config>, pressed: Instant) {
 /// Invocación, que también es la que reabre el launcher al guardar o volver).
 pub static EDITING: AtomicBool = AtomicBool::new(false);
 
-/// Abre el launcher (Esc sobre un resultado pendiente reabierto).
 pub fn open(app: &AppHandle) {
     if let Some(config) = current_config(app) {
         start(app, config, Instant::now(), None);
@@ -256,14 +241,13 @@ pub(crate) fn yield_keyboard(window: &tauri::WebviewWindow) -> bool {
     true
 }
 
-/// `recents.json` junto a `commands.toml` (en macOS, la misma carpeta que los datos).
 fn recents_path(app: &AppHandle) -> Option<PathBuf> {
     Some(config_path(app)?.with_file_name("recents.json"))
 }
 
 impl Picker {
-    /// Las filas de `query`: las arma `zapdos_core::launcher::rows`; aquí solo se le dan las
-    /// filas fijas (sus ids viven en esta app, y sus atajos en la configuración).
+    /// Las filas fijas se definen aquí: sus ids viven en esta app y sus atajos en la
+    /// configuración.
     fn rows(&self, query: &str) -> Vec<Row> {
         let fixed = |id, title, hotkey: Option<String>, kind| Fixed {
             id,
@@ -315,7 +299,6 @@ pub fn leave_launcher(state: tauri::State<Picking>) {
     }
 }
 
-/// Vuelta del editor sin guardar: el launcher con la configuración vigente.
 #[tauri::command]
 pub fn open_launcher(app: AppHandle) {
     open(&app);
@@ -331,7 +314,6 @@ pub fn search(state: tauri::State<Picking>, query: String) -> Vec<Row> {
         .map_or_else(Vec::new, |p| p.rows(&query))
 }
 
-/// Enter (o ⌘Enter: la vista no ofrece la acción primaria) sobre una fila: lo elegido, tipado.
 #[tauri::command]
 pub fn launch(state: tauri::State<Picking>, choice: Choice) {
     if let Some(p) = state.0.lock().unwrap().take() {
@@ -339,9 +321,7 @@ pub fn launch(state: tauri::State<Picking>, choice: Choice) {
     }
 }
 
-/// ⌘K → Eliminar, ya confirmado: borra el comando del toml (su atajo se suelta al rearmar) y
-/// devuelve las filas de `query` sin él; el launcher sigue abierto. `async`: rearmar los
-/// atajos necesita el hilo principal libre.
+/// Ya confirmado en la vista. `async`: rearmar los atajos necesita el hilo principal libre.
 #[tauri::command]
 pub async fn delete_command(app: AppHandle, id: String, query: String) -> Result<Vec<Row>, String> {
     let written = super::edit_config(&app, |src| zapdos_core::config::delete_command(src, &id));
@@ -361,8 +341,6 @@ pub async fn delete_command(app: AppHandle, id: String, query: String) -> Result
     }))
 }
 
-/// ⌘K → Descartar borrador: quita el Borrador `key` del disco y devuelve las filas de `query`
-/// sin él; el launcher sigue abierto.
 #[tauri::command]
 pub fn discard_draft(app: AppHandle, key: drafts::Key, query: String) -> Result<Vec<Row>, String> {
     super::editor::try_drafts(&app, "descartar", |s| s.discard(&key))?;
@@ -372,8 +350,6 @@ pub fn discard_draft(app: AppHandle, key: drafts::Key, query: String) -> Result<
     }))
 }
 
-/// Tras cambiar lo que muestra el launcher abierto (`change` actualiza su `Picker`): las filas
-/// de `query`; vacías si ya no hay launcher abierto.
 fn refreshed(app: &AppHandle, query: &str, change: impl FnOnce(&mut Picker)) -> Vec<Row> {
     let state = app.state::<Picking>();
     let mut picking = state.0.lock().unwrap();
@@ -386,7 +362,7 @@ fn refreshed(app: &AppHandle, query: &str, change: impl FnOnce(&mut Picker)) -> 
     rows
 }
 
-/// Solo en depuración (e2e): las filas que muestra el launcher, al abrirse y al eliminar.
+/// Solo en depuración (lo leen los e2e).
 fn log_rows(rows: &[Row]) {
     if cfg!(debug_assertions) {
         let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
@@ -394,7 +370,6 @@ fn log_rows(rows: &[Row]) {
     }
 }
 
-/// Esc con la búsqueda vacía o el atajo con la ventana visible.
 #[tauri::command]
 pub fn close_launcher(app: AppHandle, state: tauri::State<Picking>) {
     if let Some(p) = state.0.lock().unwrap().take() {

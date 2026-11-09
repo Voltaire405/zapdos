@@ -1,4 +1,3 @@
-// ⌃⌘↑/↓ de Notes sin vista: `pnpm test` (node --test).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EditorState } from "@codemirror/state";

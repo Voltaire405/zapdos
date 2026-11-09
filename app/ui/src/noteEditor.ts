@@ -1,6 +1,4 @@
-// Las extensiones de CodeMirror del editor de Zapdos Notes: markdown con estilo en vivo, bloques de
-// código con su lenguaje y copiar, casillas de tareas clicables y el efecto al escribir. Los
-// colores son clases (`tok-*`, `cm-h*`) que pinta `style.css` con sus tokens.
+// Los colores son clases (`tok-*`, `cm-h*`) que pinta `style.css` con sus tokens.
 
 import { EditorState, RangeSetBuilder, type Extension, type Text } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, drawSelection, keymap, placeholder, type DecorationSet, type ViewUpdate } from "@codemirror/view";
@@ -14,11 +12,10 @@ import { tags as t } from "@lezer/highlight";
 
 export { languages };
 
-/** Lo que el editor pide a la vista de Notes. */
 export type Hooks = {
-  /** El documento cambió (sin convertirlo a texto: eso, al guardar). */
+  /** Sin convertirlo a texto: eso, al guardar. */
   onChange: (doc: Text) => void;
-  /** Clic en el lenguaje de un bloque: `from`–`to` es su info string (vacía si no tiene). */
+  /** `from`–`to`: el lenguaje en la info string (vacío si no tiene). */
   onLanguage: (from: number, to: number, code: string) => void;
   onCopy: (code: string) => void;
 };
@@ -36,7 +33,6 @@ const style = HighlightStyle.define([
   { tag: t.quote, class: "cm-quote" },
   // Las marcas de markdown (#, **, ```, >) se ven pero atenuadas.
   { tag: [t.processingInstruction, t.contentSeparator], class: "tok-mark" },
-  // Código de los bloques.
   { tag: [t.keyword, t.operatorKeyword, t.modifier, t.controlKeyword, t.definitionKeyword], class: "tok-keyword" },
   { tag: [t.string, t.special(t.string), t.regexp, t.character], class: "tok-string" },
   { tag: [t.number, t.bool, t.null, t.atom], class: "tok-number" },
@@ -95,7 +91,6 @@ class TaskBox extends WidgetType {
   }
 }
 
-/** Fondo de los bloques de código, su cabecera (lenguaje y copiar) y las casillas `[ ]`/`[x]`. */
 function decorations(view: EditorView): DecorationSet {
   const marks: { from: number; deco: Decoration }[] = [];
   const doc = view.state.doc;
@@ -182,8 +177,7 @@ function blocks(hooks: Hooks, effects: () => boolean) {
   );
 }
 
-/** Las chispas doradas del rayo en `pos`: una al escribir, una ráfaga al marcar una tarea. Mide
- * dentro del ciclo de CodeMirror, sin forzar un reflow aparte. */
+/** Mide dentro del ciclo de CodeMirror, sin forzar un reflow aparte. */
 function spark(view: EditorView, pos: number, burst = false) {
   view.requestMeasure({
     read: (v) => ({ at: v.coordsAtPos(pos), box: v.scrollDOM.getBoundingClientRect() }),
@@ -218,7 +212,6 @@ function typing(enabled: () => boolean) {
   });
 }
 
-/** ⌃⌘↑/↓: el ítem de lista entero (con sus subítems); fuera de una lista, la línea. */
 export function moveItem(dir: -1 | 1) {
   return (view: EditorView) => {
     const spec = moveListItem(view.state, dir);
@@ -228,7 +221,6 @@ export function moveItem(dir: -1 | 1) {
   };
 }
 
-/** Textos del panel de búsqueda (⌘F) en español. */
 const PHRASES = {
   Find: "Buscar",
   Replace: "Reemplazar",

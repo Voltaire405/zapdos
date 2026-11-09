@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# E2E del icono de estado (ticket 12), sin teclado ni red: compila Zapdos.app en debug, la
+# E2E del icono de estado, sin red: compila Zapdos.app en debug, la
 # lanza con un commands.toml de prueba y pulsa ítems del menú con `zapdos --icono=<id>` (solo
 # en depuración; la segunda instancia lo reenvía a la primera). Cada cambio del icono deja en
 # el log una línea `icono estado=… visible=… tooltip=«…» menu=…` que es lo que se comprueba.
+# Unas pocas pruebas pulsan teclas por System Events (Accesibilidad para la terminal).
 #
-# Ajustes (tickets 13 y 04): `zapdos --settings=<orden>` guarda keys FALSAS (account e2e-fake
+# Ajustes: `zapdos --settings=<orden>` guarda keys FALSAS (account e2e-fake
 # por ZAPDOS_KEY_ACCOUNT, se borra al salir) que se comprueban contra un servidor local
 # (ZAPDOS_ANTHROPIC_URL), cambia el modelo predeterminado y simula revocar el permiso. La key
 # real nunca se lee ni se pisa y nunca se llama a la API real.
@@ -55,7 +56,6 @@ broken() { printf '[launcher]\nhotkey = "Alt+Space"\nvisible = sí\n' > "$TOML";
 
 last_icono() { grep '^zapdos: icono ' "$LOG" | tail -1; }
 click() { "$APP/Contents/MacOS/zapdos" "--icono=$1" >/dev/null 2>&1 || true; }
-# Pulsa un ítem y espera la siguiente línea del icono que contenga el patrón.
 expect() { # nombre, ítem, patrón
   local before; before=$(count '^zapdos: icono ')
   click "$2"
@@ -157,7 +157,6 @@ row "LaunchAgent" "$([[ -n "$agent" && ! -e ~/Library/LaunchAgents/$agent ]] && 
 
 say "Ajustes: keys, tiempos y permiso"
 settings() { "$APP/Contents/MacOS/zapdos" "--settings=$1" >/dev/null 2>&1 || true; }
-# Espera una línea nueva del log que contenga el patrón (desde la línea $1).
 wait_log() { # desde, patrón, décimas
   local i line=""
   for ((i = 0; i < ${3:-50}; i++)); do
@@ -187,7 +186,7 @@ PY
 python3 "$OUT/fake.py" "$FAKE_PORT" "$OUT/received-key" & fake=$!
 FAKE="sk-ant-e2e-FAKE-$RANDOM$RANDOM"
 in_keychain() { security find-generic-password -s zapdos -a "$FAKE_ACCOUNT" >/dev/null 2>&1 && echo sí || echo no; }
-# Guarda `key` como el botón Guardar y espera su línea `guardar key …`.
+# Simula el botón Guardar.
 save() { # key
   local n; n=$(lines); settings "save_key:$1"
   wait_log "$n" "guardar key $FAKE_ACCOUNT:" 100
@@ -358,7 +357,7 @@ sleep 2.5   # el watcher sondea cada segundo: no debe registrar otra vez
 n=$(count 'atajo Ctrl+Alt+J → launcher')
 row "Registrado una vez" "$([[ $n == 1 ]] && echo ✅ || echo ❌)" "$n registros tras 2,5 s"
 [[ "$(last_icono)" == *"⌃⌥J abre el launcher"* ]] && row "Tooltip al instante" "✅" "⌃⌥J" || row "Tooltip al instante" "❌" "$(last_icono)"
-# El atajo nuevo abre el launcher (y lo cierra: toggle); el anterior ya no responde.
+# La segunda pulsación lo cierra (toggle).
 n=$(lines); key 38 "control down, option down"
 line=$(wait_log "$n" 'launcher visible_ms' 30)
 key 38 "control down, option down"; wait_log "$n" 'ventana oculta' 30 >/dev/null

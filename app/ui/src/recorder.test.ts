@@ -1,4 +1,3 @@
-// Grabador de atajos: `pnpm test`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { accelerator } from "./recorder.ts";
@@ -12,7 +11,6 @@ const ev = (code: string, m: { ctrl?: boolean; alt?: boolean; shift?: boolean; m
 });
 
 test("usa el código físico con los modificadores en orden ⌃⌥⇧⌘", () => {
-  // Con ⌥ pulsado macOS cambia `key` («˚»), pero `code` sigue siendo KeyK.
   assert.equal(accelerator(ev("KeyK", { meta: true, alt: true, ctrl: true, shift: true })), "Ctrl+Alt+Shift+Cmd+K");
   assert.equal(accelerator(ev("Digit1", { meta: true })), "Cmd+1");
   assert.equal(accelerator(ev("Space", { alt: true })), "Alt+Space");
