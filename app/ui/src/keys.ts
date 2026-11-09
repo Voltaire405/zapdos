@@ -12,6 +12,10 @@ export type Choice =
   | { type: "import" }
   | { type: "export"; command: string | null };
 
+/** La clave de un Borrador (`zapdos_core::drafts::Key`, espejo a mano): editar un comando,
+ * duplicarlo o el comando nuevo. */
+export type DraftKey = { type: "command"; id: string } | { type: "copy"; from: string } | { type: "new" };
+
 /** Una fila tal como la envía Rust (`launcher::Row`). */
 export type Row = {
   id: string;
@@ -28,8 +32,8 @@ export type Row = {
   arguments: Argument[];
   /** El encabezado sobre esta fila («Borradores», «Sugerencias», «Comandos»); solo en la primera de cada sección. */
   section: string | null;
-  /** La clave del Borrador si la fila es uno (el id del comando, o `:nuevo`); Enter lo abre en el editor. */
-  draft: string | null;
+  /** La clave del Borrador si la fila es uno (`kind: "draft"`); Enter lo abre en el editor. */
+  draft: DraftKey | null;
   kind: RowKind;
   /** La etiqueta de la acción de Enter sobre la fila («Ejecutar», «Abrir borrador»…). */
   enter: string;
@@ -162,25 +166,15 @@ export type Effect =
   | { type: "notes" }
   /** La fila «Historial del portapapeles»: su vista, dentro del launcher. */
   | { type: "clipboard" }
-  /** Enter sobre un Borrador: abre el editor con él (`key`: el id del comando, o `:nuevo`). */
-  | { type: "draft"; key: string }
+  /** Enter sobre un Borrador: abre el editor con él. */
+  | { type: "draft"; key: DraftKey }
   /** ⌘K → Descartar borrador: lo quita de la lista y del disco. */
-  | { type: "discard"; key: string }
+  | { type: "discard"; key: DraftKey }
   /** Tab sobre una fila sin campos: abre el chat con lo escrito en la búsqueda como borrador. */
   | { type: "chat"; text: string }
   /** Guarda en un JSON ese comando; `id: null` = todos. */
   | { type: "export"; id: string | null }
   | null;
-
-/** La clave del Borrador del comando nuevo (`drafts::NEW` en Rust). */
-export const NEW_DRAFT = ":nuevo";
-
-/** El editor que abre un Borrador: nuevo, el de un comando o la copia de uno (`drafts::copy_key`). */
-export function draftTarget(key: string): { id: string | null; from?: string } {
-  if (key === NEW_DRAFT) return { id: null };
-  const COPY = ":copia:";
-  return key.startsWith(COPY) ? { id: null, from: key.slice(COPY.length) } : { id: key };
-}
 
 /** Cómo nombra el launcher cada fuente de `Row.sources`. */
 export const SOURCE_LABEL: Record<string, string> = { selection: "Selección", clipboard: "Portapapeles" };
@@ -225,7 +219,7 @@ export function typed(s: State, text: string): State {
 export type Hint = { label: string; keys: string[]; key: string; meta?: boolean };
 
 /** Si la fila tiene menú ⌘K: los comandos (las filas fijas no tienen modelo) y los Borradores. */
-const hasMenu = (row: Row | undefined) => !!row && (!!row.model || row.draft != null);
+const hasMenu = (row: Row | undefined) => row?.kind === "command" || row?.kind === "draft";
 
 /** El pie, al estilo Raycast: la acción de Enter y, sobre un comando, Acciones (⌘K). El resto vive
  * en el menú ⌘K. Con el menú o una confirmación abiertos, nada: tienen sus propias teclas. */
@@ -264,7 +258,7 @@ export function onKey(s: State, rows: Row[], k: Key): { state: State; effect: Ef
     return done(st, { type: "launch", id: row.id, arguments: values, source, review });
   };
   if (s.menu !== null) {
-    const items = menuItems(s.menuQuery, row?.draft != null);
+    const items = menuItems(s.menuQuery, row?.kind === "draft");
     const closed = { ...s, menu: null, menuQuery: "" };
     if (cmdK) return done(closed);
     const r = menuKey({ ...MENU, at: s.menu, query: s.menuQuery }, items.length, k.key);
@@ -313,7 +307,7 @@ export function onKey(s: State, rows: Row[], k: Key): { state: State; effect: Ef
     return done({ ...s, field: typeof next === "number" ? next : null, radio: next === "source" });
   }
   const byKind: Partial<Record<RowKind, Effect>> = {
-    draft: row?.draft != null ? { type: "draft", key: row.draft } : null,
+    draft: row?.draft ? { type: "draft", key: row.draft } : null,
     create: { type: "edit", id: null },
     settings: { type: "settings" },
     import: { type: "import" },

@@ -7,7 +7,7 @@ import notas from "./assets/badges/notas.png";
 import portapapeles from "./assets/badges/portapapeles.png";
 import { glyphsUrl } from "./Glyph";
 import { PopupView } from "./Popup";
-import { menuItems, menuTyped, SOURCE_LABEL, USES, draftTarget, hints, initial, onKey, opened, typed, type Choice, type Row, type RowKind, type State } from "./keys";
+import { menuItems, menuTyped, SOURCE_LABEL, USES, hints, initial, onKey, opened, typed, type Choice, type Row, type RowKind, type State } from "./keys";
 
 /** El badge de cada fila fija que tiene uno propio; el resto, el de comandos. */
 const BADGES: Partial<Record<RowKind, string>> = { settings: ajustes, notes: notas, clipboard: portapapeles };
@@ -126,8 +126,8 @@ export function Launcher({
       onEdit(fx.id);
     } else if (fx?.type === "draft") {
       // El editor retoma el Borrador por sí solo: «Editar», «Crear comando» y Duplicar lo cargan.
-      const { id, from } = draftTarget(fx.key);
-      onEdit(id, from);
+      const { key } = fx;
+      onEdit(key.type === "command" ? key.id : null, key.type === "copy" ? key.from : undefined);
     } else if (fx?.type === "discard") {
       // Rust descarta el Borrador y devuelve las filas sin él.
       invoke<Row[]>("discard_draft", { key: fx.key, query: r.state.query }).then((rows) => {
@@ -290,7 +290,7 @@ export function Launcher({
               {r.title}
             </span>
             {r.hotkey && <kbd>{r.hotkey}</kbd>}
-            {r.draft != null && <span className="meta">Borrador</span>}
+            {r.kind === "draft" && <span className="meta">Borrador</span>}
             {r.model && (
               <span className="meta">
                 {r.provider}/{r.model}
@@ -306,14 +306,14 @@ export function Launcher({
           label="Acciones"
           title={rows[state.selected]?.title}
           placeholder="Buscar acciones…"
-          items={menuItems(state.menuQuery, rows[state.selected]?.draft != null)}
+          items={menuItems(state.menuQuery, rows[state.selected]?.kind === "draft")}
           at={state.menu}
           query={state.menuQuery}
           inputRef={menuInput}
           onKeyDown={keyDown}
           onHover={(i) => setState({ ...state, menu: i })}
           onPick={(a) => {
-            setState({ ...state, menu: menuItems(state.menuQuery, rows[state.selected]?.draft != null).indexOf(a) });
+            setState({ ...state, menu: menuItems(state.menuQuery, rows[state.selected]?.kind === "draft").indexOf(a) });
             setTimeout(() => key("Enter"));
           }}
           onQuery={(q) => setState(menuTyped(state, q))}

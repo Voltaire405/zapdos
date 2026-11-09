@@ -134,7 +134,7 @@ pub struct Row {
     /// primera de cada sección, y solo con la búsqueda vacía.
     pub section: Option<&'static str>,
     /// La clave del Borrador (`drafts::Entry::key`) si la fila es uno; Enter lo abre en el editor.
-    pub draft: Option<String>,
+    pub draft: Option<drafts::Key>,
     /// La clase de la fila: de ella decide la UI qué hace Enter.
     pub kind: RowKind,
     /// La etiqueta de la acción de Enter («Ejecutar», «Abrir borrador»…).
@@ -515,12 +515,16 @@ mod tests {
         ]
     }
 
-    fn draft(key: &str, title: &str) -> drafts::Entry {
+    fn draft(key: drafts::Key, title: &str) -> drafts::Entry {
         drafts::Entry {
-            key: key.into(),
+            key,
             title: title.into(),
             draft: Default::default(),
         }
+    }
+
+    fn command(id: &str) -> drafts::Key {
+        drafts::Key::Command { id: id.into() }
     }
 
     fn ids_of(rows: &[Row]) -> Vec<&str> {
@@ -592,8 +596,8 @@ mod tests {
     fn con_la_busqueda_vacia_los_borradores_van_primero_en_su_seccion() {
         let c = config(&[("fix", "Corregir", ""), ("tone", "Tono", "")]);
         let drafts = [
-            draft("fix", "Corregir v2"),
-            draft(":nuevo", "Comando sin nombre"),
+            draft(command("fix"), "Corregir v2"),
+            draft(drafts::Key::New, "Comando sin nombre"),
         ];
         let rows = rows(&c.commands, &fixed(), &drafts, &Recents::default(), "");
         assert_eq!(
@@ -604,14 +608,17 @@ mod tests {
         assert_eq!(sections(&rows), [("Borradores", "borrador:fix")]);
         assert_eq!(rows[0].kind, RowKind::Draft);
         assert_eq!(rows[0].enter, "Abrir borrador");
-        assert_eq!(rows[0].draft.as_deref(), Some("fix"));
+        assert_eq!(rows[0].draft, Some(command("fix")));
         assert_eq!(rows[2].draft, None);
     }
 
     #[test]
     fn al_buscar_los_borradores_se_rankean_por_titulo_con_lo_demas() {
         let c = config(&[("fix", "Corregir", ""), ("tone", "Tono", "")]);
-        let drafts = [draft("tone", "Corregir tono"), draft(":nuevo", "Otro")];
+        let drafts = [
+            draft(command("tone"), "Corregir tono"),
+            draft(drafts::Key::New, "Otro"),
+        ];
         let rows = rows(&c.commands, &fixed(), &drafts, &Recents::default(), "corr");
         // Prefijo en «Corregir» y en «Corregir tono»: el comando va antes por orden de entrada.
         assert_eq!(ids_of(&rows), ["fix", "borrador:tone"]);
@@ -631,7 +638,7 @@ mod tests {
         // Al buscar, ninguna.
         assert!(sections(&rows_for("b", &[])).is_empty());
         // Con un Borrador, «Borradores» abre la lista y las demás siguen a los comandos.
-        let with_draft = rows_for("", &[draft("a", "A v2")]);
+        let with_draft = rows_for("", &[draft(command("a"), "A v2")]);
         assert_eq!(
             sections(&with_draft),
             [
@@ -663,7 +670,7 @@ mod tests {
         let rows = rows(
             &c.commands,
             &[],
-            &[draft(":nuevo", "Comando sin nombre")],
+            &[draft(drafts::Key::New, "Comando sin nombre")],
             &Recents::default(),
             "",
         );
@@ -672,7 +679,7 @@ mod tests {
         assert_eq!(json[0]["kind"], "draft");
         assert_eq!(json[0]["enter"], "Abrir borrador");
         assert_eq!(json[0]["section"], "Borradores");
-        assert_eq!(json[0]["draft"], ":nuevo");
+        assert_eq!(json[0]["draft"], serde_json::json!({"type": "new"}));
         assert_eq!(json[1]["kind"], "command");
         assert_eq!(json[1]["uses"], serde_json::json!(["selection"]));
         assert_eq!(json[1]["draft"], serde_json::Value::Null);

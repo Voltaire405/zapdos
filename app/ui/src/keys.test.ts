@@ -1,7 +1,7 @@
 // Teclado del launcher: `pnpm test` (node --test, sin dependencias).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { COMMAND_ACTIONS, NEW_DRAFT, draftTarget, menuItems, menuTyped, MENU, hints, initial, menuKey, menuPick, menuSearch, navigate, onKey, opened, typed, type Row, type RowKind } from "./keys.ts";
+import { COMMAND_ACTIONS, menuItems, menuTyped, MENU, hints, initial, menuKey, menuPick, menuSearch, navigate, onKey, opened, typed, type Row, type RowKind } from "./keys.ts";
 
 const row = (id: string, args: Row["arguments"] = [], sources: string[] = []): Row => ({
   id,
@@ -308,27 +308,27 @@ test("sin elegir se lanza con la primera fuente; ←/→ fuera de los radios no 
 });
 
 test("un Borrador: Enter lo abre en el editor y el pie dice «Abrir borrador»", () => {
-  const draft = { ...fixedRow("borrador:fix", "draft", "Abrir borrador"), draft: "fix" };
+  const draft = { ...fixedRow("borrador:fix", "draft", "Abrir borrador"), draft: { type: "command", id: "fix" } };
   const s = { ...initial, selected: 3 };
   const rs = [...rows, draft];
-  assert.deepEqual(onKey(s, rs, key("Enter")).effect, { type: "draft", key: "fix" });
+  assert.deepEqual(onKey(s, rs, key("Enter")).effect, { type: "draft", key: { type: "command", id: "fix" } });
   assert.deepEqual(hints(s, rs).map((h) => h.label)[0], "Abrir borrador");
 });
 
 test("⌘K sobre un Borrador ofrece Abrir y Descartar borrador; Descartar sale como efecto", () => {
-  const draft = { ...fixedRow("borrador:fix", "draft", "Abrir borrador"), draft: "fix" };
+  const draft = { ...fixedRow("borrador:fix", "draft", "Abrir borrador"), draft: { type: "command", id: "fix" } };
   const rs = [...rows, draft];
   const s = { ...initial, selected: 3 };
   assert.deepEqual(hints(s, rs).map((h) => h.label), ["Abrir borrador", "Acciones"]);
   const open = onKey(s, rs, key("k", { meta: true })).state;
   assert.equal(open.menu, 0);
   assert.deepEqual(menuItems("", true).map((a) => a.label), ["Abrir borrador", "Descartar borrador", "Ajustes"]);
-  assert.deepEqual(onKey(open, rs, key("Enter")).effect, { type: "draft", key: "fix" });
+  assert.deepEqual(onKey(open, rs, key("Enter")).effect, { type: "draft", key: { type: "command", id: "fix" } });
   const down = onKey(open, rs, key("ArrowDown")).state;
   const r = onKey(down, rs, key("Enter"));
-  assert.deepEqual(r.effect, { type: "discard", key: "fix" });
+  assert.deepEqual(r.effect, { type: "discard", key: { type: "command", id: "fix" } });
   assert.equal(r.state.menu, null, "el menú se cierra");
-  assert.deepEqual(onKey(menuTyped(open, "descart"), rs, key("Enter")).effect, { type: "discard", key: "fix" });
+  assert.deepEqual(onKey(menuTyped(open, "descart"), rs, key("Enter")).effect, { type: "discard", key: { type: "command", id: "fix" } });
 });
 
 test("navigate: ↑/↓ se detienen en los extremos, no dan la vuelta", () => {
@@ -399,10 +399,4 @@ test("Enter se decide por la clase de la fila, no por su id, y el pie usa la eti
   assert.deepEqual(onKey(initial, as("notes", "Abrir Notes"), key("Enter")).effect, { type: "notes" });
   assert.equal(hints(initial, as("create", "Etiqueta de Rust"))[0].label, "Etiqueta de Rust");
   assert.equal(onKey(initial, [row("fix")], key("Enter")).effect?.type, "launch");
-});
-
-test("la clave de un Borrador dice qué editor abre: nuevo, comando o copia de un comando", () => {
-  assert.deepEqual(draftTarget(NEW_DRAFT), { id: null });
-  assert.deepEqual(draftTarget("fix"), { id: "fix" });
-  assert.deepEqual(draftTarget(":copia:fix"), { id: null, from: "fix" });
 });

@@ -351,7 +351,7 @@ pub async fn delete_command(app: AppHandle, id: String, query: String) -> Result
 /// ⌘K → Descartar borrador: quita el Borrador `key` del disco y devuelve las filas de `query`
 /// sin él; el launcher sigue abierto.
 #[tauri::command]
-pub fn discard_draft(app: AppHandle, key: String, query: String) -> Result<Vec<Row>, String> {
+pub fn discard_draft(app: AppHandle, key: drafts::Key, query: String) -> Result<Vec<Row>, String> {
     super::editor::with_drafts(&app, |s| s.discard(&key))
         .ok_or("No se encontró la carpeta de configuración")?
         .map_err(|e| {

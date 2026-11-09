@@ -7,7 +7,7 @@ use serde::Serialize;
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager};
 use zapdos_core::config::{Config, Draft, save_command as save_in_toml};
-use zapdos_core::drafts::{self, Store};
+use zapdos_core::drafts::{Key, Store};
 use zapdos_core::models::{self, MODELS};
 
 /// Serializa las lecturas y escrituras de `drafts.json` (cada una lee y reescribe el archivo).
@@ -20,20 +20,10 @@ pub fn with_drafts<T>(app: &AppHandle, f: impl FnOnce(&Store) -> T) -> Option<T>
     Some(f(&Store::new(path)))
 }
 
-/// La clave del Borrador del editor: el id del comando, la de la copia de `from` (una por
-/// comando de origen) o la del comando nuevo.
-fn draft_key(id: &Option<String>, from: &Option<String>) -> String {
-    match (id, from) {
-        (Some(id), _) => id.clone(),
-        (None, Some(from)) => drafts::copy_key(from),
-        (None, None) => drafts::NEW.into(),
-    }
-}
-
 /// Lo que muestra el formulario: el Borrador si lo hay, si no `saved`.
 fn shown(store: &Store, id: &Option<String>, from: &Option<String>, saved: &Draft) -> Draft {
     store
-        .get(&draft_key(id, from))
+        .get(&Key::of(id.as_deref(), from.as_deref()))
         .map_or_else(|| saved.clone(), |e| e.draft)
 }
 
@@ -73,7 +63,7 @@ fn keep_draft(
     saved: &Draft,
     form: &Draft,
 ) -> std::io::Result<()> {
-    store.keep(&draft_key(id, from), saved, form)
+    store.keep(&Key::of(id.as_deref(), from.as_deref()), saved, form)
 }
 
 /// El comando `id` para editarlo, una copia de `from` sin atajo (Duplicar, sin guardar aún)
@@ -173,7 +163,7 @@ pub fn open_form(app: &AppHandle) -> Option<OpenForm> {
     let config = current_config(app)?;
     let unsaved = baseline(&config, &f.id, &f.from).is_ok_and(|saved| {
         f.draft != saved
-            || with_drafts(app, |s| s.get(&draft_key(&f.id, &f.from)))
+            || with_drafts(app, |s| s.get(&Key::of(f.id.as_deref(), f.from.as_deref())))
                 .flatten()
                 .is_some()
     });
@@ -228,7 +218,7 @@ pub async fn save_command(
     from: Option<String>,
     draft: Draft,
 ) -> Result<String, String> {
-    let key = draft_key(&id, &from);
+    let key = Key::of(id.as_deref(), from.as_deref());
     let r = save(&app, id, from, &draft);
     match &r {
         Ok(id) => {
@@ -312,19 +302,21 @@ mod tests {
     #[test]
     fn una_copia_modificada_deja_su_borrador_sin_pisar_el_del_comando_nuevo() {
         let s = store("copia");
-        s.save(drafts::NEW, &form("Nuevo a medias")).unwrap();
+        s.save(&Key::New, &form("Nuevo a medias")).unwrap();
         let (original, copy) = (form("Corregir"), form("Corregir (copia)"));
         let from = Some("fix".to_string());
+        let copy_key = Key::Copy { from: "fix".into() };
+        let command_key = Key::Command { id: "fix".into() };
         keep_draft(&s, &None, &from, &copy, &form("Otra cosa")).unwrap();
         assert_eq!(s.list().len(), 2);
-        assert_eq!(s.get(drafts::NEW).unwrap().title, "Nuevo a medias");
-        assert_eq!(s.get(":copia:fix").unwrap().title, "Otra cosa");
+        assert_eq!(s.get(&Key::New).unwrap().title, "Nuevo a medias");
+        assert_eq!(s.get(&copy_key).unwrap().title, "Otra cosa");
         // Sin copia (Editar), el Borrador sí queda bajo el id del comando.
         keep_draft(&s, &Some("fix".into()), &None, &original, &form("Editado")).unwrap();
-        assert_eq!(s.get("fix").unwrap().title, "Editado");
+        assert_eq!(s.get(&command_key).unwrap().title, "Editado");
         // Guardar la copia descarta su Borrador y solo el suyo.
-        s.discard(&draft_key(&None, &from)).unwrap();
-        assert!(s.get(":copia:fix").is_none());
+        s.discard(&copy_key).unwrap();
+        assert!(s.get(&copy_key).is_none());
         assert_eq!(s.list().len(), 2);
     }
 
@@ -349,7 +341,7 @@ mod tests {
         assert_eq!(shown(&s, &None, &from, &copy), copy);
         keep_draft(&s, &None, &from, &copy, &form("Otra cosa")).unwrap();
         // La fila lleva la clave del Borrador; la UI la vuelve a `from` y el editor la retoma.
-        assert_eq!(s.list()[0].key, ":copia:fix");
+        assert_eq!(s.list()[0].key, Key::Copy { from: "fix".into() });
         assert_eq!(shown(&s, &None, &from, &copy), form("Otra cosa"));
     }
 }
