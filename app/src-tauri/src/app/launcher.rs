@@ -346,12 +346,7 @@ pub async fn delete_command(app: AppHandle, id: String, query: String) -> Result
 /// sin él; el launcher sigue abierto.
 #[tauri::command]
 pub fn discard_draft(app: AppHandle, key: drafts::Key, query: String) -> Result<Vec<Row>, String> {
-    super::editor::with_drafts(&app, |s| s.discard(&key))
-        .ok_or("No se encontró la carpeta de configuración")?
-        .map_err(|e| {
-            eprintln!("zapdos: borrador sin descartar: {e}");
-            format!("No se pudo descartar el borrador: {e}")
-        })?;
+    super::editor::try_drafts(&app, "descartar", |s| s.discard(&key))?;
     eprintln!("zapdos: borrador descartado key={key}");
     Ok(refreshed(&app, &query, |picker| {
         picker.drafts.retain(|d| d.key != key)

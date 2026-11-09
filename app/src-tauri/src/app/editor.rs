@@ -21,10 +21,23 @@ pub fn with_drafts<T>(app: &AppHandle, f: impl FnOnce(&Store) -> T) -> Option<T>
 }
 
 /// Lo que muestra el formulario: el Borrador si lo hay, si no `saved`.
-fn shown(store: &Store, id: &Option<String>, from: &Option<String>, saved: &Draft) -> Draft {
-    store
-        .get(&Key::of(id.as_deref(), from.as_deref()))
-        .map_or_else(|| saved.clone(), |e| e.draft)
+fn shown(store: &Store, key: &Key, saved: &Draft) -> Draft {
+    store.get(key).map_or_else(|| saved.clone(), |e| e.draft)
+}
+
+/// Las lecturas y escrituras de Borradores que pueden fallar: `verb` («guardar», «descartar») dice
+/// qué se intentaba, para el log y para el error que ve el usuario.
+pub fn try_drafts<T>(
+    app: &AppHandle,
+    verb: &str,
+    f: impl FnOnce(&Store) -> std::io::Result<T>,
+) -> Result<T, String> {
+    with_drafts(app, f)
+        .ok_or("No se encontró la carpeta de configuración")?
+        .map_err(|e| {
+            eprintln!("zapdos: borrador sin {verb}: {e}");
+            format!("No se pudo {verb} el borrador: {e}")
+        })
 }
 
 #[derive(Serialize)]
@@ -73,9 +86,10 @@ pub fn editor_state(
             id.as_deref().unwrap_or("nuevo")
         );
     }
-    let saved = baseline(&config, &id, &from)?;
+    let key = Key::of(id.as_deref(), from.as_deref());
+    let saved = baseline(&config, &key);
     // «Editar», «Crear comando» y Duplicar retoman su Borrador (el de la copia, por comando).
-    let draft = with_drafts(&app, |s| shown(s, &id, &from, &saved)).unwrap_or(saved);
+    let draft = with_drafts(&app, |s| shown(s, &key, &saved)).unwrap_or(saved);
     let default = (config.default_model.as_ref())
         .and_then(|m| models::find(m.get_ref()))
         .or_else(|| models::find(models::DEFAULT_MODEL))
@@ -89,30 +103,25 @@ pub fn editor_state(
 }
 
 /// Lo guardado del comando `id`, una copia de `from` sin atajo (Duplicar, sin guardar aún) o el
-/// formulario vacío (los dos `None`: «Crear comando»). Si `id` o `from` se borraron, su Borrador
-/// sigue como el de un comando nuevo: parte del formulario vacío.
-fn baseline(config: &Config, id: &Option<String>, from: &Option<String>) -> Result<Draft, String> {
-    Ok(match (id, from) {
-        (Some(id), _) => config
-            .command(id)
-            .map_or_else(Draft::default, |c| c.draft()),
-        (None, Some(from)) => config.command(from).map_or_else(Draft::default, |c| {
-            let original = c.draft();
-            Draft {
-                title: format!("{} (copia)", original.title),
-                hotkey: None,
-                ..original
-            }
+/// formulario vacío (`New`: «Crear comando»). Si el comando se borró, su Borrador sigue como el
+/// de un comando nuevo: parte del formulario vacío.
+fn baseline(config: &Config, key: &Key) -> Draft {
+    let saved = |id: &str| config.command(id).map(|c| c.draft());
+    match key {
+        Key::Command { id } => saved(id).unwrap_or_default(),
+        Key::Copy { from } => saved(from).map_or_else(Draft::default, |original| Draft {
+            title: format!("{} (copia)", original.title),
+            hotkey: None,
+            ..original
         }),
-        (None, None) => Draft::default(),
-    })
+        Key::New => Draft::default(),
+    }
 }
 
 /// El formulario del editor abierto, tal como lo entrega la UI en cada cambio: así un atajo
 /// puede dejarlo como Borrador sin esperar a la vista.
 struct Form {
-    id: Option<String>,
-    from: Option<String>,
+    key: Key,
     draft: Draft,
 }
 
@@ -125,7 +134,8 @@ fn form() -> std::sync::MutexGuard<'static, Option<Form>> {
 /// El editor entrega su formulario cada vez que cambia.
 #[tauri::command]
 pub fn editor_form(id: Option<String>, from: Option<String>, draft: Draft) {
-    *form() = Some(Form { id, from, draft });
+    let key = Key::of(id.as_deref(), from.as_deref());
+    *form() = Some(Form { key, draft });
 }
 
 /// El formulario ya no vale (el editor se cerró o se abrió otro).
@@ -135,9 +145,13 @@ pub fn forget_form() {
 
 /// Un atajo deja el editor abierto (`launcher::EDITING`): su formulario queda como Borrador, si
 /// difiere de lo guardado (`Store::keep`), y el editor ya no tiene formulario.
+///
+/// ponytail: el formulario es el último que entregó `editor_form` (IPC asíncrono, del orden de
+/// ms): una tecla pulsada justo antes del atajo puede no haber llegado y perderse del Borrador.
+/// Mejora: pedirle el formulario a la UI al pulsar el atajo, en vez de guardar el último recibido.
 pub fn keep_open_form(app: &AppHandle) {
     let Some(f) = form().take() else { return };
-    if let Err(e) = keep_form(app, &f.id, &f.from, &f.draft) {
+    if let Err(e) = keep_form(app, &f.key, &f.draft) {
         eprintln!("zapdos: atajo: {e}");
     }
 }
@@ -152,26 +166,14 @@ pub fn leave_editor(
     draft: Draft,
 ) -> Result<(), String> {
     forget_form();
-    keep_form(&app, &id, &from, &draft)
+    keep_form(&app, &Key::of(id.as_deref(), from.as_deref()), &draft)
 }
 
-/// Deja `draft` como Borrador del editor `id`/`from` si difiere de lo guardado, o ninguno si
-/// coincide.
-fn keep_form(
-    app: &AppHandle,
-    id: &Option<String>,
-    from: &Option<String>,
-    draft: &Draft,
-) -> Result<(), String> {
+/// Deja `draft` como Borrador del editor `key` si difiere de lo guardado, o ninguno si coincide.
+fn keep_form(app: &AppHandle, key: &Key, draft: &Draft) -> Result<(), String> {
     let config = current_config(app).ok_or("No hay una configuración válida")?;
-    let saved = baseline(&config, id, from)?;
-    let key = Key::of(id.as_deref(), from.as_deref());
-    with_drafts(app, |s| s.keep(&key, &saved, draft))
-        .ok_or("No se encontró la carpeta de configuración")?
-        .map_err(|e| {
-            eprintln!("zapdos: borrador sin guardar: {e}");
-            format!("No se pudo guardar el borrador: {e}")
-        })
+    let saved = baseline(&config, key);
+    try_drafts(app, "guardar", |s| s.keep(key, &saved, draft))
 }
 
 /// ⌘Enter: crea (`id` vacío; copia de `from` si duplica) o actualiza el comando y vuelve al
@@ -185,7 +187,7 @@ pub async fn save_command(
     draft: Draft,
 ) -> Result<String, String> {
     let key = Key::of(id.as_deref(), from.as_deref());
-    let r = save(&app, id, from, &draft);
+    let r = save(&app, id.as_deref(), from.as_deref(), &draft);
     match &r {
         Ok(id) => {
             eprintln!("zapdos: comando guardado id={id}");
@@ -202,17 +204,17 @@ pub async fn save_command(
 
 fn save(
     app: &AppHandle,
-    id: Option<String>,
-    from: Option<String>,
+    id: Option<&str>,
+    from: Option<&str>,
     draft: &Draft,
 ) -> Result<String, String> {
     let config = current_config(app).ok_or("No hay una configuración válida")?;
     if let Some(hotkey) = &draft.hotkey {
-        recorder::validate_command(app, &config, id.as_deref().unwrap_or(""), hotkey)?;
+        recorder::validate_command(app, &config, id.unwrap_or(""), hotkey)?;
     }
     let mut saved = String::new();
     edit_config(app, |src| {
-        save_in_toml(src, id.as_deref(), from.as_deref(), draft).map(|(out, id)| {
+        save_in_toml(src, id, from, draft).map(|(out, id)| {
             saved = id;
             out
         })
@@ -263,14 +265,24 @@ mod tests {
     #[test]
     fn el_editor_de_un_comando_que_ya_no_existe_parte_del_formulario_vacio() {
         let config = Config::parse("").unwrap();
-        let saved = baseline(&config, &Some("borrado".into()), &None).unwrap();
+        let saved = baseline(
+            &config,
+            &Key::Command {
+                id: "borrado".into(),
+            },
+        );
         assert_eq!(saved, Draft::default());
     }
 
     #[test]
     fn la_copia_de_un_comando_borrado_parte_del_formulario_vacio() {
         let config = Config::parse("").unwrap();
-        let saved = baseline(&config, &None, &Some("borrado".into())).unwrap();
+        let saved = baseline(
+            &config,
+            &Key::Copy {
+                from: "borrado".into(),
+            },
+        );
         assert_eq!(saved, Draft::default());
     }
 
@@ -311,13 +323,12 @@ mod tests {
     fn la_fila_del_borrador_de_una_copia_la_reabre_como_copia_con_sus_cambios() {
         let s = store("copia-reabre");
         let copy = form("Corregir (copia)");
-        let from = Some("fix".to_string());
+        let key = Key::Copy { from: "fix".into() };
         // Sin Borrador, la copia parte de lo guardado.
-        assert_eq!(shown(&s, &None, &from, &copy), copy);
-        s.keep(&Key::Copy { from: "fix".into() }, &copy, &form("Otra cosa"))
-            .unwrap();
+        assert_eq!(shown(&s, &key, &copy), copy);
+        s.keep(&key, &copy, &form("Otra cosa")).unwrap();
         // La fila lleva la clave del Borrador; la UI la vuelve a `from` y el editor la retoma.
-        assert_eq!(s.list()[0].key, Key::Copy { from: "fix".into() });
-        assert_eq!(shown(&s, &None, &from, &copy), form("Otra cosa"));
+        assert_eq!(s.list()[0].key, key);
+        assert_eq!(shown(&s, &key, &copy), form("Otra cosa"));
     }
 }

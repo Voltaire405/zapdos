@@ -61,7 +61,9 @@ pub fn decide(shortcut: Shortcut, state: State) -> Plan {
     }
 }
 
-/// Adapter de los dos atajos: traduce el estado de la app, decide y ejecuta la acción.
+/// Adapter de los dos atajos: traduce el estado de la app, decide y ejecuta la acción. Dejar el
+/// Borrador (`Plan.draft`) lo hace `spawn_invocation` en las acciones que abren una Invocación
+/// (así el atajo de un comando comparte el mismo sitio); aquí solo en las que no.
 /// `config`: la configuración vigente (`None` si no se pudo leer: no abre ninguna vista).
 pub fn press(app: &AppHandle, shortcut: Shortcut, config: Option<Arc<Config>>, pressed: Instant) {
     let window = app.get_webview_window("main").expect("ventana main");
@@ -71,7 +73,8 @@ pub fn press(app: &AppHandle, shortcut: Shortcut, config: Option<Arc<Config>>, p
         editor: launcher::EDITING.load(Ordering::Relaxed),
     };
     let plan = decide(shortcut, state);
-    if plan.draft {
+    // Las acciones que abren una Invocación dejan el Borrador en `spawn_invocation`.
+    if plan.draft && matches!(plan.action, Action::Close | Action::Reopen) {
         editor::keep_open_form(app);
     }
     match plan.action {
