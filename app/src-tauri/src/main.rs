@@ -771,8 +771,8 @@ mod app {
     }
 
     /// Muestra un panel (la ventana main, Ajustes o Notes) como ventana clave sin activar Zapdos:
-    /// sin `app.show()` ni `set_focus()`, que piden activar la app (ADR-0001). La main va al
-    /// tercio superior; Ajustes y Notes, donde las deje macOS.
+    /// sin `app.show()` ni `set_focus()`, que piden activar la app (ADR-0001). La main va algo
+    /// por debajo del tercio superior; Ajustes y Notes, donde las deje macOS.
     pub fn present(window: &WebviewWindow) {
         let main = window.label() == "main";
         if main {
@@ -795,7 +795,8 @@ mod app {
         }
     }
 
-    /// Centrada en horizontal y en el tercio superior del monitor del cursor.
+    /// Centrada en horizontal y, en vertical, con su centro un 10 % del alto por debajo del tercio
+    /// superior del monitor del cursor (al 43 %).
     fn place_in_upper_third(window: &WebviewWindow) {
         let monitor = window
             .cursor_position()
@@ -807,7 +808,8 @@ mod app {
         };
         let (origin, area) = (monitor.position(), monitor.size());
         let x = origin.x + (area.width as i32 - size.width as i32) / 2;
-        let y = origin.y + (area.height as i32 / 3 - size.height as i32 / 2).max(0);
+        let center = area.height as i32 / 3 + area.height as i32 / 10;
+        let y = origin.y + (center - size.height as i32 / 2).max(0);
         let _ = window.set_position(PhysicalPosition::new(x, y));
     }
 
