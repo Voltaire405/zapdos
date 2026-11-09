@@ -1,10 +1,15 @@
 /* Tema grafito (único por ahora). Un tema claro solo redefine estos tokens, p. ej. en
-   `:root[data-theme="light"]`. `--panel` es semiopaco para que el texto cumpla AA sobre
-   cualquier fondo de escritorio (theme.test.ts); la vibrancy de macOS va detrás. */
+   `:root[data-theme="light"]`. Estos valores son los de «Aumentar contraste» de macOS: `--panel` es
+   semiopaco para que el texto cumpla AA sobre cualquier fondo de escritorio (theme.test.ts); la
+   Liquid Glass de macOS va detrás (`glass` en main.rs). Por defecto, el bloque `prefers-contrast` de abajo aclara el panel
+   (vidrio de Siri) sin exigir AA. */
 :root {
   color-scheme: dark;
   font: 14px/1.5 -apple-system, BlinkMacSystemFont, sans-serif;
   --panel: rgb(28 28 31 / 0.8);
+  /* Vidrio de Siri: el panel es un degradado casi negro arriba que se aclara hasta --panel abajo.
+     Con contraste alto, --panel es el peor caso (theme.test.ts); 0.8 ya es su mínimo para AA. */
+  --panel-top: rgb(0 0 0 / 0.9);
   --fg: #f5f5f7;
   --muted: #c7c7cc;
   /* Lo más tenue de la cabecera del launcher (placeholder, icono, Quick AI): decorativo, pide 3:1
@@ -71,6 +76,13 @@
   --match: rgb(244 188 53 / 0.22);
   --match-selected: rgb(244 188 53 / 0.3);
 }
+/* Por defecto (sin «Aumentar contraste»), vidrio de Siri: abajo se ve el escritorio desenfocado.
+   No cumple AA sobre fondos claros, a propósito; si WebKit no reconoce la consulta, queda el AA. */
+@media (prefers-contrast: no-preference) {
+  :root {
+    --panel: rgb(28 28 31 / 0.4);
+  }
+}
 html,
 body {
   height: 100%;
@@ -81,7 +93,7 @@ body {
 #root {
   height: 100%;
   box-sizing: border-box;
-  background: var(--panel);
+  background: linear-gradient(to bottom, var(--panel-top), var(--panel) 70%);
   border: 1px solid var(--edge);
   border-radius: var(--radius);
   overflow: hidden;
@@ -89,7 +101,7 @@ body {
   isolation: isolate;
 }
 /* La ventana principal (launcher, chat, editor) es más grande y más redonda que Ajustes y Notes;
-   el radio nativo de su vibrancy va en tauri.conf.json. */
+   el radio nativo de su vidrio va en `glass` (main.rs). */
 #root[data-win="main"] {
   --radius: 24px;
 }

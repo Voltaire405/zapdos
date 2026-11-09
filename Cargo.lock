@@ -5733,6 +5733,7 @@ dependencies = [
  "tauri-plugin-notification",
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
+ "window-vibrancy",
  "zapdos-core",
  "zapdos-platform",
 ]

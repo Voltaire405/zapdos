@@ -141,6 +141,7 @@ mod app {
                     let _ = LOG.set(RotatingLog::new(dir.join("zapdos.log"), MAX_LOG_BYTES));
                 }
                 let window = app.get_webview_window("main").expect("ventana main");
+                glass(&window, 24.0); // como Raycast
                 // SAFETY: `setup` corre en el hilo principal y la ventana existe.
                 unsafe {
                     into_panel(window.ns_window()?);
@@ -703,8 +704,29 @@ mod app {
         ))
     }
 
-    /// Una ventana flotante como la main (Ajustes, Notes), creada oculta: material translúcido
-    /// activo (Zapdos nunca es la app activa y el inactivo es plano), sin barra (se arrastra por
+    /// El fondo de vidrio de una ventana: Liquid Glass de macOS 26+ (el de Siri, que deja ver el
+    /// escritorio con su color) y, si no lo hay, el material HUD activo de antes (Zapdos nunca es
+    /// la app activa y el inactivo es plano). En el hilo principal.
+    pub fn glass(window: &WebviewWindow, radius: f64) {
+        use window_vibrancy::{LiquidGlassOptions, NSGlassEffectViewStyle, apply_liquid_glass};
+        // El vidrio sigue la apariencia de la ventana: con macOS en modo claro sería blanquecino
+        // bajo una UI oscura (tema grafito).
+        let _ = window.set_theme(Some(tauri::Theme::Dark));
+        let options = LiquidGlassOptions::new(NSGlassEffectViewStyle::Regular).radius(radius);
+        if let Err(e) = apply_liquid_glass(window, options) {
+            eprintln!("zapdos: sin Liquid Glass ({e:?}); material HUD");
+            use tauri::window::{Effect, EffectState, EffectsBuilder};
+            let hud = EffectsBuilder::new()
+                .effect(Effect::HudWindow)
+                .state(EffectState::Active)
+                .radius(radius) // sin él, el material tiene esquinas vivas
+                .build();
+            let _ = window.set_effects(hud);
+        }
+    }
+
+    /// Una ventana flotante como la main (Ajustes, Notes), creada oculta: fondo de vidrio
+    /// (`glass`), sin barra (se arrastra por
     /// su cabecera; Esc o ⌘W solo la ocultan), siempre al frente y convertida en panel antes de
     /// mostrarse, para recibir el teclado sin activar Zapdos (ticket 17). En el hilo principal.
     pub fn floating_panel(
@@ -715,21 +737,15 @@ mod app {
             tauri::WebviewWindowBuilder<'_, tauri::Wry, AppHandle>,
         ) -> tauri::WebviewWindowBuilder<'_, tauri::Wry, AppHandle>,
     ) -> tauri::Result<WebviewWindow> {
-        use tauri::window::{Effect, EffectState, EffectsBuilder};
-        let effects = EffectsBuilder::new()
-            .effect(Effect::HudWindow)
-            .state(EffectState::Active)
-            .radius(12.0) // el de Ajustes y Notes (la main usa 24, en tauri.conf); sin él, el material tiene esquinas vivas
-            .build();
         let builder =
             tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::App(url.into()))
                 .transparent(true)
-                .effects(effects)
                 .decorations(false)
                 .always_on_top(true)
                 .visible(false)
                 .focused(false);
         let window = configure(builder).build()?;
+        glass(&window, 12.0); // el radio de Ajustes y Notes (la main usa 24)
         // SAFETY: hilo principal (lo exige la firma) y ventana recién creada.
         unsafe { into_panel(window.ns_window()?) };
         let hidden = window.clone();

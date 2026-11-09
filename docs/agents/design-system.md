@@ -6,12 +6,12 @@ Los valores viven en `:root` de `app/ui/src/style.css`; este documento dice cuá
 
 ## Superficies
 
-- **Panel**: la ventana (`--panel`, translúcido sobre la vibrancy de macOS). Fondo de todas las vistas.
+- **Panel**: la ventana, vidrio al estilo de Siri: un degradado de `--panel-top` (casi negro) arriba a `--panel` (translúcido) abajo, sobre el Liquid Glass nativo de macOS 26+ (`glass` en `main.rs`, `NSGlassEffectView`; antes de 26, el material HUD). Siempre oscuro: `glass` fuerza la apariencia oscura de la ventana, porque con macOS en modo claro el vidrio se vuelve blanquecino. Fondo de todas las vistas. Por defecto `--panel` es muy transparente (se ve el escritorio desenfocado) y no cumple AA sobre fondos claros, a propósito; con «Aumentar contraste» de macOS vuelve al valor de `:root`, el mínimo que deja AA.
 - **Acrílico claro**: todo lo que flota sobre el panel: menús emergentes, desplegables, la píldora del pie y las confirmaciones. `--acrylic` + `backdrop-filter: blur(30px) saturate(1.8)` + borde `rgb(255 255 255 / 0.14)` + sombra; esquinas de 14px (999px en píldoras). La opción resaltada es `--acrylic-selected`, sin barra lateral.
 - **Chip**: controles en reposo dentro del panel (campos, burbuja del usuario en el chat, botones redondos): `--chip` con borde `--line`. Foco: borde `--accent`.
 - **Dorado** (`--accent`, el rayo del logo): foco, caret y la fila resaltada de la lista del launcher (`--selected` con barra lateral dorada). Escaso: nunca de relleno.
 
-Cada token de color nuevo lleva su prueba de contraste AA en `theme.test.ts`, medida sobre el peor fondo (escritorio blanco). Esa prueba ya obligó a oscurecer el acrílico una vez: un tono que "se ve bien" sobre fondo oscuro puede fallar.
+Cada token de color nuevo lleva su prueba de contraste AA en `theme.test.ts`, medida con los valores de `:root` (los de «Aumentar contraste») sobre el peor fondo (escritorio blanco). El vidrio por defecto (`@media (prefers-contrast: no-preference)`) solo aclara `--panel` y no se mide. Esa prueba ya obligó a oscurecer el acrílico una vez: un tono que "se ve bien" sobre fondo oscuro puede fallar.
 
 ## Componentes
 

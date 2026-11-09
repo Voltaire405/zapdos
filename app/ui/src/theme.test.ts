@@ -1,5 +1,6 @@
-// Contraste AA (4,5:1) del tema sobre el peor fondo: el tinte grafito de `--panel` sobre un
-// fondo de escritorio blanco (la vibrancy solo puede oscurecerlo más).
+// Contraste AA (4,5:1) del tema con «Aumentar contraste» de macOS (los tokens de `:root`) sobre el
+// peor fondo: el tinte grafito de `--panel` sobre un fondo de escritorio blanco (el vidrio de macOS
+// detrás solo puede oscurecerlo más). El vidrio por defecto (`prefers-contrast: no-preference`) no exige AA.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -40,6 +41,18 @@ for (const fg of ["fg", "muted", "accent"]) {
     assert.ok(c >= 4.5, `${c.toFixed(2)}:1`);
   });
 }
+
+// El degradado del panel (vidrio de Siri) arranca en --panel-top: tiene que ser más oscuro que
+// --panel para que las pruebas sobre --panel sigan midiendo el peor caso.
+test("--panel-top es más oscuro que --panel sobre un fondo blanco", () => {
+  assert.ok(lum(over(parse(token("panel-top")), white)) < lum(panel));
+});
+
+// El vidrio sin AA solo puede aclarar el panel fuera de «Aumentar contraste»; en `:root` iría a todos.
+test("el vidrio por defecto vive en el bloque prefers-contrast: no-preference", () => {
+  assert.match(css, /@media \(prefers-contrast: no-preference\)\s*{\s*:root\s*{[^}]*--panel:/);
+  assert.equal(css.match(/--panel:/g)!.length, 2, "--panel solo en :root y en el bloque del vidrio");
+});
 
 // Lo decorativo de la cabecera del launcher (placeholder, icono, Quick AI) es más tenue a propósito:
 // 3:1 (WCAG 1.4.11), no AA.
