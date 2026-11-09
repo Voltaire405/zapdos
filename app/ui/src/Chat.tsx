@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { navigate } from "./keys";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 // Sin HTML crudo: el resultado del LLM no puede inyectar marcado en un WebView con IPC.
@@ -106,12 +107,11 @@ export function Chat({ active, review, draft }: { active: boolean; review: boole
       }
       if (popup) {
         const items = options(popup.kind, chat, popup.query, review);
-        const n = Math.max(items.length, 1);
-        const arrow = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
-        if (arrow) setPopup({ ...popup, at: (popup.at + arrow + n) % n });
-        else if (e.key === "Enter" && items[popup.at]) select(popup.kind, items[popup.at]);
-        else if (e.key === "Escape") setPopup(null);
-        else return; // el resto es del campo de búsqueda del menú
+        const nav = navigate(popup.at, items.length, e.key);
+        if (!nav) return; // el resto es del campo de búsqueda del menú
+        if (nav.effect === "pick") select(popup.kind, items[popup.at]);
+        else if (nav.effect === "close") setPopup(null);
+        else setPopup({ ...popup, at: nav.at });
         e.preventDefault();
         return;
       }

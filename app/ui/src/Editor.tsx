@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Dropdown } from "./Dropdown";
 import { Glyph } from "./Glyph";
-import { USES } from "./keys";
+import { USES, navigate } from "./keys";
 import { Recorder } from "./HotkeyRecorder";
 import {
   EFFORTS,
@@ -99,12 +99,11 @@ export function Editor({ id, from, onBack }: { id: string | null; from?: string;
 
   const promptKey = (e: KeyboardEvent) => {
     if (menu && menu.naming === null) {
-      const n = MARKERS.length;
-      if (e.key === "ArrowDown") setMenu({ ...menu, index: (menu.index + 1) % n });
-      else if (e.key === "ArrowUp") setMenu({ ...menu, index: (menu.index + n - 1) % n });
-      else if (e.key === "Enter" && !e.metaKey) choose(menu, menu.index);
-      else if (e.key === "Escape") closeMenu(menu, null);
-      else return;
+      const nav = e.key === "Enter" && e.metaKey ? null : navigate(menu.index, MARKERS.length, e.key);
+      if (!nav) return;
+      if (nav.effect === "pick") choose(menu, menu.index);
+      else if (nav.effect === "close") closeMenu(menu, null);
+      else setMenu({ ...menu, index: nav.at });
       e.preventDefault();
     } else if (e.key === "{" && !e.metaKey && !e.ctrlKey) {
       e.preventDefault();

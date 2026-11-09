@@ -73,6 +73,24 @@ export function menuTyped(s: State, text: string): State {
   return { ...s, menuQuery: text, menu: 0 };
 }
 
+/** Mueve el resaltado `delta` filas y se detiene en el primero y el último: no da la vuelta. */
+export function step(at: number, count: number, delta: number): number {
+  return Math.max(0, Math.min(at + delta, count - 1));
+}
+
+/** Lo que una tecla hace en una lista: dónde queda el resaltado y, si acaso, un efecto. */
+export type Nav = { at: number; effect: "pick" | "close" | null };
+
+/** ↑/↓ mueven el resaltado (sin dar la vuelta), Enter elige y Esc cierra; con la lista vacía Enter
+ * no elige. `null` = otra tecla, que es del campo de búsqueda de la lista. */
+export function navigate(at: number, count: number, key: string): Nav | null {
+  if (key === "ArrowDown") return { at: step(at, count, 1), effect: null };
+  if (key === "ArrowUp") return { at: step(at, count, -1), effect: null };
+  if (key === "Enter") return { at, effect: count ? "pick" : null };
+  if (key === "Escape") return { at, effect: "close" };
+  return null;
+}
+
 export type Key = { key: string; meta: boolean; ctrl: boolean; shift: boolean };
 
 export type Effect =
@@ -202,8 +220,7 @@ export function onKey(s: State, rows: Row[], k: Key): { state: State; effect: Ef
   if (s.menu !== null) {
     const items = menuItems(s.menuQuery);
     const closed = { ...s, menu: null, menuQuery: "" };
-    if (k.key === "ArrowDown") return done({ ...s, menu: Math.min(s.menu + 1, Math.max(items.length - 1, 0)) });
-    if (k.key === "ArrowUp") return done({ ...s, menu: Math.max(s.menu - 1, 0) });
+    if (k.key === "ArrowDown" || k.key === "ArrowUp") return done({ ...s, menu: step(s.menu, items.length, k.key === "ArrowDown" ? 1 : -1) });
     if (k.key === "Escape" || cmdK) return done(closed);
     if (k.key === "Enter") {
       const action = items[s.menu]?.id;
@@ -224,9 +241,9 @@ export function onKey(s: State, rows: Row[], k: Key): { state: State; effect: Ef
     return done({ ...s, source: (s.source + (k.key === "ArrowLeft" ? n - 1 : 1)) % n });
   }
   if (k.key === "ArrowDown" || (k.ctrl && k.key === "n")) {
-    return select(Math.min(s.selected + 1, rows.length - 1));
+    return select(step(s.selected, rows.length, 1));
   }
-  if (k.key === "ArrowUp" || (k.ctrl && k.key === "p")) return select(Math.max(s.selected - 1, 0));
+  if (k.key === "ArrowUp" || (k.ctrl && k.key === "p")) return select(step(s.selected, rows.length, -1));
   if (k.meta && k.key === ",") return done(s, { type: "settings" });
   if (k.key === "Escape") {
     if (s.field !== null || s.radio) return done({ ...s, field: null, radio: false });

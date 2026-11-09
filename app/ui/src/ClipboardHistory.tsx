@@ -4,7 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { Dropdown } from "./Dropdown";
 import { Glyph } from "./Glyph";
 import { Popup } from "./Popup";
-import { CLIPBOARD_ROW } from "./keys";
+import { CLIPBOARD_ROW, navigate, step } from "./keys";
 import { FILTERS, KIND, actions, info, menuItems, section, selectedIndex, shortcut, visible, type ActionId, type Entry, type Filter } from "./clipboardState";
 
 /** El historial del portapapeles, dentro del launcher: lista a la izquierda, la entrada a la
@@ -95,17 +95,16 @@ export function ClipboardHistory({ target, standalone, onBack }: { target: strin
     }
     if (e.metaKey && e.key === "k") return handled(), setMenu(menu ? null : { at: 0, query: "" });
     if (menu) {
-      const n = Math.max(items.length, 1);
-      if (e.key === "ArrowDown") setMenu({ ...menu, at: (menu.at + 1) % n });
-      else if (e.key === "ArrowUp") setMenu({ ...menu, at: (menu.at + n - 1) % n });
-      else if (e.key === "Enter" && items[menu.at]) run(items[menu.at].id);
-      else if (e.key === "Escape") setMenu(null);
-      else return; // lo escribe la búsqueda del menú
+      const nav = navigate(menu.at, items.length, e.key);
+      if (!nav) return; // lo escribe la búsqueda del menú
+      if (nav.effect === "pick") run(items[menu.at].id);
+      else if (nav.effect === "close") setMenu(null);
+      else setMenu({ ...menu, at: nav.at });
       return handled();
     }
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       follow.current = true;
-      select(Math.max(0, Math.min(at + (e.key === "ArrowDown" ? 1 : -1), shown.length - 1)));
+      select(step(at, shown.length, e.key === "ArrowDown" ? 1 : -1));
       return handled();
     }
     if (e.key === "Escape") return handled(), query ? (setQuery(""), reset()) : back();

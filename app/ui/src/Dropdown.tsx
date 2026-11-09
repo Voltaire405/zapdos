@@ -1,4 +1,5 @@
 import { useState, type KeyboardEvent } from "react";
+import { navigate } from "./keys";
 import { Glyph } from "./Glyph";
 
 export type DropdownOption<T> = { value: T; label: string; icon?: string };
@@ -20,11 +21,11 @@ export function Dropdown<T>({ options, value, onChange, label }: { options: Drop
       if (["ArrowDown", "ArrowUp", " "].includes(e.key) || (e.key === "Enter" && !e.metaKey)) (e.preventDefault(), setOpen(at));
       return;
     }
-    if (e.key === "ArrowDown") setOpen((open + 1) % n);
-    else if (e.key === "ArrowUp") setOpen((open + n - 1) % n);
-    else if (e.key === "Enter" && !e.metaKey) choose(open);
-    else if (e.key === "Escape") setOpen(null);
-    else return;
+    const nav = e.key === "Enter" && e.metaKey ? null : navigate(open, n, e.key);
+    if (!nav) return;
+    if (nav.effect === "pick") choose(open);
+    else if (nav.effect === "close") setOpen(null);
+    else setOpen(nav.at);
     e.preventDefault();
   };
   return (

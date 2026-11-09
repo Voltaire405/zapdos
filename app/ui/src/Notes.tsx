@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { navigate } from "./keys";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -347,12 +348,11 @@ export function Notes() {
               : undefined;
       if (action) return (handled(), action());
       if (menu) {
-        const n = Math.max(items.length, 1);
-        const arrow = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
-        if (arrow) setMenu({ ...menu, at: (menu.at + arrow + n) % n });
-        else if (e.key === "Enter" && items[menu.at]) pick(menu, items[menu.at]);
-        else if (e.key === "Escape") setMenu(null);
-        else return; // el resto es del campo de búsqueda del menú
+        const nav = navigate(menu.at, items.length, e.key);
+        if (!nav) return; // el resto es del campo de búsqueda del menú
+        if (nav.effect === "pick") pick(menu, items[menu.at]);
+        else if (nav.effect === "close") setMenu(null);
+        else setMenu({ ...menu, at: nav.at });
         return handled();
       }
       // Esc con la búsqueda abierta la cierra CodeMirror; si no, oculta la ventana.
