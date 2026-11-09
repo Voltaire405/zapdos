@@ -4,6 +4,7 @@
 
 use super::{editor, hide, launcher, reopen};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Instant;
 use tauri::{AppHandle, Manager};
 use zapdos_core::config::Config;
@@ -16,21 +17,14 @@ pub enum Shortcut {
     Clipboard,
 }
 
-/// El editor de comandos, en el momento de la pulsación.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Editor {
-    Closed,
-    Clean,
-    Unsaved,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct State {
     /// La ventana está visible.
     pub visible: bool,
     /// Hay una Invocación viva (en vuelo o con Resultado pendiente).
     pub pending: bool,
-    pub editor: Editor,
+    /// El editor de comandos ocupa la ventana.
+    pub editor: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -47,7 +41,8 @@ pub enum Action {
 /// Lo que hace el atajo: dejar antes el editor como Borrador (`draft`) y abrir su vista.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Plan {
-    /// El editor tenía cambios sin guardar: quedan como Borrador antes de la acción (también al cerrar).
+    /// El editor estaba abierto: su formulario queda como Borrador antes de la acción (también al
+    /// cerrar). Sin cambios sobre lo guardado no queda ninguno (`Store::keep`).
     pub draft: bool,
     pub action: Action,
 }
@@ -61,7 +56,7 @@ pub fn decide(shortcut: Shortcut, state: State) -> Plan {
         (Shortcut::Clipboard, _) => OpenClipboard,
     };
     Plan {
-        draft: state.editor == Editor::Unsaved,
+        draft: state.editor,
         action,
     }
 }
@@ -70,15 +65,10 @@ pub fn decide(shortcut: Shortcut, state: State) -> Plan {
 /// `config`: la configuración vigente (`None` si no se pudo leer: no abre ninguna vista).
 pub fn press(app: &AppHandle, shortcut: Shortcut, config: Option<Arc<Config>>, pressed: Instant) {
     let window = app.get_webview_window("main").expect("ventana main");
-    let editor = match editor::open_form(app) {
-        None => Editor::Closed,
-        Some(form) if form.unsaved => Editor::Unsaved,
-        Some(_) => Editor::Clean,
-    };
     let state = State {
         visible: window.is_visible().unwrap_or(false),
         pending: app.state::<InFlight>().is_live(),
-        editor,
+        editor: launcher::EDITING.load(Ordering::Relaxed),
     };
     let plan = decide(shortcut, state);
     if plan.draft {
@@ -109,11 +99,10 @@ pub fn press(app: &AppHandle, shortcut: Shortcut, config: Option<Arc<Config>>, p
 #[cfg(test)]
 mod tests {
     use super::Action::*;
-    use super::Editor::*;
     use super::Shortcut::*;
     use super::*;
 
-    const fn s(visible: bool, pending: bool, editor: Editor) -> State {
+    const fn s(visible: bool, pending: bool, editor: bool) -> State {
         State {
             visible,
             pending,
@@ -128,25 +117,22 @@ mod tests {
     #[test]
     fn decide_segun_atajo_y_estado() {
         let casos = [
-            // Con la ventana visible, cualquier atajo la cierra (y deja el Borrador si el editor tiene cambios).
-            (Launcher, s(true, false, Closed), p(false, Close)),
-            (Launcher, s(true, true, Closed), p(false, Close)),
-            (Launcher, s(true, false, Unsaved), p(true, Close)),
-            (Clipboard, s(true, false, Closed), p(false, Close)),
-            (Clipboard, s(true, true, Closed), p(false, Close)),
-            (Clipboard, s(true, false, Unsaved), p(true, Close)),
+            // Con la ventana visible, cualquier atajo la cierra (y deja el Borrador si el editor está abierto).
+            (Launcher, s(true, false, false), p(false, Close)),
+            (Launcher, s(true, true, false), p(false, Close)),
+            (Launcher, s(true, false, true), p(true, Close)),
+            (Clipboard, s(true, false, false), p(false, Close)),
+            (Clipboard, s(true, true, false), p(false, Close)),
+            (Clipboard, s(true, false, true), p(true, Close)),
             // Launcher: reabre el pendiente; si no, la búsqueda.
-            (Launcher, s(false, true, Closed), p(false, Reopen)),
-            (Launcher, s(false, false, Closed), p(false, OpenLauncher)),
+            (Launcher, s(false, true, false), p(false, Reopen)),
+            (Launcher, s(false, false, false), p(false, OpenLauncher)),
             // Historial: abre el historial, con o sin pendiente (lo reemplaza).
-            (Clipboard, s(false, true, Closed), p(false, OpenClipboard)),
-            (Clipboard, s(false, false, Closed), p(false, OpenClipboard)),
-            // Editor sin cambios: la vista del atajo, sin Borrador.
-            (Launcher, s(false, false, Clean), p(false, OpenLauncher)),
-            (Clipboard, s(false, false, Clean), p(false, OpenClipboard)),
-            // Editor con cambios: Borrador y la vista del atajo.
-            (Launcher, s(false, false, Unsaved), p(true, OpenLauncher)),
-            (Clipboard, s(false, false, Unsaved), p(true, OpenClipboard)),
+            (Clipboard, s(false, true, false), p(false, OpenClipboard)),
+            (Clipboard, s(false, false, false), p(false, OpenClipboard)),
+            // Editor abierto: Borrador (si difiere de lo guardado) y la vista del atajo.
+            (Launcher, s(false, false, true), p(true, OpenLauncher)),
+            (Clipboard, s(false, false, true), p(true, OpenClipboard)),
         ];
         for (shortcut, state, esperado) in casos {
             assert_eq!(decide(shortcut, state), esperado, "{shortcut:?} {state:?}");

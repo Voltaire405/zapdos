@@ -460,8 +460,11 @@ mod app {
             return false;
         };
         BACK_TO_LAUNCHER.store(false, Ordering::Relaxed);
-        launcher::EDITING.store(false, Ordering::Relaxed);
-        editor::forget_form();
+        // Los cambios sin guardar del editor abierto quedan como Borrador, antes de que la
+        // Invocación lea los Borradores.
+        if launcher::EDITING.swap(false, Ordering::Relaxed) {
+            editor::keep_open_form(app);
+        }
         let app = app.clone();
         std::thread::spawn(move || {
             let in_flight = app.state::<InFlight>();
@@ -479,10 +482,6 @@ mod app {
     /// El atajo de un comando (o un reciente del menú). Con argumentos abre el launcher con
     /// el comando resaltado, para escribirlos.
     fn start(app: &AppHandle, config: Arc<Config>, index: usize) {
-        // Los cambios sin guardar del editor abierto quedan como Borrador.
-        if editor::open_form(app).is_some_and(|f| f.unsaved) {
-            editor::keep_open_form(app);
-        }
         let command = &config.commands[index];
         let (id, title) = (command.id.get_ref().clone(), command.title.clone());
         if !command.arguments().is_empty() {
