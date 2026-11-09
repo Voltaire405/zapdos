@@ -144,3 +144,4 @@ Por dentro:
 - El editor ya tiene su modelo de formulario (`config::Draft` en Rust, `draft.ts` en TS), pero no lleva el id del comando. Por eso el Borrador se guarda con esa clave aparte.
 - `docs/agents/design-system.md` rige el aspecto de la sección y de la etiqueta «Borrador» (estética Raycast en acrílico). Hay que leerlo antes de tocar `app/ui`.
 - Hay que actualizar `TESTING.md` con los tests nuevos y con los casos del e2e `editor` que cambian.
+- **Historias 3, 5 y 6 frente a la 23 (revisión):** con el editor a la vista, un atajo de la ventana (launcher o historial) deja el Borrador y abre su vista directamente, sin cerrarla. Con cualquier otra vista visible, el atajo sigue cerrando la ventana (23).

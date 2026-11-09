@@ -1027,8 +1027,8 @@ check_drafts() {
   else
     row "Borrador: abrirlo y guardar lo elimina" "❌" "$(grep -E 'comando (guardado|sin guardar)|launcher filas=' "$LOG" | tail -2 | tr '\n' ' ')"
   fi
-  # Atajo del launcher con cambios (launcher-seams 03): con el editor visible el atajo cierra la
-  # ventana; el siguiente abre la búsqueda y el editor queda como Borrador.
+  # Atajo del launcher con cambios (launcher-seams 03): con el editor visible el atajo no cierra la
+  # ventana: deja el editor como Borrador y abre la búsqueda directamente.
   pick close; wait_hidden 2 || true
   opened=$(count "launcher visible_ms"); editors=$(count "editor id=mayus")
   launcher
@@ -1036,8 +1036,7 @@ check_drafts() {
     lk Meta+k; lk ArrowDown; lk ArrowDown; lk Enter
     wait_count "editor id=mayus" $((editors + 1)) 5 || true
     "$z" '--editor-set={"title":"Mayúsculas por atajo"}'; sleep 0.5
-    launcher; wait_hidden 2 || true             # con la ventana visible, el atajo la cierra
-    rows=$(count "launcher filas="); opened=$(count "launcher visible_ms")
+    rows=$(count "launcher filas=")
     launcher                                    # el editor queda como Borrador y abre la búsqueda
     if wait_count "launcher filas=" $((rows + 1)) 5 && [[ "$(last_rows | head -1)" == "borrador:mayus" ]] \
        && grep -q "Mayúsculas por atajo" "$drafts" 2>/dev/null; then

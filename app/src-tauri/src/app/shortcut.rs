@@ -50,6 +50,23 @@ pub struct Plan {
 pub fn decide(shortcut: Shortcut, state: State) -> Plan {
     use Action::*;
     let action = match (shortcut, state) {
+        // Con el editor a la vista, el atajo no cierra: deja el Borrador y abre su vista.
+        (
+            Shortcut::Launcher,
+            State {
+                visible: true,
+                editor: true,
+                ..
+            },
+        ) => OpenLauncher,
+        (
+            Shortcut::Clipboard,
+            State {
+                visible: true,
+                editor: true,
+                ..
+            },
+        ) => OpenClipboard,
         (_, State { visible: true, .. }) => Close,
         (Shortcut::Launcher, State { pending: true, .. }) => Reopen,
         (Shortcut::Launcher, _) => OpenLauncher,
@@ -63,7 +80,7 @@ pub fn decide(shortcut: Shortcut, state: State) -> Plan {
 
 /// Adapter de los dos atajos: traduce el estado de la app, decide y ejecuta la acción. Dejar el
 /// Borrador (`Plan.draft`) lo hace `spawn_invocation` en las acciones que abren una Invocación
-/// (así el atajo de un comando comparte el mismo sitio); aquí solo en las que no.
+/// (así el atajo de un comando comparte el mismo sitio); aquí solo en `Reopen`, que no la abre.
 /// `config`: la configuración vigente (`None` si no se pudo leer: no abre ninguna vista).
 pub fn press(app: &AppHandle, shortcut: Shortcut, config: Option<Arc<Config>>, pressed: Instant) {
     let window = app.get_webview_window("main").expect("ventana main");
@@ -74,7 +91,7 @@ pub fn press(app: &AppHandle, shortcut: Shortcut, config: Option<Arc<Config>>, p
     };
     let plan = decide(shortcut, state);
     // Las acciones que abren una Invocación dejan el Borrador en `spawn_invocation`.
-    if plan.draft && matches!(plan.action, Action::Close | Action::Reopen) {
+    if plan.draft && plan.action == Action::Reopen {
         editor::keep_open_form(app);
     }
     match plan.action {
@@ -120,13 +137,14 @@ mod tests {
     #[test]
     fn decide_segun_atajo_y_estado() {
         let casos = [
-            // Con la ventana visible, cualquier atajo la cierra (y deja el Borrador si el editor está abierto).
+            // Con la ventana visible y otra vista (no el editor), cualquier atajo la cierra.
             (Launcher, s(true, false, false), p(false, Close)),
             (Launcher, s(true, true, false), p(false, Close)),
-            (Launcher, s(true, false, true), p(true, Close)),
             (Clipboard, s(true, false, false), p(false, Close)),
             (Clipboard, s(true, true, false), p(false, Close)),
-            (Clipboard, s(true, false, true), p(true, Close)),
+            // Con el editor a la vista no cierra: Borrador y la vista del atajo.
+            (Launcher, s(true, false, true), p(true, OpenLauncher)),
+            (Clipboard, s(true, false, true), p(true, OpenClipboard)),
             // Launcher: reabre el pendiente; si no, la búsqueda.
             (Launcher, s(false, true, false), p(false, Reopen)),
             (Launcher, s(false, false, false), p(false, OpenLauncher)),
