@@ -190,13 +190,13 @@ pub fn rows(
 ) -> Vec<Row> {
     let searching = !query.trim().is_empty();
     let ranked: &[drafts::Entry] = if searching { drafts } else { &[] };
-    let fixed_titles: Vec<&str> = fixed.iter().map(|f| f.title).collect();
+    let fixed_ids: Vec<(&str, &str)> = fixed.iter().map(|f| (f.id, f.title)).collect();
     let draft_titles: Vec<&str> = ranked.iter().map(|d| d.title.as_str()).collect();
-    let hits = rank(commands, &fixed_titles, &draft_titles, query, recents);
+    let hits = rank(commands, &fixed_ids, &draft_titles, query, recents);
     let suggested = if searching {
         0
     } else {
-        suggestions(commands, &hits, recents)
+        suggestions(commands, &fixed_ids, &hits, recents)
     };
     let leading = if searching { &[][..] } else { drafts };
     let mut rows: Vec<Row> = (leading.iter().enumerate())
@@ -247,7 +247,7 @@ pub fn symbols(hotkey: &str) -> String {
 /// luego los comandos en el orden de `commands.toml`, las fijas en el de `fixed` y los Borradores.
 fn rank(
     commands: &[Command],
-    fixed: &[&str],
+    fixed: &[(&str, &str)],
     drafts: &[&str],
     query: &str,
     recents: &Recents,
@@ -265,8 +265,12 @@ fn rank(
                 let s = best(&mut fields)?;
                 Some((s, recents.last(c.id.get_ref()), Hit::Command(i)))
             })
-            .chain((fixed.iter().enumerate()).filter_map(|(i, title)| {
-                Some((best(&mut std::iter::once(*title))?, 0, Hit::Fixed(i)))
+            .chain((fixed.iter().enumerate()).filter_map(|(i, (id, title))| {
+                Some((
+                    best(&mut std::iter::once(*title))?,
+                    recents.last(id),
+                    Hit::Fixed(i),
+                ))
             }))
             .chain((drafts.iter().enumerate()).filter_map(|(i, title)| {
                 Some((best(&mut std::iter::once(*title))?, 0, Hit::Draft(i)))
@@ -279,11 +283,18 @@ fn rank(
 
 /// Cuántas de las primeras filas de `hits` son «Sugerencias»: `rank` ya pone primero los usados,
 /// del más al menos reciente.
-fn suggestions(commands: &[Command], hits: &[Hit], recents: &Recents) -> usize {
-    hits.iter()
-        .take(5)
-        .take_while(|h| matches!(h, Hit::Command(i) if recents.last(commands[*i].id.get_ref()) > 0))
-        .count()
+fn suggestions(
+    commands: &[Command],
+    fixed: &[(&str, &str)],
+    hits: &[Hit],
+    recents: &Recents,
+) -> usize {
+    let used = |h: &Hit| match *h {
+        Hit::Command(i) => recents.last(commands[i].id.get_ref()) > 0,
+        Hit::Fixed(i) => recents.last(fixed[i].0) > 0,
+        Hit::Draft(_) => false,
+    };
+    hits.iter().take(5).take_while(|h| used(h)).count()
 }
 
 /// Para el badge de la fila.
@@ -392,7 +403,11 @@ mod tests {
             ("explain", "Explicar de forma simple", ""),
             ("recrear", "Recrear imagen", ""),
         ]);
-        let fixed = ["Zapdos Notes", "Crear comando", "Ajustes"];
+        let fixed = [
+            ("n", "Zapdos Notes"),
+            ("c", "Crear comando"),
+            ("a", "Ajustes"),
+        ];
         let rank = |q| rank(&c.commands, &fixed, &[], q, &Recents::default());
         // «cre»: el prefijo de «Crear comando» antes que la subcadena de «Recrear»; las
         // letras sueltas de «Traducir…» y «Explicar…» no cuentan.
@@ -443,7 +458,7 @@ mod tests {
             ("f", "F", ""),
             ("g", "G", ""),
         ]);
-        let n = |r: &Recents| suggestions(&c.commands, &rank(&c.commands, &[], &[], "", r), r);
+        let n = |r: &Recents| suggestions(&c.commands, &[], &rank(&c.commands, &[], &[], "", r), r);
         assert_eq!(n(&Recents::default()), 0);
         let mut r = Recents::default();
         r.record("c", 10);
@@ -623,6 +638,20 @@ mod tests {
                 ("Comandos", "a")
             ]
         );
+    }
+
+    #[test]
+    fn una_fila_fija_usada_tambien_es_sugerencia() {
+        let c = config(&[("a", "A", ""), ("b", "B", "")]);
+        let mut recents = Recents::default();
+        recents.record("b", 10);
+        recents.record("zapdos:notas", 20);
+        let rows = rows(&c.commands, &fixed(), &[], &recents, "");
+        assert_eq!(
+            sections(&rows),
+            [("Sugerencias", "zapdos:notas"), ("Comandos", "a")]
+        );
+        assert_eq!(ids_of(&rows)[..3], ["zapdos:notas", "b", "a"]);
     }
 
     #[test]

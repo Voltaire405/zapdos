@@ -158,6 +158,16 @@ fn pick_and_run(
     let Ok(Some(choice)) = choice.recv() else {
         return;
     };
+    let fixed_used = match &choice {
+        Choice::Notes => Some(NOTES_ROW),
+        Choice::Paste { .. } => Some(CLIPBOARD_ROW),
+        Choice::Import => Some(IMPORT_ROW),
+        Choice::Export { command: None } => Some(EXPORT_ROW),
+        _ => None,
+    };
+    if let Some(id) = fixed_used {
+        record_recent(app, recents.clone(), id);
+    }
     let (id, arguments, source) = match choice {
         Choice::Chat => {
             super::BACK_TO_LAUNCHER.store(true, Ordering::Relaxed);
@@ -197,14 +207,7 @@ fn pick_and_run(
     let Some(command) = config.command(&id) else {
         return;
     };
-    if let Some(path) = recents_path(app) {
-        let mut recents = recents;
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
-        recents.record(&id, now);
-        let _ = std::fs::write(path, recents.to_json());
-    }
+    record_recent(app, recents, &id);
     // Antes de leer la key: el diálogo del llavero nunca recibe el ⌘C simulado.
     let pick = source.as_deref().and_then(Marker::from_source);
     let launch = match launch.read(command, pick.as_ref(), &mut || yield_keyboard(&window)) {
@@ -239,6 +242,17 @@ pub(crate) fn yield_keyboard(window: &tauri::WebviewWindow) -> bool {
         std::thread::sleep(FOCUS_POLL);
     }
     true
+}
+
+fn record_recent(app: &AppHandle, mut recents: Recents, id: &str) {
+    let Some(path) = recents_path(app) else {
+        return;
+    };
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    recents.record(id, now);
+    let _ = std::fs::write(path, recents.to_json());
 }
 
 fn recents_path(app: &AppHandle) -> Option<PathBuf> {
