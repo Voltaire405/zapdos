@@ -781,7 +781,8 @@ pub fn update_command(src: &str, id: &str, draft: &Draft) -> Result<String, Stri
 }
 
 /// Lo que hace ⌘Enter en el editor: actualiza el comando `id`, o crea uno si no existe (se
-/// borró tras dejar su Borrador: el Borrador gana), copia `from` si duplica, o crea uno nuevo.
+/// borró tras dejar su Borrador: el Borrador gana), copia `from` si duplica (si `from` se borró,
+/// crea uno nuevo), o crea uno nuevo.
 /// Devuelve el texto y el id del comando guardado.
 pub fn save_command(
     src: &str,
@@ -796,8 +797,8 @@ pub fn save_command(
     };
     match (id, from) {
         (Some(id), _) if exists(id) => update_command(src, id, draft).map(|out| (out, id.into())),
-        (Some(_), _) | (None, None) => create_command(src, draft),
-        (None, Some(from)) => duplicate_command(src, from, draft),
+        (None, Some(from)) if exists(from) => duplicate_command(src, from, draft),
+        _ => create_command(src, draft),
     }
 }
 
@@ -1188,6 +1189,18 @@ mod tests {
         let d = draft("Corregir a medias", "arregla {selection}");
         let (out, id) = save_command(&src, Some("fix"), None, &d).unwrap();
         assert_eq!(id, "corregir-a-medias");
+        assert_eq!(
+            Config::parse(&out).unwrap().command(&id).unwrap().draft(),
+            d
+        );
+    }
+
+    #[test]
+    fn guardar_la_copia_de_un_comando_borrado_crea_un_comando_nuevo() {
+        let src = delete_command(VALID, "fix").unwrap();
+        let d = draft("Copia a medias", "arregla {selection}");
+        let (out, id) = save_command(&src, None, Some("fix"), &d).unwrap();
+        assert_eq!(id, "copia-a-medias");
         assert_eq!(
             Config::parse(&out).unwrap().command(&id).unwrap().draft(),
             d

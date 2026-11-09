@@ -89,23 +89,21 @@ pub fn editor_state(
 }
 
 /// Lo guardado del comando `id`, una copia de `from` sin atajo (Duplicar, sin guardar aún) o el
-/// formulario vacío (los dos `None`: «Crear comando», o `id` si el comando se borró: su
-/// Borrador sigue como el de un comando nuevo).
+/// formulario vacío (los dos `None`: «Crear comando»). Si `id` o `from` se borraron, su Borrador
+/// sigue como el de un comando nuevo: parte del formulario vacío.
 fn baseline(config: &Config, id: &Option<String>, from: &Option<String>) -> Result<Draft, String> {
     Ok(match (id, from) {
         (Some(id), _) => config
             .command(id)
             .map_or_else(Draft::default, |c| c.draft()),
-        (None, Some(from)) => {
-            let original = (config.command(from))
-                .map(|c| c.draft())
-                .ok_or_else(|| format!("El comando `{from}` no existe"))?;
+        (None, Some(from)) => config.command(from).map_or_else(Draft::default, |c| {
+            let original = c.draft();
             Draft {
                 title: format!("{} (copia)", original.title),
                 hotkey: None,
                 ..original
             }
-        }
+        }),
         (None, None) => Draft::default(),
     })
 }
@@ -266,6 +264,13 @@ mod tests {
     fn el_editor_de_un_comando_que_ya_no_existe_parte_del_formulario_vacio() {
         let config = Config::parse("").unwrap();
         let saved = baseline(&config, &Some("borrado".into()), &None).unwrap();
+        assert_eq!(saved, Draft::default());
+    }
+
+    #[test]
+    fn la_copia_de_un_comando_borrado_parte_del_formulario_vacio() {
+        let config = Config::parse("").unwrap();
+        let saved = baseline(&config, &None, &Some("borrado".into())).unwrap();
         assert_eq!(saved, Draft::default());
     }
 
