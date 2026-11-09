@@ -5,7 +5,7 @@
 Para iterar sobre la UI sin recompilar: cierra el Zapdos instalado (instancia única) y arranca
 
 ```sh
-cd app && ui/node_modules/.bin/tauri dev
+make dev   # = cd app && ui/node_modules/.bin/tauri dev
 ```
 
 Levanta Vite en `localhost:5173` y la app de depuración (`target/debug/zapdos`) cargando la UI desde él.
