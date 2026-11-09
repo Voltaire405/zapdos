@@ -7,7 +7,7 @@ import notas from "./assets/badges/notas.png";
 import portapapeles from "./assets/badges/portapapeles.png";
 import { glyphsUrl } from "./Glyph";
 import { PopupView } from "./Popup";
-import { menuItems, menuTyped, SOURCE_LABEL, USES, hints, initial, onKey, opened, typed, type Choice, type Row, type RowKind, type State } from "./keys";
+import { menuItems, menuTyped, SOURCE_LABEL, USES, hints, initial, onKey, opened, step, typed, type Choice, type Row, type RowKind, type State } from "./keys";
 
 /** El badge de cada fila fija que tiene uno propio; el resto, el de comandos. */
 const BADGES: Partial<Record<RowKind, string>> = { settings: ajustes, notes: notas, clipboard: portapapeles };
@@ -112,6 +112,11 @@ export function Launcher({
     follow.current = r.state.selected !== state.selected;
     change(r.state);
     const fx = r.effect;
+    // Rust cambia las filas (descartar, eliminar) y la resaltada se queda dentro de la lista.
+    const reload = (rows: Row[]) => {
+      setRows(rows);
+      setState({ ...r.state, selected: step(r.state.selected, rows.length, 0) });
+    };
     if (fx?.type === "launch") {
       onLaunch(fx.review);
       choose({ type: "run", id: fx.id, arguments: fx.arguments, source: fx.source });
@@ -130,18 +135,12 @@ export function Launcher({
       onEdit(key.type === "command" ? key.id : null, key.type === "copy" ? key.from : undefined);
     } else if (fx?.type === "discard") {
       // Rust descarta el Borrador y devuelve las filas sin él.
-      invoke<Row[]>("discard_draft", { key: fx.key, query: r.state.query }).then((rows) => {
-        setRows(rows);
-        setState({ ...r.state, selected: Math.min(r.state.selected, Math.max(rows.length - 1, 0)) });
-      });
+      invoke<Row[]>("discard_draft", { key: fx.key, query: r.state.query }).then(reload);
     } else if (fx?.type === "duplicate") {
       onEdit(null, fx.id);
     } else if (fx?.type === "delete") {
       // Rust borra, rearma los atajos y devuelve las filas sin el comando.
-      invoke<Row[]>("delete_command", { id: fx.id, query: r.state.query }).then((rows) => {
-        setRows(rows);
-        setState({ ...r.state, selected: Math.min(r.state.selected, Math.max(rows.length - 1, 0)) });
-      });
+      invoke<Row[]>("delete_command", { id: fx.id, query: r.state.query }).then(reload);
     } else if (fx?.type === "import") {
       // Rust cierra el launcher y abre el panel de abrir archivo; no hay vista de resultado.
       choose({ type: "import" });
@@ -195,6 +194,7 @@ export function Launcher({
 
   const args = rows[state.selected]?.arguments ?? [];
   const sources = rows[state.selected]?.sources ?? [];
+  const actions = menuItems(state.menuQuery, rows[state.selected]?.kind === "draft");
   return (
     // Un clic en un hueco (sin campo ni botón) no quita el foco al campo.
     <main ref={root} onMouseDown={(e) => !(e.target as HTMLElement).closest("input, button, label") && e.preventDefault()}>
@@ -306,14 +306,14 @@ export function Launcher({
           label="Acciones"
           title={rows[state.selected]?.title}
           placeholder="Buscar acciones…"
-          items={menuItems(state.menuQuery, rows[state.selected]?.kind === "draft")}
+          items={actions}
           at={state.menu}
           query={state.menuQuery}
           inputRef={menuInput}
           onKeyDown={keyDown}
           onHover={(i) => setState({ ...state, menu: i })}
           onPick={(a) => {
-            setState({ ...state, menu: menuItems(state.menuQuery, rows[state.selected]?.kind === "draft").indexOf(a) });
+            setState({ ...state, menu: actions.indexOf(a) });
             setTimeout(() => key("Enter"));
           }}
           onQuery={(q) => setState(menuTyped(state, q))}

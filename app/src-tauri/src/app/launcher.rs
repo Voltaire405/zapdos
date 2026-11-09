@@ -335,17 +335,11 @@ pub async fn delete_command(app: AppHandle, id: String, query: String) -> Result
         }
     };
     eprintln!("zapdos: comando eliminado id={id}");
-    let state = app.state::<Picking>();
-    let mut picking = state.0.lock().unwrap();
-    let Some(picker) = picking.as_mut() else {
-        return Ok(vec![]);
-    };
-    if let Some(config) = config {
-        picker.config = config;
-    }
-    let rows = picker.rows(&query);
-    log_rows(&rows);
-    Ok(rows)
+    Ok(refreshed(&app, &query, |picker| {
+        if let Some(config) = config {
+            picker.config = config;
+        }
+    }))
 }
 
 /// ⌘K → Descartar borrador: quita el Borrador `key` del disco y devuelve las filas de `query`
@@ -359,15 +353,23 @@ pub fn discard_draft(app: AppHandle, key: drafts::Key, query: String) -> Result<
             format!("No se pudo descartar el borrador: {e}")
         })?;
     eprintln!("zapdos: borrador descartado key={key}");
+    Ok(refreshed(&app, &query, |picker| {
+        picker.drafts.retain(|d| d.key != key)
+    }))
+}
+
+/// Tras cambiar lo que muestra el launcher abierto (`change` actualiza su `Picker`): las filas
+/// de `query`; vacías si ya no hay launcher abierto.
+fn refreshed(app: &AppHandle, query: &str, change: impl FnOnce(&mut Picker)) -> Vec<Row> {
     let state = app.state::<Picking>();
     let mut picking = state.0.lock().unwrap();
     let Some(picker) = picking.as_mut() else {
-        return Ok(vec![]);
+        return vec![];
     };
-    picker.drafts.retain(|d| d.key != key);
-    let rows = picker.rows(&query);
+    change(picker);
+    let rows = picker.rows(query);
     log_rows(&rows);
-    Ok(rows)
+    rows
 }
 
 /// Solo en depuración (e2e): las filas que muestra el launcher, al abrirse y al eliminar.

@@ -331,6 +331,15 @@ type_text() { osa "tell application \"System Events\" to keystroke \"$1\""; }
 # marcadores. Elegir una fila va por el hook `--launcher=<id>` (escribir en el panel no
 # funciona con System Events, ver abajo); es el mismo canal que Enter.
 pick() { "$APP/Contents/MacOS/zapdos" --launcher="$1" "${@:2}"; } # id, --arg=<nombre>=<valor>…
+# Las teclas del launcher y del editor van por `--launcher-key` y `--editor-key`: no salen en el log.
+lk() { "$APP/Contents/MacOS/zapdos" "--launcher-key=$1"; sleep 0.3; }
+ek() { "$APP/Contents/MacOS/zapdos" "--editor-key=$1"; sleep 0.3; }
+last_rows() { grep 'launcher filas=' "$LOG" | tail -1 | sed 's/.*filas=//' | tr ',' '\n'; }
+highlight() { # id: baja hasta su fila en el launcher recién abierto
+  local i n; i=$(last_rows | grep -nx "$1" | cut -d: -f1)
+  [[ -n "$i" ]] || return 1
+  for ((n = 1; n < i; n++)); do lk ArrowDown; done
+}
 
 if want launcher; then
 
@@ -794,10 +803,10 @@ check_editor() {
   local opened editors; opened=$(count "launcher visible_ms"); editors=$(count "editor id=gritar")
   launcher
   if wait_count "launcher visible_ms" $((opened + 1)) 5 && wait_key 3; then
-    "$APP/Contents/MacOS/zapdos" --launcher-key=Meta+k; sleep 0.3   # la tecla del menú no sale en el log
+    lk Meta+k
     # Ejecutar y Ejecutar sin acción van antes: Editar es la tercera.
-    for _ in 1 2; do "$APP/Contents/MacOS/zapdos" --launcher-key=ArrowDown; sleep 0.3; done
-    "$APP/Contents/MacOS/zapdos" --launcher-key=Enter
+    lk ArrowDown; lk ArrowDown
+    lk Enter
     if wait_count "editor id=gritar" $((editors + 1)) 5; then
       # Clic fuera oculta el panel; el atajo del launcher cierra el editor sin cambios y abre la
       # búsqueda (launcher-seams 03): ni vuelve al editor ni deja Borrador.
@@ -813,9 +822,7 @@ check_editor() {
       fi
       # ⌘K → Editar otra vez y Esc: vuelve al launcher.
       wait_key 3 || true
-      "$APP/Contents/MacOS/zapdos" --launcher-key=Meta+k; sleep 0.3
-      for _ in 1 2; do "$APP/Contents/MacOS/zapdos" --launcher-key=ArrowDown; sleep 0.3; done
-      "$APP/Contents/MacOS/zapdos" --launcher-key=Enter
+      lk Meta+k; lk ArrowDown; lk ArrowDown; lk Enter
       wait_count "editor id=gritar" $((editors + 2)) 5 || true
       sleep 0.5; key 53                  # Esc (el editor listo para Esc no sale en el log)
       if wait_count "launcher visible_ms" $((opened + 3)) 5; then
@@ -880,14 +887,6 @@ check_duplicate_delete() {
   say "Duplicar y eliminar desde ⌘K; atajo de comando con el editor sin guardar"
   cp "$TOML" "$OUT/commands.orig.toml"
   local z="$APP/Contents/MacOS/zapdos"
-  lk() { "$z" "--launcher-key=$1"; sleep 0.3; }   # las teclas del panel no salen en el log
-  ek() { "$z" "--editor-key=$1"; sleep 0.3; }
-  last_rows() { grep 'launcher filas=' "$LOG" | tail -1 | sed 's/.*filas=//' | tr ',' '\n'; }
-  highlight() { # id: baja hasta su fila en el launcher recién abierto
-    local i n; i=$(last_rows | grep -nx "$1" | cut -d: -f1)
-    [[ -n "$i" ]] || return 1
-    for ((n = 1; n < i; n++)); do lk ArrowDown; done
-  }
   field() { # id, campo: el valor en el toml (o «-» si no está)
     python3 -c 'import tomllib,sys; c=[x for x in tomllib.load(open(sys.argv[1],"rb")).get("command",[]) if x["id"]==sys.argv[2]]; print(c[0].get(sys.argv[3],"-") if c else "sin comando")' "$TOML" "$1" "$2"
   }
@@ -985,10 +984,6 @@ check_drafts() {
   say "Borrador: Esc con cambios, reabrirlo y guardarlo"
   cp "$TOML" "$OUT/commands.orig.toml"
   local z="$APP/Contents/MacOS/zapdos" drafts="$OUT/drafts.json"
-  lk() { "$z" "--launcher-key=$1"; sleep 0.3; }
-  ek() { "$z" "--editor-key=$1"; sleep 0.3; }
-  last_rows() { grep 'launcher filas=' "$LOG" | tail -1 | sed 's/.*filas=//' | tr ',' '\n'; }
-  highlight() { local i n; i=$(last_rows | grep -nx "$1" | cut -d: -f1); [[ -n "$i" ]] || return 1; for ((n = 1; n < i; n++)); do lk ArrowDown; done; }
   local opened editors rows saved
   pick close; wait_hidden 2 || true
   opened=$(count "launcher visible_ms"); editors=$(count "editor id=mayus")
