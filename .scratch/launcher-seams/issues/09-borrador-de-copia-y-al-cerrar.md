@@ -16,3 +16,7 @@ Parent: `.scratch/launcher-seams/spec.md`
 - [x] Test de tabla: visible con el editor con cambios → cerrar y Borrador.
 - [x] Una copia sin cambios no deja Borrador.
 - [x] Suite liviano verde.
+
+## Comments
+
+- Tras code-review (commit d23c699): con el **editor** a la vista, el atajo de la ventana ya no cierra; deja el Borrador y abre su vista (historias 3, 5 y 6 de la spec). «Visible → cerrar» sigue valiendo para el resto de vistas. Ver Further Notes de la spec.
