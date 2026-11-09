@@ -98,6 +98,10 @@ _Avoid_: paleta de comandos, spotlight, buscador
 Vista del launcher con el formulario de un comando: nombre, prompt, modelo, esfuerzo de razonamiento, acción primaria y atajo.
 _Avoid_: formulario, create command
 
+**Borrador**:
+Los cambios sin guardar de un **Editor de comandos** que se dejó, por Esc o por cualquier atajo. Hay uno por comando editado y uno para el comando nuevo. Sobrevive a cerrar Zapdos hasta que se guarda o se descarta. El launcher los muestra en la sección «Borradores», encima de las sugerencias, y Enter lo reabre en el editor.
+_Avoid_: draft, cambios pendientes, sin guardar
+
 **Vista de chat**:
 Vista de la ventana de Zapdos con el **Chat**: cabecera con atrás, mensajes (el resultado de un comando es el primero) y una barra con el campo de mensaje. Enter con el campo vacío ejecuta la acción primaria sobre la última respuesta; con texto, lo envía. ⌘K abre el menú de acciones. Esc retrocede al launcher (o oculta la ventana si no se llegó desde él) y Tab, desde el launcher, avanza hasta ella.
 _Avoid_: vista de resultado, panel de resultado, panel flotante, popup
