@@ -31,6 +31,8 @@
   /* La cara del campo del chat en relieve: más tenue que la de los botones, para que el
      placeholder (--muted) siga en AA sobre ella y el resplandor. */
   --relief-face: rgb(255 255 255 / 0.03);
+  /* Base oscura del campo del chat, bajo la cara en relieve: separa el texto del vidrio claro. */
+  --chat-input-base: rgb(0 0 0 / 0.25);
   /* Borde del campo del chat al enfocarlo: el dorado, atenuado. */
   --accent-soft: rgb(244 188 53 / 0.45);
   /* Interior del campo del chat: un toque synthwave (rosa neón → violeta → cian) que entra desde
@@ -1049,7 +1051,7 @@ pre {
   font-size: 15px;
   /* El mismo alto relieve que los botones redondos; el botón de enviar va dentro, a la derecha. */
   padding-right: 4px;
-  background: linear-gradient(to bottom, var(--relief-face), transparent);
+  background: linear-gradient(to bottom, var(--relief-face), transparent), var(--chat-input-base);
   border: 1px solid var(--relief-edge);
   box-shadow:
     inset 0 1px 0 var(--relief-shine),

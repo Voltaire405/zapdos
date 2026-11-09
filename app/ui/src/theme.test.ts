@@ -112,12 +112,12 @@ test("--fg sobre los botones en relieve del chat cumple AA", () => {
   assert.ok(c >= 4.5, `${c.toFixed(2)}:1`);
 });
 
-// Campo del chat: cada parada del degradado synthwave sobre su cara en relieve y el panel (peor caso: escritorio
+// Campo del chat: cada parada del degradado synthwave sobre su cara en relieve, su base oscura y el panel (peor caso: escritorio
 // blanco). Sin --chip debajo: con él, --muted ya baja de AA.
 for (const stop of ["synth-pink", "synth-violet", "synth-cyan"]) {
   for (const fg of ["fg", "muted"]) {
     test(`--${fg} sobre --${stop} del campo del chat cumple AA`, () => {
-      const face = over(parse(token("relief-face")), panel);
+      const face = over(parse(token("relief-face")), over(parse(token("chat-input-base")), panel));
       const c = contrast(parse(token(fg)), over(parse(token(stop)), face));
       assert.ok(c >= 4.5, `${c.toFixed(2)}:1`);
     });
