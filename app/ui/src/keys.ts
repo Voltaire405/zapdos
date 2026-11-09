@@ -125,9 +125,12 @@ export type Step = { menu: Menu | null; pick: number | null };
 /** Lo escrito en el filtro: resalta la primera coincidencia. */
 export const menuSearch = (m: Menu, query: string): Menu => ({ ...m, query, at: 0 });
 
+/** El menú `m` ya preguntando «¿seguro?» sobre la opción `at` (atajos que saltan directo a confirmar). */
+export const menuAsk = <M extends Menu>(m: M, at: number): M => ({ ...m, at, confirming: true });
+
 /** Elegir la opción `at` (Enter o clic); si pide confirmación (`ask`), antes pregunta. */
 export function menuPick(m: Menu, at: number, ask: boolean): Step {
-  return ask ? { menu: { ...m, at, confirming: true }, pick: null } : { menu: { ...m, at }, pick: at };
+  return ask ? { menu: menuAsk(m, at), pick: null } : { menu: { ...m, at }, pick: at };
 }
 
 /** Una tecla en un menú de `count` opciones, sobre `navigate`. Preguntando: Enter confirma, Esc

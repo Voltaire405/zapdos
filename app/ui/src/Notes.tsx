@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { MENU, type Menu as KeysMenu } from "./keys";
+import { MENU, menuAsk, type Menu as KeysMenu } from "./keys";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -216,7 +216,7 @@ export function Notes() {
         return note && remove(note.id);
       case "delete_all":
         // Pregunta antes, como al elegirla en el menú.
-        return setMenu({ ...MENU, kind: "actions", at: actions("").findIndex((o) => o.id === "delete_all"), confirming: true });
+        return setMenu(menuAsk({ ...MENU, kind: "actions" as const }, actions("").findIndex((o) => o.id === "delete_all")));
     }
   };
 

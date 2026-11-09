@@ -4,7 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { Dropdown } from "./Dropdown";
 import { Glyph } from "./Glyph";
 import { Popup } from "./Popup";
-import { MENU, step, type Choice, type Menu } from "./keys";
+import { MENU, menuAsk, step, type Choice, type Menu } from "./keys";
 import { FILTERS, KIND, actions, info, menuItems, section, selectedIndex, shortcut, visible, type ActionId, type Entry, type Filter } from "./clipboardState";
 
 /** El historial del portapapeles, dentro del launcher: lista a la izquierda, la entrada a la
@@ -95,7 +95,7 @@ export function ClipboardHistory({ target, standalone, onBack }: { target: strin
     if (e.key === "Escape") return handled(), query ? (setQuery(""), reset()) : back();
     const id = shortcut(k, all);
     // Eliminar todo pregunta antes, como desde el menú.
-    if (id === "deleteAll") return handled(), setMenu({ ...MENU, at: all.findIndex((a) => a.id === id), confirming: true });
+    if (id === "deleteAll") return handled(), setMenu(menuAsk(MENU, all.findIndex((a) => a.id === id)));
     if (id) return handled(), run(id);
   };
   const keyDownRef = useRef(keyDown);
