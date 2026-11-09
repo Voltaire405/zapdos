@@ -6,9 +6,9 @@ Parent: `.scratch/launcher-seams/spec.md`
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Tests sin React de la función: detenerse en ambos extremos, Enter y Esc como efecto y Enter con la lista vacía.
-- [ ] Los tests actuales de `keys.test.ts` siguen verdes sin cambiar de comportamiento.
-- [ ] Ningún menú da la vuelta.
-- [ ] Suite liviano verde.
+- [x] Tests sin React de la función: detenerse en ambos extremos, Enter y Esc como efecto y Enter con la lista vacía.
+- [x] Los tests actuales de `keys.test.ts` siguen verdes sin cambiar de comportamiento.
+- [x] Ningún menú da la vuelta.
+- [x] Suite liviano verde.

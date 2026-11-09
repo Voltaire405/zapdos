@@ -28,6 +28,7 @@ mod app {
     mod notes;
     mod recorder;
     mod settings;
+    mod shortcut;
     mod status_icon;
 
     use crate::hotkey::PressGate;

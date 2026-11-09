@@ -249,6 +249,8 @@ Manual (sin script):
 - Con Spotlight activo, «Usar ⌘Space» muestra la guía y «Abrir ajustes de Teclado» abre System Settings → Keyboard. Tras desactivar Spotlight, «Usar ⌘Space» lo guarda y ⌘Space abre el launcher.
 - Pulsar ⌘Q mientras graba: comprobar que no cierra Zapdos (el menú por defecto de Tauri podría atraparlo antes que el WebView).
 
+Qué hace cada atajo del launcher y del historial según la ventana, el Resultado pendiente y el editor lo decide una función pura con test de tabla: `cargo test -p zapdos shortcut`.
+
 ### Fase 2 — launcher con el teclado real (manual)
 
 Las teclas simuladas por System Events no llegan al campo de búsqueda del panel no activante, así que `e2e-fase2.sh` no escribe en el launcher (se puede forzar con `LAUNCHER_TYPING=1`). Con el teclado real:

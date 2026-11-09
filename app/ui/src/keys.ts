@@ -75,6 +75,54 @@ export function menuTyped(s: State, text: string): State {
   return { ...s, menuQuery: text, menu: 0 };
 }
 
+/** Mueve el resaltado `delta` filas y se detiene en el primero y el último: no da la vuelta. */
+export function step(at: number, count: number, delta: number): number {
+  return Math.max(0, Math.min(at + delta, count - 1));
+}
+
+/** Lo que una tecla hace en una lista: dónde queda el resaltado y, si acaso, un efecto. */
+export type Nav = { at: number; effect: "pick" | "close" | null };
+
+/** ↑/↓ mueven el resaltado (sin dar la vuelta), Enter elige y Esc cierra; con la lista vacía Enter
+ * no elige. `null` = otra tecla, que es del campo de búsqueda de la lista. */
+export function navigate(at: number, count: number, key: string): Nav | null {
+  if (key === "ArrowDown") return { at: step(at, count, 1), effect: null };
+  if (key === "ArrowUp") return { at: step(at, count, -1), effect: null };
+  if (key === "Enter") return { at, effect: count ? "pick" : null };
+  if (key === "Escape") return { at, effect: "close" };
+  return null;
+}
+
+/** El menú emergente de una vista: el resaltado, lo escrito en su filtro y si pregunta «¿seguro?». */
+export type Menu = { at: number; query: string; confirming: boolean };
+export const MENU: Menu = { at: 0, query: "", confirming: false };
+
+/** Lo que una tecla o un clic hacen en un menú: cómo queda (`null` = cerrado) y qué opción se elige. */
+export type Step = { menu: Menu | null; pick: number | null };
+
+/** Lo escrito en el filtro: resalta la primera coincidencia. */
+export const menuSearch = (m: Menu, query: string): Menu => ({ ...m, query, at: 0 });
+
+/** Elegir la opción `at` (Enter o clic); si pide confirmación (`ask`), antes pregunta. */
+export function menuPick(m: Menu, at: number, ask: boolean): Step {
+  return ask ? { menu: { ...m, at, confirming: true }, pick: null } : { menu: { ...m, at }, pick: at };
+}
+
+/** Una tecla en un menú de `count` opciones, sobre `navigate`. Preguntando: Enter confirma, Esc
+ * cancela (y cierra) y cualquier otra tecla no hace nada. `ask`: la opción resaltada pide confirmar.
+ * `null` = otra tecla, que es del filtro del menú. */
+export function menuKey(m: Menu, count: number, key: string, ask = false): Step | null {
+  if (m.confirming) {
+    if (key === "Enter") return { menu: { ...m, confirming: false }, pick: m.at };
+    return { menu: key === "Escape" ? null : m, pick: null };
+  }
+  const nav = navigate(m.at, count, key);
+  if (!nav) return null;
+  if (nav.effect === "close") return { menu: null, pick: null };
+  if (nav.effect === "pick") return menuPick(m, m.at, ask);
+  return { menu: { ...m, at: nav.at }, pick: null };
+}
+
 export type Key = { key: string; meta: boolean; ctrl: boolean; shift: boolean };
 
 export type Effect =
@@ -191,10 +239,10 @@ export function onKey(s: State, rows: Row[], k: Key): { state: State; effect: Ef
   const select = (i: number) => done({ ...initial, query: s.query, selected: i });
   const cmdK = k.meta && k.key === "k";
   if (s.confirm !== null) {
+    const r = menuKey({ ...MENU, confirming: true }, 0, k.key)!;
     const closed = { ...s, confirm: null };
-    if (k.key === "Enter") return done(closed, { type: "delete", id: s.confirm });
-    if (k.key === "Escape") return done(closed);
-    return done(s);
+    if (r.pick !== null) return done(closed, { type: "delete", id: s.confirm });
+    return done(r.menu ? s : closed);
   }
   // Ejecutar el comando resaltado (Enter, ⌘Enter o desde el menú): sin un argumento obligatorio,
   // lo marca y le da el foco.
@@ -209,12 +257,12 @@ export function onKey(s: State, rows: Row[], k: Key): { state: State; effect: Ef
   if (s.menu !== null) {
     const items = menuItems(s.menuQuery);
     const closed = { ...s, menu: null, menuQuery: "" };
-    if (k.key === "ArrowDown") return done({ ...s, menu: Math.min(s.menu + 1, Math.max(items.length - 1, 0)) });
-    if (k.key === "ArrowUp") return done({ ...s, menu: Math.max(s.menu - 1, 0) });
-    if (k.key === "Escape" || cmdK) return done(closed);
-    if (k.key === "Enter") {
-      const action = items[s.menu]?.id;
-      if (!action) return done(s);
+    if (cmdK) return done(closed);
+    const r = menuKey({ ...MENU, at: s.menu, query: s.menuQuery }, items.length, k.key);
+    if (r) {
+      if (!r.menu) return done(closed);
+      if (r.pick === null) return done({ ...s, menu: r.menu.at });
+      const action = items[r.pick].id;
       if (action === "run" || action === "review") return launch(closed, action === "review");
       if (action === "settings") return done(closed, { type: "settings" });
       if (action === "delete") return done({ ...closed, confirm: row.id });
@@ -231,9 +279,9 @@ export function onKey(s: State, rows: Row[], k: Key): { state: State; effect: Ef
     return done({ ...s, source: (s.source + (k.key === "ArrowLeft" ? n - 1 : 1)) % n });
   }
   if (k.key === "ArrowDown" || (k.ctrl && k.key === "n")) {
-    return select(Math.min(s.selected + 1, rows.length - 1));
+    return select(step(s.selected, rows.length, 1));
   }
-  if (k.key === "ArrowUp" || (k.ctrl && k.key === "p")) return select(Math.max(s.selected - 1, 0));
+  if (k.key === "ArrowUp" || (k.ctrl && k.key === "p")) return select(step(s.selected, rows.length, -1));
   if (k.meta && k.key === ",") return done(s, { type: "settings" });
   if (k.key === "Escape") {
     if (s.field !== null || s.radio) return done({ ...s, field: null, radio: false });
