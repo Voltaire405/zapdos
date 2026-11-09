@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 use zapdos_core::config::{Argument, Config, Marker};
+use zapdos_core::drafts;
 use zapdos_core::in_flight::Ticket;
 use zapdos_core::invocation::{FOCUS_POLL, FOCUS_TIMEOUT};
 use zapdos_core::invocation::{Launch, Outcome};
@@ -54,6 +55,8 @@ type Choice = (String, HashMap<String, String>, Option<String>);
 struct Picker {
     config: Arc<Config>,
     recents: Recents,
+    /// Los Borradores al abrir el launcher, del último guardado al primero.
+    drafts: Vec<drafts::Entry>,
     choice: mpsc::Sender<Option<Choice>>,
 }
 
@@ -84,8 +87,10 @@ pub struct Row {
     /// Las fuentes entre las que elige el usuario (radios); vacío si el prompt no tiene `{a|b}`.
     sources: Vec<&'static str>,
     /// El encabezado que va sobre esta fila («Sugerencias», «Comandos»); solo la primera de
-    /// cada sección, y solo con la búsqueda vacía y algún comando ya usado.
+    /// cada sección, y solo con la búsqueda vacía y algún comando ya usado (o algún Borrador).
     section: Option<&'static str>,
+    /// La clave del Borrador (`drafts::Entry::key`) si la fila es uno; Enter lo abre en el editor.
+    draft: Option<String>,
 }
 
 /// Registra el atajo de `[launcher]` (`hotkey_macos` manda sobre `hotkey`).
@@ -175,6 +180,7 @@ fn pick_and_run(
     let picker = Picker {
         config: config.clone(),
         recents: recents.clone(),
+        drafts: super::editor::with_drafts(app, |s| s.list()).unwrap_or_default(),
         choice: choice_tx,
     };
     let rows = picker.rows("");
@@ -295,55 +301,80 @@ impl Picker {
             (EXPORT_ROW, EXPORT_TITLE, None),
             (SETTINGS_ROW, SETTINGS_TITLE, Some("⌘,".to_string())),
         ];
-        let titles = fixed.each_ref().map(|(_, title, _)| *title);
+        let searching = !query.trim().is_empty();
+        // Con la búsqueda vacía los Borradores van aparte, primero y en su sección; al buscar se
+        // rankean por título junto con las filas fijas.
+        let ranked: &[drafts::Entry] = if searching { &self.drafts } else { &[] };
+        let titles: Vec<&str> = (fixed.iter().map(|(_, title, _)| *title))
+            .chain(ranked.iter().map(|d| d.title.as_str()))
+            .collect();
         let hits = rank(commands, &titles, query, &self.recents);
         // Sin escribir nada: «Sugerencias» (los 5 usados más recientes) y luego «Comandos».
-        let suggested = if query.trim().is_empty() {
-            suggestions(commands, &hits, &self.recents)
-        } else {
+        let suggested = if searching {
             0
+        } else {
+            suggestions(commands, &hits, &self.recents)
         };
-        hits.into_iter()
+        let draft_row = |d: &drafts::Entry, section| Row {
+            id: format!("borrador:{}", d.key),
+            title: d.title.clone(),
+            hotkey: None,
+            provider: String::new(),
+            model: String::new(),
+            arguments: vec![],
+            uses: vec![],
+            sources: vec![],
+            section,
+            draft: Some(d.key.clone()),
+        };
+        let leading = if searching { &[][..] } else { &self.drafts[..] };
+        let mut rows: Vec<Row> = leading
+            .iter()
             .enumerate()
-            .map(|(n, hit)| {
-                let section = match n {
-                    _ if suggested == 0 => None,
-                    0 => Some("Sugerencias"),
-                    n if n == suggested => Some("Comandos"),
-                    _ => None,
-                };
-                match hit {
-                    Hit::Command(i) => {
-                        let c = &commands[i];
-                        Row {
-                            id: c.id.get_ref().clone(),
-                            title: c.title.clone(),
-                            hotkey: c.hotkey.as_deref().map(symbols),
-                            provider: c.registry_model().provider.to_string(),
-                            model: c.registry_model().id.to_string(),
-                            arguments: c.arguments(),
-                            uses: uses(c),
-                            sources: c.sources(),
-                            section,
-                        }
-                    }
-                    Hit::Fixed(i) => {
-                        let (id, title, hotkey) = fixed[i].clone();
-                        Row {
-                            id: id.into(),
-                            title: title.into(),
-                            hotkey,
-                            provider: String::new(),
-                            model: String::new(),
-                            arguments: vec![],
-                            uses: vec![],
-                            sources: vec![],
-                            section,
-                        }
+            .map(|(n, d)| draft_row(d, (n == 0).then_some("Borradores")))
+            .collect();
+        rows.extend(hits.into_iter().enumerate().map(|(n, hit)| {
+            let section = match n {
+                _ if suggested == 0 => None,
+                0 => Some("Sugerencias"),
+                n if n == suggested => Some("Comandos"),
+                _ => None,
+            };
+            match hit {
+                Hit::Command(i) => {
+                    let c = &commands[i];
+                    Row {
+                        id: c.id.get_ref().clone(),
+                        title: c.title.clone(),
+                        hotkey: c.hotkey.as_deref().map(symbols),
+                        provider: c.registry_model().provider.to_string(),
+                        model: c.registry_model().id.to_string(),
+                        arguments: c.arguments(),
+                        uses: uses(c),
+                        sources: c.sources(),
+                        section,
+                        draft: None,
                     }
                 }
-            })
-            .collect()
+                Hit::Fixed(i) if i < fixed.len() => {
+                    let (id, title, hotkey) = fixed[i].clone();
+                    Row {
+                        id: id.into(),
+                        title: title.into(),
+                        hotkey,
+                        provider: String::new(),
+                        model: String::new(),
+                        arguments: vec![],
+                        uses: vec![],
+                        sources: vec![],
+                        section,
+                        draft: None,
+                    }
+                }
+                Hit::Fixed(i) => draft_row(&ranked[i - fixed.len()], section),
+            }
+        }));
+        rows
     }
 }
 

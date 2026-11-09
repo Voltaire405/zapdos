@@ -7,7 +7,7 @@ import notas from "./assets/badges/notas.png";
 import portapapeles from "./assets/badges/portapapeles.png";
 import { glyphsUrl } from "./Glyph";
 import { Popup } from "./Popup";
-import { CHAT_ROW, CLIPBOARD_ROW, EXPORT_ROW, menuItems, menuTyped, IMPORT_ROW, NOTES_ROW, SETTINGS_ROW, SOURCE_LABEL, USES, hints, initial, onKey, opened, typed, type Row, type State } from "./keys";
+import { CHAT_ROW, CLIPBOARD_ROW, EXPORT_ROW, menuItems, menuTyped, IMPORT_ROW, NOTES_ROW, SETTINGS_ROW, SOURCE_LABEL, USES, NEW_DRAFT, hints, initial, onKey, opened, typed, type Row, type State } from "./keys";
 
 /** El badge de cada fila fija que tiene uno propio; el resto, el de comandos. */
 const BADGES: Record<string, string> = { [SETTINGS_ROW]: ajustes, [NOTES_ROW]: notas, [CLIPBOARD_ROW]: portapapeles };
@@ -122,6 +122,9 @@ export function Launcher({
       invoke("open_settings");
     } else if (fx?.type === "edit") {
       onEdit(fx.id);
+    } else if (fx?.type === "draft") {
+      // El editor retoma el Borrador por sí solo: «Editar» y «Crear comando» lo cargan.
+      onEdit(fx.key === NEW_DRAFT ? null : fx.key);
     } else if (fx?.type === "duplicate") {
       onEdit(null, fx.id);
     } else if (fx?.type === "delete") {
@@ -278,6 +281,7 @@ export function Launcher({
               {r.title}
             </span>
             {r.hotkey && <kbd>{r.hotkey}</kbd>}
+            {r.draft != null && <span className="meta">Borrador</span>}
             {r.model && (
               <span className="meta">
                 {r.provider}/{r.model}

@@ -14,8 +14,10 @@ export type Row = {
   sources: string[];
   /** Los campos que aparecen junto a la búsqueda al resaltarlo. */
   arguments: Argument[];
-  /** El encabezado sobre esta fila («Sugerencias», «Comandos»); solo en la primera de cada sección. */
+  /** El encabezado sobre esta fila («Borradores», «Sugerencias», «Comandos»); solo en la primera de cada sección. */
   section: string | null;
+  /** La clave del Borrador si la fila es uno (el id del comando, o `:nuevo`); Enter lo abre en el editor. */
+  draft: string | null;
 };
 
 /** `{argument name="…" default="…"}` del prompt. */
@@ -90,6 +92,8 @@ export type Effect =
   | { type: "notes" }
   /** La fila «Historial del portapapeles»: su vista, dentro del launcher. */
   | { type: "clipboard" }
+  /** Enter sobre un Borrador: abre el editor con él (`key`: el id del comando, o `:nuevo`). */
+  | { type: "draft"; key: string }
   /** Tab sobre una fila sin campos: abre el chat con lo escrito en la búsqueda como borrador. */
   | { type: "chat"; text: string }
   /** Guarda en un JSON ese comando; `id: null` = todos. */
@@ -111,6 +115,9 @@ export const CREATE_ROW = "zapdos:crear";
 export const IMPORT_ROW = "zapdos:importar";
 /** Id de la fila fija «Exportar comandos» (`launcher::EXPORT_ROW` en Rust). */
 export const EXPORT_ROW = "zapdos:exportar";
+
+/** La clave del Borrador del comando nuevo (`drafts::NEW` en Rust). */
+export const NEW_DRAFT = ":nuevo";
 
 /** Cómo nombra el launcher cada fuente de `Row.sources`. */
 export const SOURCE_LABEL: Record<string, string> = { selection: "Selección", clipboard: "Portapapeles" };
@@ -169,7 +176,7 @@ export function hints(s: State, rows: Row[]): Hint[] {
   if (s.confirm !== null || s.menu !== null) return [];
   const row = rows[s.selected];
   const out: Hint[] = [];
-  if (row) out.push({ label: ENTER_LABEL[row.id] ?? "Ejecutar", keys: ["↵"], key: "Enter" });
+  if (row) out.push({ label: row.draft != null ? "Abrir borrador" : (ENTER_LABEL[row.id] ?? "Ejecutar"), keys: ["↵"], key: "Enter" });
   if (row?.model && s.field === null && !s.radio) out.push({ label: "Acciones", keys: ["⌘", "K"], key: "k", meta: true });
   return out;
 }
@@ -247,6 +254,7 @@ export function onKey(s: State, rows: Row[], k: Key): { state: State; effect: Ef
     const next = stops[(at + (k.shift ? stops.length - 1 : 1)) % stops.length];
     return done({ ...s, field: typeof next === "number" ? next : null, radio: next === "source" });
   }
+  if (k.key === "Enter" && row?.draft != null) return done(s, { type: "draft", key: row.draft });
   if (k.key === "Enter" && row?.id === CREATE_ROW) return done(s, { type: "edit", id: null });
   if (k.key === "Enter" && row?.id === SETTINGS_ROW) return done(s, { type: "settings" });
   if (k.key === "Enter" && row?.id === IMPORT_ROW) return done(s, { type: "import" });

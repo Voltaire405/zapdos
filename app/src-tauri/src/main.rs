@@ -99,6 +99,7 @@ mod app {
                 launcher::delete_command,
                 editor::editor_state,
                 editor::save_command,
+                editor::leave_editor,
                 recorder::check_hotkey,
                 settings::open_settings,
                 settings::settings_state,

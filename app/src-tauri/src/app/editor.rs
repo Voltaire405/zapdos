@@ -2,15 +2,36 @@
 //! configuración vigente y guarda por `ConfigHandle` (toml_edit, recarga y rearme al
 //! instante); la UI nunca escribe el toml.
 
-use super::{current_config, edit_config, launcher, recorder};
+use super::{config_path, current_config, edit_config, launcher, recorder};
 use serde::Serialize;
+use std::sync::Mutex;
 use tauri::{AppHandle, Manager};
-use zapdos_core::config::{Draft, create_command, duplicate_command, update_command};
+use zapdos_core::config::{Config, Draft, create_command, duplicate_command, update_command};
+use zapdos_core::drafts::{self, Store};
 use zapdos_core::models::{self, MODELS};
+
+/// Serializa las lecturas y escrituras de `drafts.json` (cada una lee y reescribe el archivo).
+static DRAFTS: Mutex<()> = Mutex::new(());
+
+/// Los Borradores (`drafts.json`, junto a `commands.toml`) para `f`, con el archivo bloqueado.
+pub fn with_drafts<T>(app: &AppHandle, f: impl FnOnce(&Store) -> T) -> Option<T> {
+    let path = config_path(app)?.with_file_name("drafts.json");
+    let _lock = DRAFTS.lock().unwrap_or_else(|e| e.into_inner());
+    Some(f(&Store::new(path)))
+}
+
+/// La clave del Borrador del editor: el id del comando, o la del comando nuevo.
+fn draft_key(id: &Option<String>) -> &str {
+    id.as_deref().unwrap_or(drafts::NEW)
+}
 
 #[derive(Serialize)]
 pub struct View {
+    /// Lo que muestra el formulario: el Borrador si lo hay, si no lo guardado.
     draft: Draft,
+    /// Lo guardado (o el formulario vacío / la copia): con lo que se compara para saber si
+    /// hay cambios.
+    saved: Draft,
     /// El atajo con los símbolos de macOS (`⌃⌥U`).
     hotkey_label: Option<String>,
     models: Vec<ModelInfo>,
@@ -53,12 +74,35 @@ pub fn editor_state(
             id.as_deref().unwrap_or("nuevo")
         );
     }
+    let saved = baseline(&config, &id, &from)?;
+    // «Editar» y «Crear comando» retoman su Borrador; una copia (Duplicar) parte de lo guardado.
+    let resumed = from
+        .is_none()
+        .then(|| with_drafts(&app, |s| s.get(draft_key(&id))).flatten())
+        .flatten();
+    let draft = resumed.map_or_else(|| saved.clone(), |e| e.draft);
+    let default = (config.default_model.as_ref())
+        .and_then(|m| models::find(m.get_ref()))
+        .or_else(|| models::find(models::DEFAULT_MODEL))
+        .expect("el predeterminado está en el registro");
+    Ok(View {
+        hotkey_label: draft.hotkey.as_deref().map(crate::hotkey::symbols),
+        draft,
+        saved,
+        models: MODELS.iter().map(ModelInfo::from).collect(),
+        default_model: default.into(),
+    })
+}
+
+/// Lo guardado del comando `id`, una copia de `from` sin atajo (Duplicar, sin guardar aún) o el
+/// formulario vacío (los dos `None`: «Crear comando»).
+fn baseline(config: &Config, id: &Option<String>, from: &Option<String>) -> Result<Draft, String> {
     let existing = |id: &str| {
         (config.command(id))
             .map(|c| c.draft())
             .ok_or_else(|| format!("El comando `{id}` no existe"))
     };
-    let draft = match (&id, &from) {
+    Ok(match (id, from) {
         (Some(id), _) => existing(id)?,
         (None, Some(from)) => {
             let original = existing(from)?;
@@ -69,17 +113,29 @@ pub fn editor_state(
             }
         }
         (None, None) => Draft::default(),
-    };
-    let default = (config.default_model.as_ref())
-        .and_then(|m| models::find(m.get_ref()))
-        .or_else(|| models::find(models::DEFAULT_MODEL))
-        .expect("el predeterminado está en el registro");
-    Ok(View {
-        hotkey_label: draft.hotkey.as_deref().map(crate::hotkey::symbols),
-        draft,
-        models: MODELS.iter().map(ModelInfo::from).collect(),
-        default_model: default.into(),
     })
+}
+
+/// Esc o ←: el editor se deja. Si el formulario difiere de lo guardado queda como Borrador; si
+/// no, no queda ninguno. Una copia sin tocar no es el Borrador del comando nuevo ni lo borra.
+#[tauri::command]
+pub fn leave_editor(
+    app: AppHandle,
+    id: Option<String>,
+    from: Option<String>,
+    draft: Draft,
+) -> Result<(), String> {
+    let config = current_config(&app).ok_or("No hay una configuración válida")?;
+    let saved = baseline(&config, &id, &from)?;
+    if from.is_some() && draft == saved {
+        return Ok(());
+    }
+    with_drafts(&app, |s| s.keep(draft_key(&id), &saved, &draft))
+        .ok_or("No se encontró la carpeta de configuración")?
+        .map_err(|e| {
+            eprintln!("zapdos: borrador sin guardar: {e}");
+            format!("No se pudo guardar el borrador: {e}")
+        })
 }
 
 /// ⌘Enter: crea (`id` vacío; copia de `from` si duplica) o actualiza el comando y vuelve al
@@ -92,10 +148,15 @@ pub async fn save_command(
     from: Option<String>,
     draft: Draft,
 ) -> Result<String, String> {
+    let key = from.is_none().then(|| draft_key(&id).to_string());
     let r = save(&app, id, from, &draft);
     match &r {
         Ok(id) => {
             eprintln!("zapdos: comando guardado id={id}");
+            // Guardar descarta su Borrador (el de una copia no es el del comando nuevo).
+            if let Some(key) = key {
+                let _ = with_drafts(&app, |s| s.discard(&key));
+            }
             launcher::open(&app);
         }
         Err(e) => eprintln!("zapdos: comando sin guardar: {e}"),

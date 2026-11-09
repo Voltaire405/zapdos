@@ -809,7 +809,6 @@ pre {
 .editor footer.actions {
   padding-top: 10px;
 }
-.editor .confirm,
 .launcher-confirm {
   position: absolute;
   inset: auto 12px 54px;

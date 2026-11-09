@@ -18,13 +18,14 @@ import {
 } from "./draft";
 
 /** Lo que envía Rust (`editor::View`). */
-type View = { draft: Draft; hotkey_label: string | null; models: ModelInfo[]; default_model: ModelInfo };
+type View = { draft: Draft; saved: Draft; hotkey_label: string | null; models: ModelInfo[]; default_model: ModelInfo };
 type Applied = { status: string; message: string };
 /** El menú `{` del prompt: `typed` si lo abrió la tecla (Esc deja la llave escrita). */
 type MarkerMenu = { index: number; start: number; end: number; typed: boolean; naming: string | null };
 
 /** Editor de comandos: `id` null crea uno nuevo (`from`: una copia de ese comando). ⌘Enter
- * guarda (Rust vuelve al launcher); Esc o ← vuelven, con confirmación si hay cambios. */
+ * guarda (Rust vuelve al launcher); Esc o ← vuelven al launcher, y lo que
+ * hubiera sin guardar queda como Borrador. */
 export function Editor({ id, from, onBack }: { id: string | null; from?: string; onBack: () => void }) {
   const [view, setView] = useState<View>();
   const [draft, setDraft] = useState<Draft>();
@@ -32,7 +33,6 @@ export function Editor({ id, from, onBack }: { id: string | null; from?: string;
   const [error, setError] = useState("");
   const [hotkeyMsg, setHotkeyMsg] = useState("");
   const [tried, setTried] = useState(false);
-  const [confirm, setConfirm] = useState(false);
   const [menu, setMenu] = useState<MarkerMenu | null>(null);
   const prompt = useRef<HTMLTextAreaElement>(null);
   const title = useRef<HTMLInputElement>(null);
@@ -44,7 +44,8 @@ export function Editor({ id, from, onBack }: { id: string | null; from?: string;
   }, [id, from]);
   useEffect(() => title.current?.focus(), [view]);
   // Con cambios sin guardar, Rust ignora los atajos de comando: no descartan el borrador.
-  const dirty = !!view && JSON.stringify(draft) !== JSON.stringify(view.draft);
+  // `saved`: lo guardado, no el Borrador que se retomó.
+  const dirty = !!view && JSON.stringify(draft) !== JSON.stringify(view.saved);
   useEffect(() => void invoke("editor_dirty", { dirty }), [dirty]);
   // Solo en depuración (e2e): `--editor-key=<tecla>` y `--editor-set=<json>` entran como
   // el teclado y los campos, porque System Events no escribe en el panel.
@@ -66,7 +67,12 @@ export function Editor({ id, from, onBack }: { id: string | null; from?: string;
 
   const set = (patch: Partial<Draft>) => setDraft({ ...draft, ...patch });
   const invalid = tried ? missing(draft) : [];
-  const back = () => (dirty ? setConfirm(true) : onBack());
+  // Rust deja el formulario como Borrador si difiere de lo guardado, o no deja nada; el launcher
+  // se abre después, ya con la lista de Borradores al día.
+  const back = () =>
+    invoke("leave_editor", { id, from, draft })
+      .catch((e) => console.error(e))
+      .finally(onBack);
 
   const save = async () => {
     setTried(true);
@@ -125,10 +131,6 @@ export function Editor({ id, from, onBack }: { id: string | null; from?: string;
 
   const keyDown = (e: KeyboardEvent) => {
     if (e.defaultPrevented) return;
-    if (confirm) {
-      if (e.key === "Escape") (e.preventDefault(), setConfirm(false));
-      return;
-    }
     if (e.key === "Enter" && e.metaKey) {
       e.preventDefault();
       save();
@@ -276,17 +278,6 @@ export function Editor({ id, from, onBack }: { id: string | null; from?: string;
           </div>
         </div>
       </section>
-      {confirm && (
-        <div className="confirm" role="alertdialog">
-          <p>¿Descartar los cambios sin guardar?</p>
-          <button type="button" autoFocus onClick={onBack}>
-            Descartar
-          </button>{" "}
-          <button type="button" onClick={() => setConfirm(false)}>
-            Seguir editando
-          </button>
-        </div>
-      )}
       <footer className="actions">
         <div className="pill">
           <button type="button" className="primary" onMouseDown={(e) => (e.preventDefault(), save())}>

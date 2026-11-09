@@ -13,6 +13,7 @@ const row = (id: string, args: Row["arguments"] = [], sources: string[] = []): R
   uses: [],
   sources,
   section: null,
+  draft: null,
 });
 const rows = [
   row("fix"),
@@ -300,4 +301,12 @@ test("sin elegir se lanza con la primera fuente; ←/→ fuera de los radios no 
   const two = [...only, row("other", [], ["selection", "clipboard"])];
   const moved = onKey({ ...initial, source: 1 }, two, key("ArrowDown")).state;
   assert.equal(moved.source, 0);
+});
+
+test("un Borrador: Enter lo abre en el editor y el pie dice «Abrir borrador»", () => {
+  const draft = { ...row("borrador:fix"), model: "", provider: "", draft: "fix" };
+  const s = { ...initial, selected: 3 };
+  const rs = [...rows, draft];
+  assert.deepEqual(onKey(s, rs, key("Enter")).effect, { type: "draft", key: "fix" });
+  assert.deepEqual(hints(s, rs).map((h) => h.label), ["Abrir borrador"]);
 });
