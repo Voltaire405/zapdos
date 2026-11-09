@@ -795,6 +795,8 @@ check_editor() {
   launcher
   if wait_count "launcher visible_ms" $((opened + 1)) 5 && wait_key 3; then
     "$APP/Contents/MacOS/zapdos" --launcher-key=Meta+k; sleep 0.3   # la tecla del menú no sale en el log
+    # Ejecutar y Ejecutar sin acción van antes: Editar es la tercera.
+    for _ in 1 2; do "$APP/Contents/MacOS/zapdos" --launcher-key=ArrowDown; sleep 0.3; done
     "$APP/Contents/MacOS/zapdos" --launcher-key=Enter
     if wait_count "editor id=gritar" $((editors + 1)) 5; then
       # Clic fuera oculta el panel; el atajo del launcher vuelve al mismo editor, sin
@@ -890,7 +892,7 @@ check_duplicate_delete() {
   opened=$(count "launcher visible_ms"); editors=$(count "editor id=mayus")
   launcher
   if wait_count "launcher visible_ms" $((opened + 1)) 5 && wait_key 3 && highlight mayus; then
-    lk Meta+k; lk Enter                       # ⌘K → Editar
+    lk Meta+k; lk ArrowDown; lk ArrowDown; lk Enter   # ⌘K → Editar (la tercera)
     wait_count "editor id=mayus" $((editors + 1)) 5 || true
     "$z" '--editor-set={"title":"Mayúsculas cambiado"}'; sleep 0.5   # rellenar el campo no sale en el log
     ignored=$(count "el editor tiene cambios sin guardar"); ready=$(count "resultado listo")
@@ -913,7 +915,7 @@ check_duplicate_delete() {
   local copy=mayusculas-cambiado-copia
   editors=$(count "editor id=nuevo copia=mayus"); saved=$(count "comando guardado id=$copy$")
   if wait_count "launcher filas=" $((rows + 1)) 5 && wait_key 3 && highlight mayus; then
-    lk Meta+k; lk ArrowDown; lk Enter         # ⌘K → Duplicar
+    lk Meta+k; for _ in 1 2 3; do lk ArrowDown; done; lk Enter   # ⌘K → Duplicar (la cuarta)
     wait_count "editor id=nuevo copia=mayus" $((editors + 1)) 5 || true
     rows=$(count "launcher filas=")
     ek Meta+Enter
@@ -928,7 +930,7 @@ check_duplicate_delete() {
     row "Duplicar: «(copia)» sin atajo" "❌" "el launcher no volvió con «mayus»; $(tail -1 "$LOG")"
   fi
 
-  # ⌘K → Eliminar (la última acción) pide confirmar; Enter confirma.
+  # ⌘K → Eliminar (la sexta acción) pide confirmar; Enter confirma.
   local deleted; deleted=$(count "comando eliminado id=mayus$"); loads=$(count "configuración cargada")
   if wait_key 3 && highlight mayus; then
     lk Meta+k; for _ in 1 2 3 4 5; do lk ArrowDown; done; lk Enter
@@ -954,7 +956,7 @@ check_duplicate_delete() {
         && "$(count "atajo ignorado")" == "$ignored" ]]; then
     row "Eliminar: su atajo no hace nada" "✅" "sin Invocación tras ⌃⌥U"
   else
-    row "Eliminar: su atajo no hace nada" "❌" "listo $ready→$(count "resultado listo"), informes $reports→$(count "^zapdos: app="), ignorados $ignored→$(count "atajo ignorado")"
+    row "Eliminar: su atajo no hace nada" "❌" "listo ${ready}→$(count "resultado listo"), informes ${reports}→$(count "^zapdos: app="), ignorados ${ignored}→$(count "atajo ignorado")"
   fi
   close_doc
   loads=$(count "configuración cargada")
@@ -981,7 +983,7 @@ check_drafts() {
     row "Borrador: Esc con cambios" "❌" "el launcher no apareció con «mayus»; $(tail -1 "$LOG")"
     return
   fi
-  lk Meta+k; lk Enter                           # ⌘K → Editar
+  lk Meta+k; lk ArrowDown; lk ArrowDown; lk Enter   # ⌘K → Editar
   wait_count "editor id=mayus" $((editors + 1)) 5 || true
   rows=$(count "launcher filas=")
   ek Escape                                     # sin cambios: sin diálogo y sin Borrador
@@ -991,7 +993,7 @@ check_drafts() {
     row "Borrador: Esc sin cambios no deja nada" "❌" "$(grep 'launcher filas=' "$LOG" | tail -1)"
   fi
   wait_key 3 || true; highlight mayus || true
-  lk Meta+k; lk Enter
+  lk Meta+k; lk ArrowDown; lk ArrowDown; lk Enter
   editors=$(count "editor id=mayus"); wait_count "editor id=mayus" $((editors + 1)) 5 || true
   "$z" '--editor-set={"title":"Mayúsculas a medias"}'; sleep 0.5
   rows=$(count "launcher filas=")
