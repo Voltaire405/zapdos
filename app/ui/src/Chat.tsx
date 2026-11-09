@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { MENU, type Menu } from "./keys";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -7,6 +7,27 @@ import Markdown from "react-markdown";
 import { Glyph } from "./Glyph";
 import { Popup } from "./Popup";
 import { EMPTY, configure, effortLabel, options, pasteLabel, type ChatState, type Option, type PopupKind } from "./chatState";
+
+/** Copia con el mismo comando que los bloques de código de Notes: la copia del usuario entra al historial. */
+function CodeBlock({ children }: { children?: ReactNode }) {
+  const pre = useRef<HTMLPreElement>(null);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const t = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(t);
+  }, [copied]);
+  const copy = () => invoke("notes_copy", { text: pre.current?.textContent ?? "" }).then(() => setCopied(true), () => {});
+  return (
+    <div className="code-block">
+      <pre ref={pre}>{children}</pre>
+      <button type="button" className="icon-button code-copy" aria-label="Copiar código" title="Copiar código" onMouseDown={(e) => (e.preventDefault(), copy())}>
+        <Glyph name={copied ? "check" : "copy"} />
+      </button>
+    </div>
+  );
+}
+const MARKDOWN = { pre: CodeBlock };
 
 const TITLES: Record<PopupKind, string> = {
   actions: "",
@@ -171,13 +192,13 @@ export function Chat({ active, review, draft }: { active: boolean; review: boole
               </div>
             ) : (
               <div key={i} className="chat-answer">
-                <Markdown>{m.text}</Markdown>
+                <Markdown components={MARKDOWN}>{m.text}</Markdown>
               </div>
             ),
           )
         )}
         {chat.streaming && (
-          <div className="chat-answer streaming">{chat.partial ? <Markdown>{chat.partial}</Markdown> : <p className="thinking">Pensando…</p>}</div>
+          <div className="chat-answer streaming">{chat.partial ? <Markdown components={MARKDOWN}>{chat.partial}</Markdown> : <p className="thinking">Pensando…</p>}</div>
         )}
         {error && <p className="error">{error}</p>}
       </div>
