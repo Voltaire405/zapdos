@@ -6,7 +6,7 @@ import ajustes from "./assets/badges/ajustes.png";
 import notas from "./assets/badges/notas.png";
 import portapapeles from "./assets/badges/portapapeles.png";
 import { glyphsUrl } from "./Glyph";
-import { Popup } from "./Popup";
+import { PopupView } from "./Popup";
 import { CHAT_ROW, CLIPBOARD_ROW, EXPORT_ROW, menuItems, menuTyped, IMPORT_ROW, NOTES_ROW, SETTINGS_ROW, SOURCE_LABEL, USES, hints, initial, onKey, opened, typed, type Row, type State } from "./keys";
 
 /** El badge de cada fila fija que tiene uno propio; el resto, el de comandos. */
@@ -289,7 +289,7 @@ export function Launcher({
       </ul>
       {/* Menú ⌘K al estilo Raycast: el comando arriba, acciones agrupadas y búsqueda abajo. */}
       {state.menu !== null && (
-        <Popup
+        <PopupView
           label="Acciones"
           title={rows[state.selected]?.title}
           placeholder="Buscar acciones…"
