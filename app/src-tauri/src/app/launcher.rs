@@ -424,6 +424,28 @@ pub async fn delete_command(app: AppHandle, id: String, query: String) -> Result
     Ok(rows)
 }
 
+/// ⌘K → Descartar borrador: quita el Borrador `key` del disco y devuelve las filas de `query`
+/// sin él; el launcher sigue abierto.
+#[tauri::command]
+pub fn discard_draft(app: AppHandle, key: String, query: String) -> Result<Vec<Row>, String> {
+    super::editor::with_drafts(&app, |s| s.discard(&key))
+        .ok_or("No se encontró la carpeta de configuración")?
+        .map_err(|e| {
+            eprintln!("zapdos: borrador sin descartar: {e}");
+            format!("No se pudo descartar el borrador: {e}")
+        })?;
+    eprintln!("zapdos: borrador descartado key={key}");
+    let state = app.state::<Picking>();
+    let mut picking = state.0.lock().unwrap();
+    let Some(picker) = picking.as_mut() else {
+        return Ok(vec![]);
+    };
+    picker.drafts.retain(|d| d.key != key);
+    let rows = picker.rows(&query);
+    log_rows(&rows);
+    Ok(rows)
+}
+
 /// Solo en depuración (e2e): las filas que muestra el launcher, al abrirse y al eliminar.
 fn log_rows(rows: &[Row]) {
     if cfg!(debug_assertions) {

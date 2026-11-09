@@ -6,7 +6,7 @@ use super::{config_path, current_config, edit_config, launcher, recorder};
 use serde::Serialize;
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager};
-use zapdos_core::config::{Config, Draft, create_command, duplicate_command, update_command};
+use zapdos_core::config::{Config, Draft, save_command as save_in_toml};
 use zapdos_core::drafts::{self, Store};
 use zapdos_core::models::{self, MODELS};
 
@@ -53,6 +53,21 @@ impl From<&'static models::Model> for ModelInfo {
     }
 }
 
+/// Al dejar el editor: el Borrador de `id` (o del comando nuevo). Una copia (Duplicar) no deja
+/// Borrador: solo hay uno de comando nuevo, y guardarla ahí pisaría el de verdad.
+fn keep_draft(
+    store: &Store,
+    id: &Option<String>,
+    from: &Option<String>,
+    saved: &Draft,
+    form: &Draft,
+) -> std::io::Result<()> {
+    if from.is_some() {
+        return Ok(());
+    }
+    store.keep(draft_key(id), saved, form)
+}
+
 /// El comando `id` para editarlo, una copia de `from` sin atajo (Duplicar, sin guardar aún)
 /// o uno vacío (los dos `None`: «Crear comando»).
 #[tauri::command]
@@ -91,17 +106,17 @@ pub fn editor_state(
 }
 
 /// Lo guardado del comando `id`, una copia de `from` sin atajo (Duplicar, sin guardar aún) o el
-/// formulario vacío (los dos `None`: «Crear comando»).
+/// formulario vacío (los dos `None`: «Crear comando», o `id` si el comando se borró: su
+/// Borrador sigue como el de un comando nuevo).
 fn baseline(config: &Config, id: &Option<String>, from: &Option<String>) -> Result<Draft, String> {
-    let existing = |id: &str| {
-        (config.command(id))
-            .map(|c| c.draft())
-            .ok_or_else(|| format!("El comando `{id}` no existe"))
-    };
     Ok(match (id, from) {
-        (Some(id), _) => existing(id)?,
+        (Some(id), _) => config
+            .command(id)
+            .map_or_else(Draft::default, |c| c.draft()),
         (None, Some(from)) => {
-            let original = existing(from)?;
+            let original = (config.command(from))
+                .map(|c| c.draft())
+                .ok_or_else(|| format!("El comando `{from}` no existe"))?;
             Draft {
                 title: format!("{} (copia)", original.title),
                 hotkey: None,
@@ -165,13 +180,13 @@ pub fn open_form(app: &AppHandle) -> Option<OpenForm> {
 /// Un atajo deja el editor abierto: su formulario queda como Borrador (si difiere de lo guardado).
 pub fn keep_open_form(app: &AppHandle) {
     let Some(f) = form().take() else { return };
-    if let Err(e) = keep_draft(app, &f.id, &f.from, &f.draft) {
+    if let Err(e) = keep_form(app, &f.id, &f.from, &f.draft) {
         eprintln!("zapdos: atajo: {e}");
     }
 }
 
 /// Esc o ←: el editor se deja. Si el formulario difiere de lo guardado queda como Borrador; si
-/// no, no queda ninguno. Una copia sin tocar no es el Borrador del comando nuevo ni lo borra.
+/// no, no queda ninguno. Una copia (Duplicar) no deja Borrador ni toca el del comando nuevo.
 #[tauri::command]
 pub fn leave_editor(
     app: AppHandle,
@@ -180,10 +195,11 @@ pub fn leave_editor(
     draft: Draft,
 ) -> Result<(), String> {
     forget_form();
-    keep_draft(&app, &id, &from, &draft)
+    keep_form(&app, &id, &from, &draft)
 }
 
-fn keep_draft(
+/// Deja `draft` como Borrador del editor `id`/`from` si difiere de lo guardado.
+fn keep_form(
     app: &AppHandle,
     id: &Option<String>,
     from: &Option<String>,
@@ -191,10 +207,7 @@ fn keep_draft(
 ) -> Result<(), String> {
     let config = current_config(app).ok_or("No hay una configuración válida")?;
     let saved = baseline(&config, id, from)?;
-    if from.is_some() && *draft == saved {
-        return Ok(());
-    }
-    with_drafts(app, |s| s.keep(draft_key(id), &saved, draft))
+    with_drafts(app, |s| keep_draft(s, id, from, &saved, draft))
         .ok_or("No se encontró la carpeta de configuración")?
         .map_err(|e| {
             eprintln!("zapdos: borrador sin guardar: {e}");
@@ -238,15 +251,10 @@ fn save(
     if let Some(hotkey) = &draft.hotkey {
         recorder::validate_command(app, &config, id.as_deref().unwrap_or(""), hotkey)?;
     }
-    let mut saved = id.clone().unwrap_or_default();
+    let mut saved = String::new();
     edit_config(app, |src| {
-        let created = match (&id, &from) {
-            (Some(id), _) => return update_command(src, id, draft),
-            (None, Some(from)) => duplicate_command(src, from, draft),
-            (None, None) => create_command(src, draft),
-        };
-        created.map(|(out, created)| {
-            saved = created;
+        save_in_toml(src, id.as_deref(), from.as_deref(), draft).map(|(out, id)| {
+            saved = id;
             out
         })
     })?;
@@ -274,4 +282,43 @@ pub fn debug(app: &AppHandle, order: &str) {
             launcher::open(&app);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn form(title: &str) -> Draft {
+        Draft {
+            title: title.into(),
+            ..Draft::default()
+        }
+    }
+
+    fn store(name: &str) -> Store {
+        let dir = std::env::temp_dir().join(format!("zapdos-editor-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        Store::new(dir.join("drafts.json"))
+    }
+
+    #[test]
+    fn el_editor_de_un_comando_que_ya_no_existe_parte_del_formulario_vacio() {
+        let config = Config::parse("").unwrap();
+        let saved = baseline(&config, &Some("borrado".into()), &None).unwrap();
+        assert_eq!(saved, Draft::default());
+    }
+
+    #[test]
+    fn una_copia_modificada_no_pisa_el_borrador_del_comando_nuevo() {
+        let s = store("copia");
+        s.save(drafts::NEW, &form("Nuevo a medias")).unwrap();
+        let (original, copy) = (form("Corregir"), form("Corregir (copia)"));
+        // Esc sobre una copia con cambios: no queda Borrador (solo hay uno de comando nuevo).
+        keep_draft(&s, &None, &Some("fix".into()), &copy, &form("Otra cosa")).unwrap();
+        assert_eq!(s.list().len(), 1);
+        assert_eq!(s.get(drafts::NEW).unwrap().title, "Nuevo a medias");
+        // Sin copia (Editar), el Borrador sí queda bajo el id del comando.
+        keep_draft(&s, &Some("fix".into()), &None, &original, &form("Editado")).unwrap();
+        assert_eq!(s.get("fix").unwrap().title, "Editado");
+    }
 }

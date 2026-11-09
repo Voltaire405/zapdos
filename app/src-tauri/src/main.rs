@@ -98,6 +98,7 @@ mod app {
                 launcher::open_launcher,
                 editor::editor_form,
                 launcher::delete_command,
+                launcher::discard_draft,
                 editor::editor_state,
                 editor::save_command,
                 editor::leave_editor,

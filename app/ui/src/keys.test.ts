@@ -308,7 +308,23 @@ test("un Borrador: Enter lo abre en el editor y el pie dice «Abrir borrador»",
   const s = { ...initial, selected: 3 };
   const rs = [...rows, draft];
   assert.deepEqual(onKey(s, rs, key("Enter")).effect, { type: "draft", key: "fix" });
-  assert.deepEqual(hints(s, rs).map((h) => h.label), ["Abrir borrador"]);
+  assert.deepEqual(hints(s, rs).map((h) => h.label)[0], "Abrir borrador");
+});
+
+test("⌘K sobre un Borrador ofrece Abrir y Descartar borrador; Descartar sale como efecto", () => {
+  const draft = { ...row("borrador:fix"), model: "", provider: "", draft: "fix" };
+  const rs = [...rows, draft];
+  const s = { ...initial, selected: 3 };
+  assert.deepEqual(hints(s, rs).map((h) => h.label), ["Abrir borrador", "Acciones"]);
+  const open = onKey(s, rs, key("k", { meta: true })).state;
+  assert.equal(open.menu, 0);
+  assert.deepEqual(menuItems("", true).map((a) => a.label), ["Abrir borrador", "Descartar borrador", "Ajustes"]);
+  assert.deepEqual(onKey(open, rs, key("Enter")).effect, { type: "draft", key: "fix" });
+  const down = onKey(open, rs, key("ArrowDown")).state;
+  const r = onKey(down, rs, key("Enter"));
+  assert.deepEqual(r.effect, { type: "discard", key: "fix" });
+  assert.equal(r.state.menu, null, "el menú se cierra");
+  assert.deepEqual(onKey(menuTyped(open, "descart"), rs, key("Enter")).effect, { type: "discard", key: "fix" });
 });
 
 test("navigate: ↑/↓ se detienen en los extremos, no dan la vuelta", () => {

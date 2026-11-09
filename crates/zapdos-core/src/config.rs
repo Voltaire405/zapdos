@@ -780,6 +780,27 @@ pub fn update_command(src: &str, id: &str, draft: &Draft) -> Result<String, Stri
     Ok(doc.to_string())
 }
 
+/// Lo que hace ⌘Enter en el editor: actualiza el comando `id`, o crea uno si no existe (se
+/// borró tras dejar su Borrador: el Borrador gana), copia `from` si duplica, o crea uno nuevo.
+/// Devuelve el texto y el id del comando guardado.
+pub fn save_command(
+    src: &str,
+    id: Option<&str>,
+    from: Option<&str>,
+    draft: &Draft,
+) -> Result<(String, String), String> {
+    // A nivel de toml, no de `Config`: una configuración con otro error no debe duplicar el comando.
+    let exists = |id: &str| {
+        (src.parse::<toml_edit::DocumentMut>())
+            .is_ok_and(|mut doc| command_at(&mut doc, id).is_ok())
+    };
+    match (id, from) {
+        (Some(id), _) if exists(id) => update_command(src, id, draft).map(|out| (out, id.into())),
+        (Some(_), _) | (None, None) => create_command(src, draft),
+        (None, Some(from)) => duplicate_command(src, from, draft),
+    }
+}
+
 /// El id de un título: minúsculas sin tildes y guiones («Mejorar redacción» →
 /// `mejorar-redaccion`); `comando` si no queda nada.
 fn slug(title: &str) -> String {
@@ -1158,6 +1179,34 @@ mod tests {
         assert_eq!(id, "comando");
         let (_, id) = create_command(COMMENTED, &draft("  Fix  ", "x")).unwrap();
         assert_eq!(id, "fix-2", "«fix» ya existe");
+    }
+
+    #[test]
+    fn guardar_un_borrador_de_un_comando_borrado_lo_crea_como_comando_nuevo() {
+        let src = delete_command(VALID, "fix").unwrap();
+        assert!(Config::parse(&src).unwrap().command("fix").is_none());
+        let d = draft("Corregir a medias", "arregla {selection}");
+        let (out, id) = save_command(&src, Some("fix"), None, &d).unwrap();
+        assert_eq!(id, "corregir-a-medias");
+        assert_eq!(
+            Config::parse(&out).unwrap().command(&id).unwrap().draft(),
+            d
+        );
+    }
+
+    #[test]
+    fn guardar_un_borrador_sobrescribe_el_comando_aunque_el_toml_haya_cambiado() {
+        // El comando se editó a mano después de dejar el Borrador: gana el Borrador.
+        let src = VALID.replace("title = \"Corregir\"", "title = \"Editado a mano\"");
+        let d = draft("Del editor", "lo último que escribí");
+        let (out, id) = save_command(&src, Some("fix"), None, &d).unwrap();
+        assert_eq!(id, "fix", "el id no cambia");
+        let cfg = Config::parse(&out).unwrap();
+        assert_eq!(cfg.command("fix").unwrap().draft(), d);
+        assert_eq!(
+            cfg.commands.len(),
+            Config::parse(&src).unwrap().commands.len()
+        );
     }
 
     #[test]

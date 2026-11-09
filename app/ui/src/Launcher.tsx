@@ -125,6 +125,12 @@ export function Launcher({
     } else if (fx?.type === "draft") {
       // El editor retoma el Borrador por sí solo: «Editar» y «Crear comando» lo cargan.
       onEdit(fx.key === NEW_DRAFT ? null : fx.key);
+    } else if (fx?.type === "discard") {
+      // Rust descarta el Borrador y devuelve las filas sin él.
+      invoke<Row[]>("discard_draft", { key: fx.key, query: r.state.query }).then((rows) => {
+        setRows(rows);
+        setState({ ...r.state, selected: Math.min(r.state.selected, Math.max(rows.length - 1, 0)) });
+      });
     } else if (fx?.type === "duplicate") {
       onEdit(null, fx.id);
     } else if (fx?.type === "delete") {
@@ -297,14 +303,14 @@ export function Launcher({
           label="Acciones"
           title={rows[state.selected]?.title}
           placeholder="Buscar acciones…"
-          items={menuItems(state.menuQuery)}
+          items={menuItems(state.menuQuery, rows[state.selected]?.draft != null)}
           at={state.menu}
           query={state.menuQuery}
           inputRef={menuInput}
           onKeyDown={keyDown}
           onHover={(i) => setState({ ...state, menu: i })}
           onPick={(a) => {
-            setState({ ...state, menu: menuItems(state.menuQuery).indexOf(a) });
+            setState({ ...state, menu: menuItems(state.menuQuery, rows[state.selected]?.draft != null).indexOf(a) });
             setTimeout(() => key("Enter"));
           }}
           onQuery={(q) => setState(menuTyped(state, q))}
