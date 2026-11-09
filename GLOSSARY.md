@@ -99,7 +99,7 @@ Vista del launcher con el formulario de un comando: nombre, prompt, modelo, esfu
 _Avoid_: formulario, create command
 
 **Borrador**:
-Los cambios sin guardar de un **Editor de comandos** que se dejó, por Esc o por cualquier atajo. Hay uno por comando editado y uno para el comando nuevo. Sobrevive a cerrar Zapdos hasta que se guarda o se descarta. El launcher los muestra en la sección «Borradores», encima de las sugerencias, y Enter lo reabre en el editor.
+Los cambios sin guardar de un **Editor de comandos** que se dejó, por Esc o por cualquier atajo. Hay uno por comando editado, uno para el comando nuevo y uno por cada comando que se duplica (la copia; al abrirlo, Enter la reabre como copia). Cerrar la ventana con un atajo estando el editor con cambios también lo deja. Sobrevive a cerrar Zapdos hasta que se guarda o se descarta. El launcher los muestra en la sección «Borradores», encima de las sugerencias, y Enter lo reabre en el editor.
 _Avoid_: draft, cambios pendientes, sin guardar
 
 **Vista de chat**:

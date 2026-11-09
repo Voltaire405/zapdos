@@ -178,6 +178,13 @@ export type Effect =
 /** La clave del Borrador del comando nuevo (`drafts::NEW` en Rust). */
 export const NEW_DRAFT = ":nuevo";
 
+/** El editor que abre un Borrador: nuevo, el de un comando o la copia de uno (`drafts::copy_key`). */
+export function draftTarget(key: string): { id: string | null; from?: string } {
+  if (key === NEW_DRAFT) return { id: null };
+  const COPY = ":copia:";
+  return key.startsWith(COPY) ? { id: null, from: key.slice(COPY.length) } : { id: key };
+}
+
 /** Cómo nombra el launcher cada fuente de `Row.sources`. */
 export const SOURCE_LABEL: Record<string, string> = { selection: "Selección", clipboard: "Portapapeles" };
 

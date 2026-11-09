@@ -11,6 +11,12 @@ use std::path::PathBuf;
 /// choca con ninguno.
 pub const NEW: &str = ":nuevo";
 
+/// La clave del Borrador de la copia (Duplicar) de `from`: una por comando de origen, aparte
+/// del comando nuevo. Un id es un slug (sin `:`), así que no choca con ninguno.
+pub fn copy_key(from: &str) -> String {
+    format!(":copia:{from}")
+}
+
 /// El título de la fila cuando el formulario aún no tiene nombre.
 const UNTITLED: &str = "Comando sin nombre";
 

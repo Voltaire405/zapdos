@@ -9,10 +9,10 @@ Parent: `.scratch/launcher-seams/spec.md`
 
 **Blocked by:** 03, 04
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Test: una copia modificada deja su Borrador, no toca el del comando nuevo, y guardarla lo descarta.
-- [ ] Test: la fila del Borrador de una copia abre el editor de la copia con los cambios.
-- [ ] Test de tabla: visible con el editor con cambios → cerrar y Borrador.
-- [ ] Una copia sin cambios no deja Borrador.
-- [ ] Suite liviano verde.
+- [x] Test: una copia modificada deja su Borrador, no toca el del comando nuevo, y guardarla lo descarta.
+- [x] Test: la fila del Borrador de una copia abre el editor de la copia con los cambios.
+- [x] Test de tabla: visible con el editor con cambios → cerrar y Borrador.
+- [x] Una copia sin cambios no deja Borrador.
+- [x] Suite liviano verde.

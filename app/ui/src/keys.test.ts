@@ -1,7 +1,7 @@
 // Teclado del launcher: `pnpm test` (node --test, sin dependencias).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { COMMAND_ACTIONS, menuItems, menuTyped, MENU, hints, initial, menuKey, menuPick, menuSearch, navigate, onKey, opened, typed, type Row, type RowKind } from "./keys.ts";
+import { COMMAND_ACTIONS, NEW_DRAFT, draftTarget, menuItems, menuTyped, MENU, hints, initial, menuKey, menuPick, menuSearch, navigate, onKey, opened, typed, type Row, type RowKind } from "./keys.ts";
 
 const row = (id: string, args: Row["arguments"] = [], sources: string[] = []): Row => ({
   id,
@@ -399,4 +399,10 @@ test("Enter se decide por la clase de la fila, no por su id, y el pie usa la eti
   assert.deepEqual(onKey(initial, as("notes", "Abrir Notes"), key("Enter")).effect, { type: "notes" });
   assert.equal(hints(initial, as("create", "Etiqueta de Rust"))[0].label, "Etiqueta de Rust");
   assert.equal(onKey(initial, [row("fix")], key("Enter")).effect?.type, "launch");
+});
+
+test("la clave de un Borrador dice qué editor abre: nuevo, comando o copia de un comando", () => {
+  assert.deepEqual(draftTarget(NEW_DRAFT), { id: null });
+  assert.deepEqual(draftTarget("fix"), { id: "fix" });
+  assert.deepEqual(draftTarget(":copia:fix"), { id: null, from: "fix" });
 });

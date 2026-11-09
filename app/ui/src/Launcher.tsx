@@ -7,7 +7,7 @@ import notas from "./assets/badges/notas.png";
 import portapapeles from "./assets/badges/portapapeles.png";
 import { glyphsUrl } from "./Glyph";
 import { PopupView } from "./Popup";
-import { menuItems, menuTyped, SOURCE_LABEL, USES, NEW_DRAFT, hints, initial, onKey, opened, typed, type Choice, type Row, type RowKind, type State } from "./keys";
+import { menuItems, menuTyped, SOURCE_LABEL, USES, draftTarget, hints, initial, onKey, opened, typed, type Choice, type Row, type RowKind, type State } from "./keys";
 
 /** El badge de cada fila fija que tiene uno propio; el resto, el de comandos. */
 const BADGES: Partial<Record<RowKind, string>> = { settings: ajustes, notes: notas, clipboard: portapapeles };
@@ -125,8 +125,9 @@ export function Launcher({
     } else if (fx?.type === "edit") {
       onEdit(fx.id);
     } else if (fx?.type === "draft") {
-      // El editor retoma el Borrador por sí solo: «Editar» y «Crear comando» lo cargan.
-      onEdit(fx.key === NEW_DRAFT ? null : fx.key);
+      // El editor retoma el Borrador por sí solo: «Editar», «Crear comando» y Duplicar lo cargan.
+      const { id, from } = draftTarget(fx.key);
+      onEdit(id, from);
     } else if (fx?.type === "discard") {
       // Rust descarta el Borrador y devuelve las filas sin él.
       invoke<Row[]>("discard_draft", { key: fx.key, query: r.state.query }).then((rows) => {
