@@ -6,7 +6,7 @@ use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 use zapdos_core::config::{Config, Marker};
 use zapdos_core::drafts;
@@ -52,6 +52,8 @@ struct Opened {
     target: Option<String>,
     /// El resultado de la acción que trajo de vuelta al launcher (guardar un comando, un fallo).
     notice: Option<Notice>,
+    /// Cae el rayo al mostrarse.
+    strike: bool,
 }
 
 /// Lo que dice la píldora del pie del launcher (`Toast.tsx`): `ok` o fallo, título y detalle.
@@ -73,12 +75,31 @@ pub fn notice(ok: bool, title: String, detail: Option<String>) {
 pub fn register(app: &AppHandle, config: Arc<Config>) {
     let hotkey = config.launcher.effective_hotkey().to_string();
     super::bind(app, &hotkey, "launcher", move |app| {
-        toggle(app, config.clone(), Instant::now())
+        toggle(app, config.clone(), Instant::now(), true)
     });
 }
 
-pub fn toggle(app: &AppHandle, config: Arc<Config>, pressed: Instant) {
-    shortcut::press(app, Shortcut::Launcher, Some(config), pressed);
+/// `hotkey`: lo pulsó el atajo del launcher, no el menú del icono.
+pub fn toggle(app: &AppHandle, config: Arc<Config>, pressed: Instant, hotkey: bool) {
+    shortcut::press(app, Shortcut::Launcher, Some(config), pressed, hotkey);
+}
+
+/// El rayo al abrir con el atajo, como mucho uno por minuto: repetido cansa.
+const STRIKE_EVERY: Duration = Duration::from_secs(60);
+static LAST_STRIKE: Mutex<Option<Instant>> = Mutex::new(None);
+
+fn strikes(last: Option<Instant>, now: Instant) -> bool {
+    last.is_none_or(|t| now.duration_since(t) >= STRIKE_EVERY)
+}
+
+fn strike(hotkey: bool) -> bool {
+    let mut last = LAST_STRIKE.lock().unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    let yes = hotkey && strikes(*last, now);
+    if yes {
+        *last = Some(now);
+    }
+    yes
 }
 
 /// El editor de comandos ocupa la ventana (desde `leave_launcher` hasta la siguiente
@@ -87,7 +108,7 @@ pub static EDITING: AtomicBool = AtomicBool::new(false);
 
 pub fn open(app: &AppHandle) {
     if let Some(config) = current_config(app) {
-        start(app, config, Instant::now(), None);
+        start(app, config, Instant::now(), None, false);
     }
 }
 
@@ -98,9 +119,10 @@ pub fn start(
     config: Arc<Config>,
     pressed: Instant,
     highlight: Option<String>,
+    hotkey: bool,
 ) -> bool {
     spawn_invocation(app, move |app, ticket| {
-        pick_and_run(app, config, ticket, pressed, highlight)
+        pick_and_run(app, config, ticket, pressed, highlight, hotkey)
     })
 }
 
@@ -110,6 +132,7 @@ fn pick_and_run(
     ticket: Ticket,
     pressed: Instant,
     highlight: Option<String>,
+    hotkey: bool,
 ) {
     let ports = ports();
     // Solo el destino y las protecciones: ni selección, ni clipboard, ni ⌘C al abrir.
@@ -147,6 +170,7 @@ fn pick_and_run(
         clipboard,
         target: launch.destination().name.clone(),
         notice: NOTICE.lock().unwrap().take(),
+        strike: !clipboard && strike(hotkey),
     };
     let destino = opened.target.clone().unwrap_or_default();
     let _ = window.emit("launcher://open", opened);
@@ -397,5 +421,18 @@ pub fn close_launcher(app: AppHandle, state: tauri::State<Picking>) {
     if let Some(p) = state.0.lock().unwrap().take() {
         hide(&app);
         let _ = p.choice.send(None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn el_rayo_cae_como_mucho_una_vez_por_minuto() {
+        let t = Instant::now();
+        assert!(strikes(None, t));
+        assert!(!strikes(Some(t), t + Duration::from_secs(59)));
+        assert!(strikes(Some(t), t + STRIKE_EVERY));
     }
 }

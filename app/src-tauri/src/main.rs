@@ -527,7 +527,7 @@ mod app {
         let command = &config.commands[index];
         let (id, title) = (command.id.get_ref().clone(), command.title.clone());
         if !command.arguments().is_empty() {
-            launcher::start(app, config, std::time::Instant::now(), Some(id));
+            launcher::start(app, config, std::time::Instant::now(), Some(id), false);
             return;
         }
         let config = config.clone();

@@ -7,6 +7,7 @@ import notas from "./assets/badges/notas.png";
 import portapapeles from "./assets/badges/portapapeles.png";
 import { glyphsUrl } from "./Glyph";
 import { Popup } from "./Popup";
+import { lightning } from "./lightning";
 import { Toast, useToast } from "./Toast";
 import { menuItems, pickAction, SOURCE_LABEL, USES, hints, initial, onKey, opened, step, typed, type Choice, type Result, type Row, type RowKind, type State } from "./keys";
 
@@ -40,21 +41,24 @@ export function Launcher({
   const [rows, setRows] = useState<Row[]>([]);
   const [state, setState] = useState<State>(initial);
   const [opens, setOpens] = useState(0);
+  const [strikes, setStrikes] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const fields = useRef<(HTMLInputElement | null)[]>([]);
   const radios = useRef<(HTMLInputElement | null)[]>([]);
   const list = useRef<HTMLUListElement>(null);
   const root = useRef<HTMLElement>(null);
+  const sky = useRef<HTMLCanvasElement>(null);
   const { toast, show, clear } = useToast();
   // Solo el teclado arrastra la lista: con el ratón, la fila ya está a la vista.
   const follow = useRef(false);
 
   useEffect(() => {
-    const unlisten = listen<{ rows: Row[]; highlight: string | null; clipboard: boolean; target: string | null; notice: { ok: boolean; title: string; detail: string | null } | null }>("launcher://open", (e) => {
+    const unlisten = listen<{ rows: Row[]; highlight: string | null; clipboard: boolean; target: string | null; notice: { ok: boolean; title: string; detail: string | null } | null; strike: boolean }>("launcher://open", (e) => {
       setRows(e.payload.rows);
       setState(opened(e.payload.rows, e.payload.highlight));
       onOpen(e.payload.target, e.payload.clipboard);
       setOpens((n) => n + 1);
+      if (e.payload.strike) setStrikes((n) => n + 1);
       const n = e.payload.notice;
       n ? show(n.ok, n.title, n.detail ?? undefined) : clear();
     });
@@ -85,6 +89,9 @@ export function Launcher({
     list.current?.scrollTo({ top: 0 });
     if (state.selected > 0) list.current?.querySelectorAll("li:not(.section)")[state.selected]?.scrollIntoView({ block: "nearest" });
   }, [opens]);
+  useEffect(() => {
+    if (strikes && sky.current) return lightning(sky.current);
+  }, [strikes]);
 
   // El `scroll-padding` del CSS deja la fila fuera del degradado.
   useEffect(() => {
@@ -337,6 +344,7 @@ export function Launcher({
           </div>
         )}
       </footer>
+      <canvas className="lightning" ref={sky} aria-hidden />
     </main>
   );
 }

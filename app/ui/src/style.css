@@ -34,6 +34,10 @@
   --synth-pink: rgb(255 42 109 / 0.1);
   --synth-violet: rgb(140 40 220 / 0.1);
   --synth-cyan: rgb(5 217 232 / 0.05);
+  /* Rayo del launcher: núcleo lavanda y halo violeta; el destello lo tiñe todo un instante,
+     tenue para que --fg siga en AA (theme.test.ts). */
+  --lightning-core: #eadcff;
+  --lightning-glow: #b98aff;
   --error: #ff6961;
   --ok: #6fdc8c;
   --toast-ok: rgb(52 199 89 / 0.1);
@@ -1005,7 +1009,8 @@ pre {
   margin: 0;
   color: var(--muted);
 }
-.chat-sparks {
+.chat-sparks,
+.lightning {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -1505,7 +1510,8 @@ main.chat {
 }
 @media (prefers-reduced-motion: reduce) {
   .cm-spark,
-  .chat-sparks {
+  .chat-sparks,
+  .lightning {
     display: none;
   }
   .notes-foot .tick {

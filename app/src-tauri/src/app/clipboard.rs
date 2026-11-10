@@ -85,6 +85,7 @@ pub fn toggle(app: &AppHandle) {
         Shortcut::Clipboard,
         current_config(app),
         Instant::now(),
+        false,
     );
 }
 

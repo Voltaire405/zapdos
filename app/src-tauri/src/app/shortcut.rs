@@ -71,7 +71,14 @@ pub fn decide(shortcut: Shortcut, state: State) -> Plan {
 }
 
 /// `config`: `None` si no se pudo leer; entonces no abre ninguna vista.
-pub fn press(app: &AppHandle, shortcut: Shortcut, config: Option<Arc<Config>>, pressed: Instant) {
+/// `hotkey`: la pulsación vino del atajo del launcher.
+pub fn press(
+    app: &AppHandle,
+    shortcut: Shortcut,
+    config: Option<Arc<Config>>,
+    pressed: Instant,
+    hotkey: bool,
+) {
     let window = app.get_webview_window("main").expect("ventana main");
     let state = State {
         visible: window.is_visible().unwrap_or(false),
@@ -94,13 +101,13 @@ pub fn press(app: &AppHandle, shortcut: Shortcut, config: Option<Arc<Config>>, p
         }
         Action::OpenLauncher => {
             if let Some(config) = config {
-                launcher::start(app, config, pressed, None);
+                launcher::start(app, config, pressed, None, hotkey);
             }
         }
         Action::OpenClipboard => {
             if let Some(config) = config {
                 let row = launcher::CLIPBOARD_ROW.to_string();
-                launcher::start(app, config, pressed, Some(row));
+                launcher::start(app, config, pressed, Some(row), false);
             }
         }
     }
