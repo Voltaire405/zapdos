@@ -212,20 +212,32 @@ pub fn own_change(count: u64) -> bool {
     copying.is_some_and(|t| t.elapsed() < COPY_WINDOW) || RESTORED.load(Ordering::SeqCst) == count
 }
 
-/// Una imagen del clipboard (PNG o TIFF) en PNG, con su ancho y alto en píxeles.
-pub fn png(bytes: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
-    use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep};
+fn image_rep(bytes: &[u8]) -> Option<objc2::rc::Retained<objc2_app_kit::NSBitmapImageRep>> {
+    objc2_app_kit::NSBitmapImageRep::imageRepWithData(&NSData::with_bytes(bytes))
+}
+
+/// Ancho y alto en píxeles de una imagen del clipboard (PNG o TIFF); `None` si no se decodifica.
+pub fn image_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    let rep = image_rep(bytes)?;
+    Some((
+        rep.pixelsWide().try_into().ok()?,
+        rep.pixelsHigh().try_into().ok()?,
+    ))
+}
+
+/// La imagen en PNG. Advertencia: desde TIFF recodifica la imagen entera (lo más caro de una
+/// copia); el historial solo la llama para las entradas nuevas.
+pub fn png(bytes: &[u8]) -> Option<Vec<u8>> {
+    use objc2_app_kit::NSBitmapImageFileType;
     use objc2_foundation::NSDictionary;
-    let rep = NSBitmapImageRep::imageRepWithData(&NSData::with_bytes(bytes))?;
-    let (w, h) = (rep.pixelsWide(), rep.pixelsHigh());
-    let png = if bytes.starts_with(b"\x89PNG") {
-        bytes.to_vec()
-    } else {
-        let props = NSDictionary::new();
-        unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &props) }?
-            .to_vec()
-    };
-    Some((png, w.try_into().ok()?, h.try_into().ok()?))
+    if bytes.starts_with(b"\x89PNG") {
+        return Some(bytes.to_vec());
+    }
+    let props = NSDictionary::new();
+    let png = unsafe {
+        image_rep(bytes)?.representationUsingType_properties(NSBitmapImageFileType::PNG, &props)
+    }?;
+    Some(png.to_vec())
 }
 
 /// También resuelve las referencias `file:///.file/id=…` de Finder.

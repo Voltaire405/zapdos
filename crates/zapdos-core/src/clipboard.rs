@@ -44,7 +44,7 @@ pub enum Kind {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Content {
     Text(String),
-    /// PNG (convertido si la copia era TIFF), ancho y alto en píxeles.
+    /// Los bytes tal como se copiaron (PNG o TIFF), ancho y alto en píxeles.
     Image(Vec<u8>, u32, u32),
     Files(Vec<String>),
 }
@@ -87,11 +87,11 @@ fn data<'a>(item: &'a [(String, Vec<u8>)], kind: &str) -> Option<&'a [u8]> {
 
 /// Qué se copió. Archivos antes que texto (Finder pone también el nombre como texto), texto
 /// antes que imagen (Excel o Pages añaden una imagen del texto) salvo un enlace suelto (Safari
-/// lo añade a la imagen copiada). `png` decodifica una imagen; `path`, una URL de archivo (las
+/// lo añade a la imagen copiada). `size` decodifica una imagen; `path`, una URL de archivo (las
 /// de Finder son referencias `file:///.file/id=…`, que solo el SO resuelve).
 pub fn content(
     snapshot: &ClipboardSnapshot,
-    png: &dyn Fn(&[u8]) -> Option<(Vec<u8>, u32, u32)>,
+    size: &dyn Fn(&[u8]) -> Option<(u32, u32)>,
     path: &dyn Fn(&str) -> Option<String>,
 ) -> Option<Content> {
     let first = snapshot.first()?;
@@ -105,8 +105,9 @@ pub fn content(
         .map(|d| String::from_utf8_lossy(d).into_owned())
         .filter(|t| !t.trim().is_empty());
     let image = || {
-        let (png, width, height) = png(data(first, PNG).or_else(|| data(first, TIFF))?)?;
-        Some(Content::Image(png, width, height))
+        let bytes = data(first, PNG).or_else(|| data(first, TIFF))?;
+        let (width, height) = size(bytes)?;
+        Some(Content::Image(bytes.to_vec(), width, height))
     };
     match text {
         Some(t) if kind_of(&t) == Kind::Text => Some(Content::Text(t)),
@@ -241,13 +242,15 @@ impl Store {
         Ok(self.dir.join(format!("{}.{ext}", valid(id)?)))
     }
 
-    /// Una copia igual a una anterior sube esa entrada. `None`: demasiado grande.
+    /// Una copia igual a una anterior sube esa entrada. `None`: demasiado grande. `png` convierte
+    /// la imagen de una entrada nueva; una repetida no la paga.
     pub fn add(
         &self,
         snapshot: &ClipboardSnapshot,
         content: &Content,
         source: Option<String>,
         now: u64,
+        png: &dyn Fn(&[u8]) -> Option<Vec<u8>>,
     ) -> io::Result<Option<Entry>> {
         let bytes = encode(snapshot);
         if bytes.len() > MAX_BYTES {
@@ -255,7 +258,7 @@ impl Store {
         }
         let key = match content {
             Content::Text(t) => hash(("t", t)),
-            Content::Image(png, ..) => hash(("i", png)),
+            Content::Image(image, ..) => hash(("i", image)),
             Content::Files(paths) => hash(("f", paths)),
         };
         let mut entries = self.index();
@@ -289,7 +292,10 @@ impl Store {
                     (None, None),
                 )
             }
-            Content::Image(png, w, h) => {
+            Content::Image(image, w, h) => {
+                let png = png(image).ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::InvalidData, "imagen sin convertir a PNG")
+                })?;
                 std::fs::create_dir_all(&self.dir)?;
                 std::fs::write(self.file(&id, "png")?, png)?;
                 (
@@ -435,11 +441,14 @@ mod tests {
         ]]
     }
 
-    fn no_png(_: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
+    fn no_size(_: &[u8]) -> Option<(u32, u32)> {
         None
     }
-    fn fake_png(b: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
-        Some((b.to_vec(), 3, 2))
+    fn fake_size(_: &[u8]) -> Option<(u32, u32)> {
+        Some((3, 2))
+    }
+    fn as_png(b: &[u8]) -> Option<Vec<u8>> {
+        Some(b.to_vec())
     }
     fn plain_path(url: &str) -> Option<String> {
         url.strip_prefix("file://").map(str::to_string)
@@ -470,7 +479,7 @@ mod tests {
 
     #[test]
     fn clasifica_texto_enlace_correo_imagen_y_archivo() {
-        let c = |s: &ClipboardSnapshot| content(s, &fake_png, &plain_path);
+        let c = |s: &ClipboardSnapshot| content(s, &fake_size, &plain_path);
         assert_eq!(
             c(&text("hola mundo")),
             Some(Content::Text("hola mundo".into()))
@@ -485,7 +494,7 @@ mod tests {
         let image = vec![vec![(TIFF.into(), vec![7])]];
         assert_eq!(c(&image), Some(Content::Image(vec![7], 3, 2)));
         // Una imagen que no se puede decodificar no es una entrada.
-        assert_eq!(content(&image, &no_png, &plain_path), None);
+        assert_eq!(content(&image, &no_size, &plain_path), None);
         // Texto con imagen (Excel): manda el texto. Enlace con imagen (Safari): la imagen.
         let mut excel = text("a\tb");
         excel[0].push((PNG.into(), vec![1]));
@@ -512,9 +521,15 @@ mod tests {
         let s = store("repetida");
         let add = |t: &str, now| {
             let snap = text(t);
-            s.add(&snap, &Content::Text(t.into()), Some("Notas".into()), now)
-                .unwrap()
-                .unwrap()
+            s.add(
+                &snap,
+                &Content::Text(t.into()),
+                Some("Notas".into()),
+                now,
+                &as_png,
+            )
+            .unwrap()
+            .unwrap()
         };
         let a = add("primero\nsegunda línea", 1_000);
         add("otro texto", 2_000);
@@ -533,7 +548,7 @@ mod tests {
     fn caducan_a_los_7_dias_y_no_pasan_de_500_salvo_las_fijadas() {
         let s = store("poda");
         let add = |t: &str, now| {
-            s.add(&text(t), &Content::Text(t.into()), None, now)
+            s.add(&text(t), &Content::Text(t.into()), None, now, &as_png)
                 .unwrap()
                 .unwrap()
         };
@@ -559,7 +574,13 @@ mod tests {
         let s = store("imagen");
         let snap = vec![vec![(TIFF.into(), vec![9; 10])]];
         let e = s
-            .add(&snap, &Content::Image(vec![1, 2], 640, 480), None, 5)
+            .add(
+                &snap,
+                &Content::Image(vec![1, 2], 640, 480),
+                None,
+                5,
+                &as_png,
+            )
             .unwrap()
             .unwrap();
         assert_eq!(
@@ -573,13 +594,33 @@ mod tests {
     }
 
     #[test]
+    fn una_imagen_repetida_no_se_vuelve_a_convertir() {
+        let s = store("imagen-repetida");
+        let snap = vec![vec![(TIFF.into(), vec![9; 10])]];
+        let image = Content::Image(vec![9; 10], 640, 480);
+        let conversions = std::cell::Cell::new(0);
+        let png = |b: &[u8]| {
+            conversions.set(conversions.get() + 1);
+            Some(b.to_vec())
+        };
+        let first = s.add(&snap, &image, None, 1, &png).unwrap().unwrap();
+        let again = s.add(&snap, &image, None, 2, &png).unwrap().unwrap();
+        assert_eq!((again.id, again.times), (first.id, 2));
+        assert_eq!(conversions.get(), 1);
+        let fails = |_: &[u8]| None;
+        let other = Content::Image(vec![8], 1, 1);
+        assert!(s.add(&snap, &other, None, 3, &fails).is_err());
+        assert_eq!(s.list().len(), 1, "sin PNG no hay entrada");
+    }
+
+    #[test]
     fn borrar_todo_conserva_las_fijadas_y_tocar_sube_la_entrada() {
         let s = store("todo");
         let a = s
-            .add(&text("a"), &Content::Text("a".into()), None, 1)
+            .add(&text("a"), &Content::Text("a".into()), None, 1, &as_png)
             .unwrap()
             .unwrap();
-        s.add(&text("b"), &Content::Text("b".into()), None, 2)
+        s.add(&text("b"), &Content::Text("b".into()), None, 2, &as_png)
             .unwrap();
         s.touch(&a.id, 3).unwrap();
         assert_eq!(s.list()[0].id, a.id);
@@ -597,12 +638,12 @@ mod tests {
     fn un_indice_ilegible_no_borra_las_copias_y_queda_copiado() {
         let s = store("corrupto");
         let a = s
-            .add(&text("a"), &Content::Text("a".into()), None, 1)
+            .add(&text("a"), &Content::Text("a".into()), None, 1, &as_png)
             .unwrap()
             .unwrap();
         std::fs::write(s.dir.join(INDEX), "{roto").unwrap();
         assert!(s.list().is_empty());
-        s.add(&text("b"), &Content::Text("b".into()), None, 2)
+        s.add(&text("b"), &Content::Text("b".into()), None, 2, &as_png)
             .unwrap();
         assert!(
             s.file(&a.id, "bin").unwrap().exists(),
@@ -618,7 +659,7 @@ mod tests {
     fn el_tope_quita_las_menos_usadas_aunque_el_indice_este_desordenado() {
         let s = store("orden");
         let add = |t: &str, now| {
-            s.add(&text(t), &Content::Text(t.into()), None, now)
+            s.add(&text(t), &Content::Text(t.into()), None, now, &as_png)
                 .unwrap()
                 .unwrap()
         };
@@ -640,7 +681,8 @@ mod tests {
         let s = store("grande");
         let big = vec![vec![(TEXT.into(), vec![b'a'; MAX_BYTES + 1])]];
         assert_eq!(
-            s.add(&big, &Content::Text("a".into()), None, 1).unwrap(),
+            s.add(&big, &Content::Text("a".into()), None, 1, &as_png)
+                .unwrap(),
             None
         );
     }

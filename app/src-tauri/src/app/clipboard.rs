@@ -10,7 +10,7 @@ use zapdos_core::invocation::Outcome;
 use zapdos_core::launcher::PasteAction;
 use zapdos_core::paste::{self, Payload};
 use zapdos_core::ports::{ClipboardStore, Destination, FocusTracker};
-use zapdos_platform::macos::{MacOs, file_path, own_change, png, ports};
+use zapdos_platform::macos::{MacOs, file_path, image_size, own_change, png, ports};
 
 // ponytail: sondeo como Maccy o Raycast (macOS no avisa de los cambios del clipboard); una copia
 // sustituida antes de `POLL` no llega al historial.
@@ -65,11 +65,11 @@ fn record(app: &AppHandle) {
     if clipboard::skip(&snapshot) {
         return;
     }
-    let Some(content) = clipboard::content(&snapshot, &png, &file_path) else {
+    let Some(content) = clipboard::content(&snapshot, &image_size, &file_path) else {
         return;
     };
     let source = MacOs.capture().and_then(|d| d.name);
-    match with_store(app, |s| s.add(&snapshot, &content, source, now())) {
+    match with_store(app, |s| s.add(&snapshot, &content, source, now(), &png)) {
         Ok(Some(e)) => {
             eprintln!("zapdos: portapapeles entrada={} tipo={:?}", e.id, e.kind);
             let _ = app.emit(CHANGED, ());
