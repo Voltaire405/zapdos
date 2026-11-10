@@ -1,7 +1,7 @@
 use super::{config_path, present};
 use serde::Serialize;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow, WindowEvent};
 use zapdos_core::notes::{Store, Summary};
@@ -23,11 +23,12 @@ fn with_store<T>(
     app: &AppHandle,
     f: impl FnOnce(&Store) -> std::io::Result<T>,
 ) -> Result<T, String> {
+    static STORE: OnceLock<Store> = OnceLock::new();
     let dir = config_path(app)
         .ok_or("No se encontró la carpeta de configuración")?
         .with_file_name("notes");
     let _lock = FILES.lock().unwrap_or_else(|e| e.into_inner());
-    f(&Store::new(dir)).map_err(|e| {
+    f(STORE.get_or_init(|| Store::new(dir))).map_err(|e| {
         eprintln!("zapdos: notas: {e}");
         format!("No se pudo acceder a las notas: {e}")
     })

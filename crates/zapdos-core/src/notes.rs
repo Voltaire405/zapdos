@@ -4,9 +4,11 @@
 
 use crate::json_file::{read_or_default, write_atomic};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::SystemTime;
 
 const TRASH_DAYS: u64 = 30;
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
@@ -58,14 +60,41 @@ fn valid(id: &str) -> io::Result<&str> {
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "id de nota no válido"))
 }
 
+/// Fecha de modificación y tamaño del `.md`.
+type Stamp = (SystemTime, u64);
+
 pub struct Store {
     dir: PathBuf,
+    /// Título y caracteres de cada nota mientras su `.md` no cambie: la lista no relee los
+    /// cuerpos.
+    seen: Mutex<HashMap<String, (Stamp, String, usize)>>,
 }
 
 impl Store {
-    /// `dir` se crea al escribir la primera.
+    /// `dir` se crea al escribir la primera. Conviene uno por carpeta, que dure: la caché de la
+    /// lista vive en él.
     pub fn new(dir: impl Into<PathBuf>) -> Store {
-        Store { dir: dir.into() }
+        Store {
+            dir: dir.into(),
+            seen: Mutex::default(),
+        }
+    }
+
+    fn title_and_chars(&self, id: &str) -> Option<(String, usize)> {
+        let path = self.path(id).ok()?;
+        let meta = std::fs::metadata(&path).ok()?;
+        let stamp = (meta.modified().ok()?, meta.len());
+        let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((s, title, chars)) = seen.get(id)
+            && *s == stamp
+        {
+            return Some((title.clone(), *chars));
+        }
+        // Si cambia entre `metadata` y la lectura, la fecha guardada ya es vieja y se relee.
+        let text = std::fs::read_to_string(&path).ok()?;
+        let (title, chars) = (title(&text), text.chars().count());
+        seen.insert(id.into(), (stamp, title.clone(), chars));
+        Some((title, chars))
     }
 
     fn path(&self, id: &str) -> io::Result<PathBuf> {
@@ -130,14 +159,21 @@ impl Store {
 
     pub fn list(&self) -> Vec<Summary> {
         let index = self.index();
-        let mut out: Vec<Summary> = Self::scan(&self.dir)
+        let mut out: Vec<Summary> = Self::ids(&self.dir)
             .into_iter()
-            .map(|(id, text)| {
-                let (pinned, opened) = index
+            .filter_map(|id| {
+                let (title, chars) = self.title_and_chars(&id)?;
+                let (pinned, at) = index
                     .notes
                     .get(&id)
                     .map_or((false, 0), |m| (m.pinned, m.opened));
-                Self::summary(id, &text, pinned, opened)
+                Some(Summary {
+                    id,
+                    title,
+                    chars,
+                    pinned,
+                    at,
+                })
             })
             .collect();
         out.sort_by(|a, b| (b.pinned, b.at, &b.id).cmp(&(a.pinned, a.at, &a.id)));
@@ -297,6 +333,9 @@ mod tests {
             (list[0].title.as_str(), list[0].chars, list[0].at),
             ("Hola", 19, 2_000)
         );
+        s.save(&id, "# Adiós").unwrap();
+        let list = s.list();
+        assert_eq!((list[0].title.as_str(), list[0].chars), ("Adiós", 7));
     }
 
     #[test]
