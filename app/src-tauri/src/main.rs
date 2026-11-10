@@ -29,12 +29,12 @@ mod app {
     mod shortcut;
     mod status_icon;
 
-    use crate::hotkey::PressGate;
+    use crate::hotkey::{PressGate, Scope};
     use std::collections::HashMap;
     use std::path::PathBuf;
     use std::sync::OnceLock;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Arc, mpsc};
+    use std::sync::{Arc, Mutex, mpsc};
     use std::time::Duration;
     use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewWindow, WindowEvent};
     use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
@@ -78,6 +78,11 @@ mod app {
                 tauri_plugin_autostart::MacosLauncher::LaunchAgent,
                 None,
             ))
+            .on_window_event(|window, e| {
+                if let WindowEvent::Focused(on) = e {
+                    rescope(window.app_handle(), |s| s.focus(window.label(), *on));
+                }
+            })
             .manage(InFlight::default())
             .manage(launcher::Picking::default())
             .manage(chat::Store::default())
@@ -86,6 +91,7 @@ mod app {
                 cancel,
                 stop,
                 menu,
+                local_view,
                 chat_send,
                 chat_configure,
                 chat::chat_state,
@@ -346,6 +352,42 @@ mod app {
     }
 
     static GATE: PressGate = PressGate::new();
+    static SCOPE: Mutex<Scope> = Mutex::new(Scope::new());
+
+    pub fn shadowed(shortcut: &Shortcut) -> bool {
+        SCOPE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .shadows(shortcut)
+    }
+
+    /// Rearma solo si cambia qué globales ceden: el foco cambia a menudo y casi nunca choca.
+    fn rescope(app: &AppHandle, change: impl FnOnce(&mut Scope)) {
+        let globals = current_config(app).map_or_else(Vec::new, |c| recorder::global_shortcuts(&c));
+        let yielding = |s: &Scope| {
+            globals
+                .iter()
+                .filter(|g| s.shadows(g))
+                .map(Shortcut::id)
+                .collect::<Vec<_>>()
+        };
+        let mut scope = SCOPE.lock().unwrap_or_else(|e| e.into_inner());
+        let before = yielding(&scope);
+        change(&mut scope);
+        let changed = yielding(&scope) != before;
+        drop(scope);
+        if changed {
+            // Fuera del hilo principal, que el plugin de atajos necesita libre.
+            let app = app.clone();
+            std::thread::spawn(move || rearm_shortcuts(&app));
+        }
+    }
+
+    /// La vista que muestra la ventana que llama: `launcher`, `chat`, `clipboard` o `editor`.
+    #[tauri::command]
+    async fn local_view(app: AppHandle, window: tauri::Window, view: String) {
+        rescope(&app, |s| s.show(window.label(), &view));
+    }
 
     pub fn on_press(
         app: &AppHandle,
@@ -368,6 +410,9 @@ mod app {
         on_press_fn: impl Fn(&AppHandle) + Send + Sync + 'static,
     ) {
         let registered = match hotkey.parse::<Shortcut>() {
+            Ok(s) if shadowed(&s) => {
+                return eprintln!("zapdos: atajo {hotkey} de {owner} cede a la vista con foco");
+            }
             Ok(s) => on_press(app, s, on_press_fn).map_err(|e| e.to_string()),
             Err(e) => Err(format!("no válido: {e}")),
         };

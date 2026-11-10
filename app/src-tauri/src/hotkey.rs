@@ -153,9 +153,182 @@ pub fn system_hotkeys(json: &str) -> Vec<(Shortcut, &'static str)> {
 
 pub use zapdos_core::launcher::symbols;
 
+/// Atajos locales de cada vista: solo valen con ella en primer plano, y ahí le ganan a un atajo
+/// global igual. Advertencia: deben coincidir con los manejadores de teclado de la vista
+/// (`keys.ts`, `Chat.tsx`, `clipboardState.ts`, `Editor.tsx`, `Notes.tsx`, `Settings.tsx`); uno
+/// que falte aquí deja que el global se lo quite.
+pub fn local(view: &str) -> &'static [&'static str] {
+    match view {
+        "launcher" => &[
+            "Cmd+K",
+            "Cmd+E",
+            "Cmd+Comma",
+            "Cmd+Enter",
+            "Ctrl+N",
+            "Ctrl+P",
+        ],
+        "chat" => &["Cmd+K", "Cmd+N", "Cmd+R", "Cmd+Shift+M", "Cmd+Shift+U"],
+        "clipboard" => &[
+            "Cmd+K",
+            "Cmd+Enter",
+            "Cmd+Shift+O",
+            "Cmd+Y",
+            "Cmd+Period",
+            "Ctrl+X",
+            "Ctrl+Shift+X",
+        ],
+        "editor" => &["Cmd+Enter"],
+        "notes" => &[
+            "Cmd+K",
+            "Cmd+W",
+            "Cmd+N",
+            "Cmd+P",
+            "Cmd+F",
+            "Cmd+Comma",
+            "Cmd+Digit0",
+            "Cmd+Equal",
+            "Cmd+Minus",
+            "Cmd+Shift+Equal",
+            "Cmd+Shift+P",
+            "Cmd+Shift+C",
+            "Cmd+BracketLeft",
+            "Cmd+BracketRight",
+            "Cmd+Alt+BracketLeft",
+            "Cmd+Alt+BracketRight",
+            "Ctrl+X",
+            "Ctrl+Shift+X",
+            // Los de CodeMirror (`noteEditor.ts`: búsqueda, historial y edición por defecto).
+            "Ctrl+Cmd+ArrowUp",
+            "Ctrl+Cmd+ArrowDown",
+            "Cmd+G",
+            "Cmd+Shift+G",
+            "Cmd+Alt+G",
+            "Cmd+D",
+            "Cmd+Shift+L",
+            "Cmd+Shift+Z",
+            "Cmd+U",
+            "Cmd+Shift+U",
+            "Alt+U",
+            "Alt+ArrowUp",
+            "Alt+ArrowDown",
+            "Shift+Alt+ArrowUp",
+            "Shift+Alt+ArrowDown",
+            "Shift+Alt+A",
+            "Cmd+Enter",
+            "Cmd+I",
+            "Cmd+Slash",
+            "Cmd+Alt+Backslash",
+            "Cmd+Shift+Backslash",
+            "Cmd+Shift+K",
+        ],
+        "settings" => &[
+            "Cmd+W",
+            "Cmd+Digit1",
+            "Cmd+Digit2",
+            "Cmd+Digit3",
+            "Cmd+Digit4",
+            "Cmd+Digit5",
+        ],
+        _ => &[],
+    }
+}
+
+/// Qué vista muestra cada ventana y cuál tiene el foco. Una ventana sin vista declarada es su
+/// propia vista (`notes`, `settings`); la principal la declara al cambiar.
+pub struct Scope {
+    views: Vec<(String, String)>,
+    focused: Option<String>,
+}
+
+impl Scope {
+    pub const fn new() -> Self {
+        Scope {
+            views: Vec::new(),
+            focused: None,
+        }
+    }
+
+    pub fn show(&mut self, window: &str, view: &str) {
+        self.views.retain(|(w, _)| w != window);
+        self.views.push((window.into(), view.into()));
+    }
+
+    pub fn focus(&mut self, window: &str, on: bool) {
+        if on {
+            self.focused = Some(window.into());
+        } else if self.focused.as_deref() == Some(window) {
+            self.focused = None;
+        }
+    }
+
+    /// El global `shortcut` cede ante un local de la vista en primer plano.
+    pub fn shadows(&self, shortcut: &Shortcut) -> bool {
+        let Some(window) = &self.focused else {
+            return false;
+        };
+        let view = self
+            .views
+            .iter()
+            .find(|(w, _)| w == window)
+            .map_or(window.as_str(), |(_, v)| v);
+        local(view)
+            .iter()
+            .any(|l| l.parse::<Shortcut>().is_ok_and(|s| s.id() == shortcut.id()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn key(s: &str) -> Shortcut {
+        s.parse().unwrap()
+    }
+
+    #[test]
+    fn todos_los_atajos_locales_son_validos() {
+        for view in [
+            "launcher",
+            "chat",
+            "clipboard",
+            "editor",
+            "notes",
+            "settings",
+        ] {
+            for l in local(view) {
+                assert!(l.parse::<Shortcut>().is_ok(), "{view}: {l}");
+            }
+        }
+    }
+
+    #[test]
+    fn el_local_de_la_vista_con_foco_le_gana_al_global() {
+        let mut scope = Scope::new();
+        scope.show("main", "chat");
+        assert!(!scope.shadows(&key("Cmd+R")), "sin foco manda el global");
+        scope.focus("main", true);
+        assert!(scope.shadows(&key("Cmd+R")));
+        assert!(
+            !scope.shadows(&key("Cmd+Alt+N")),
+            "un global sin local igual sigue"
+        );
+        scope.show("main", "launcher");
+        assert!(!scope.shadows(&key("Cmd+R")), "⌘R solo es local del chat");
+    }
+
+    #[test]
+    fn perder_el_foco_devuelve_el_atajo_al_global() {
+        let mut scope = Scope::new();
+        scope.focus("notes", true);
+        assert!(scope.shadows(&key("Cmd+P")));
+        scope.focus("main", false);
+        assert!(
+            scope.shadows(&key("Cmd+P")),
+            "el blur de otra ventana no cuenta"
+        );
+        scope.focus("notes", false);
+        assert!(!scope.shadows(&key("Cmd+P")));
+    }
 
     fn rejected(v: Verdict) -> (String, bool) {
         match v {

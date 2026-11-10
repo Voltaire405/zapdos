@@ -37,6 +37,7 @@
 #
 # Uso: ./scripts/e2e-fase2.sh [grupo…]   # sin grupos, todos; siempre en el orden del script
 #   panel       panel clave, toggle, pérdida de foco y Ajustes; sin key ni teclas
+#   cede        un global igual a un local del launcher cede mientras tiene el foco; sin key ni teclas
 #   arranque    Accessory e instancia única
 #   pegar       atajo de comando y vista de resultado: pegar, copiar, Esc, ⌘K, clic fuera y
 #               resultado pendiente
@@ -49,14 +50,14 @@
 #   recarga     recarga en caliente y log rotativo; sin key ni teclas
 # `--panel` y `--recarga` siguen valiendo como alias.
 set -euo pipefail
-ALL="panel arranque pegar launcher argumentos importar exportar editor recarga"
+ALL="panel cede arranque pegar launcher argumentos importar exportar editor recarga"
 SEL=" ${*:-$ALL} "; SEL=${SEL// --/ }
 for g in $SEL; do
   [[ " $ALL " == *" $g "* ]] || { echo "Grupo desconocido: $g (grupos: $ALL)"; exit 1; }
 done
 want() { [[ "$SEL" == *" $1 "* ]]; }
 # Solo panel y recarga funcionan sin key ni Accesibilidad.
-NEEDS_KEY=$(for g in $SEL; do [[ $g == panel || $g == recarga ]] || echo 1; done | head -1)
+NEEDS_KEY=$(for g in $SEL; do [[ $g == panel || $g == cede || $g == recarga ]] || echo 1; done | head -1)
 
 cd "$(dirname "$0")/.."
 PREFIX=zapdos
@@ -243,6 +244,30 @@ if want panel; then
   fi
   "$APP/Contents/MacOS/zapdos" --settings=close   # los demás grupos empiezan sin Ajustes
   wait_count "ajustes ocultos" 2 5 || true
+fi
+
+if want cede; then
+  say "Un atajo global cede ante el local de la vista con foco"
+  cp "$TOML" "$OUT/commands.orig.toml"
+  bound=$(count "atajo Cmd+E → cede")
+  printf '\n[[command]]\nid = "cede"\ntitle = "Cede"\nhotkey = "Cmd+E"\nprompt = "{selection}"\n' >> "$TOML"
+  wait_count "atajo Cmd+E → cede" $((bound + 1)) 5 || true
+  "$APP/Contents/MacOS/zapdos" --icono=launcher
+  if wait_key 5 && wait_count "atajo Cmd+E de cede cede a la vista con foco" 1 3; then
+    row "⌘E global cede al launcher" "✅" "$(grep 'cede a la vista' "$LOG" | tail -1)"
+  else
+    row "⌘E global cede al launcher" "❌" "$(grep -E 'Cmd\+E|ventana ' "$LOG" | tail -3 | tr '\n' ' ')"
+  fi
+  bound=$(count "atajo Cmd+E → cede")
+  "$APP/Contents/MacOS/zapdos" --icono=launcher
+  if wait_hidden 3 && wait_count "atajo Cmd+E → cede" $((bound + 1)) 3; then
+    row "Al ocultarse vuelve el global" "✅" "$(grep 'atajo Cmd+E' "$LOG" | tail -1)"
+  else
+    row "Al ocultarse vuelve el global" "❌" "$(grep -E 'Cmd\+E|ventana ' "$LOG" | tail -3 | tr '\n' ' ')"
+  fi
+  loads=$(count "configuración cargada")
+  cp "$OUT/commands.orig.toml" "$TOML"
+  wait_count "configuración cargada" $((loads + 1)) 5 || true
 fi
 
 if want arranque; then

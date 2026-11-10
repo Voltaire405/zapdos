@@ -89,6 +89,13 @@ fn entries(config: &Config) -> Vec<Entry> {
         .collect()
 }
 
+pub fn global_shortcuts(config: &Config) -> Vec<Shortcut> {
+    entries(config)
+        .into_iter()
+        .filter_map(|e| e.hotkey?.parse().ok())
+        .collect()
+}
+
 /// Los atajos del sistema (Spotlight, fuente de entrada), leídos la primera vez y tras
 /// `refresh_system`: lanzar `defaults` en cada recarga de la config sobra.
 fn system() -> Vec<(Shortcut, &'static str)> {
@@ -254,7 +261,7 @@ pub fn audit(app: &AppHandle, config: &Config) {
             return false;
         };
         system.iter().any(|(sys, _)| sys.id() == s.id())
-            || (registered && !app.global_shortcut().is_registered(s))
+            || (registered && !super::shadowed(&s) && !app.global_shortcut().is_registered(s))
     });
     let Some(entry) = failing else {
         return status_icon::update(app, |m| m.alert("atajo", None));

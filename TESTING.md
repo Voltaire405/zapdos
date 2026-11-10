@@ -162,6 +162,8 @@ Comprueba: activación Accessory (sin Dock ni ⌘Tab), instancia única, atajo �
 
 «Con foco» significa que el panel es la ventana clave (ticket 17): la app al frente sigue siendo la de origen, y el script lo lee de la línea de depuración `zapdos: ventana key=true app_activa=false` del log. Sin teclas ni key (sirve desde una shell de agente): `./scripts/e2e-fase2.sh panel` abre y cierra el launcher con el hook `--icono=launcher` y comprueba `key=true`, que no se oculta por pérdida de foco y que TextEdit sigue al frente; después abre Ajustes (`--icono=settings`) y comprueba `zapdos: ajustes key=true`; la cierra como Esc/⌘W (`--settings=close`, que solo la oculta) y al reabrirla sigue siendo clave sin crear otra ventana.
 
+Atajos locales frente a globales, también sin teclas: `./scripts/e2e-fase2.sh cede` añade en caliente un comando con ⌘E global (⌘E es local del launcher), abre el launcher y comprueba en el log que el global cede (`atajo Cmd+E de cede cede a la vista con foco`) y que vuelve a registrarse al ocultarse (`atajo Cmd+E → cede`). La tabla de atajos locales de cada vista es `local` en `app/src-tauri/src/hotkey.rs`.
+
 Latencia de apertura del launcher (ticket 02), aparte porque abre el launcher 20 veces:
 
 ```sh

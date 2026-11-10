@@ -160,7 +160,8 @@ export function Chat({ active, review, draft }: { active: boolean; review: boole
       }
       if (e.metaKey && !e.shiftKey && k === "r") {
         e.preventDefault();
-        if (!chat.messages.length) return;
+        // Un comando con ⌘R global abre el chat con la tecla aún pulsada: su repetición no reintenta.
+        if (e.repeat || !chat.messages.length) return;
         setPopup(null);
         invoke("menu", { action: "retry" });
         return;

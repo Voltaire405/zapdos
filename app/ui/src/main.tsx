@@ -62,6 +62,8 @@ function Root() {
     setDraft((d) => ({ text, n: d.n + 1 }));
     setView("result");
   }, []);
+  // Sus atajos locales le ganan en Rust a un global igual mientras la ventana tiene el foco.
+  useEffect(() => void invoke("local_view", { view: view === "result" ? "chat" : view }), [view]);
   // `data-bg` elige la marca de agua en el CSS.
   useEffect(() => {
     document.getElementById("root")!.dataset.bg = view === "launcher" ? "" : view === "clipboard" ? "portapapeles" : "comandos";
