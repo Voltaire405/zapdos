@@ -1,6 +1,6 @@
 // Los colores son clases (`tok-*`, `cm-h*`) que pinta `style.css` con sus tokens.
 
-import { EditorState, RangeSetBuilder, type Extension, type Text } from "@codemirror/state";
+import { Compartment, EditorState, RangeSetBuilder, type Extension, type Text } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, drawSelection, keymap, placeholder, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentWithTab, moveLineDown, moveLineUp } from "@codemirror/commands";
 import { moveListItem } from "./listMove";
@@ -262,8 +262,20 @@ const theme = EditorView.theme(
   { dark: true },
 );
 
+const measuring = new Compartment();
+const nudges = [EditorView.theme({}), EditorView.theme({})];
+
+/** Al abrir la ventana, el mapa de alturas de CodeMirror puede quedar desfasado del DOM y no se
+ * corrige solo: el clic y ↑/↓ caen en otras líneas. Cambiar de tema es lo único público que le
+ * obliga a medir de nuevo las líneas, sin perder el scroll ni el deshacer. */
+export function remeasure(view: EditorView) {
+  const next = measuring.get(view.state) === nudges[0] ? nudges[1] : nudges[0];
+  view.dispatch({ effects: measuring.reconfigure(next) });
+}
+
 export function extensions(hooks: Hooks, effects: () => boolean): Extension[] {
   return [
+    measuring.of(nudges[0]),
     theme,
     history(),
     drawSelection(),

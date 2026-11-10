@@ -8,7 +8,7 @@ import { EditorView } from "@codemirror/view";
 import { openSearchPanel, searchPanelOpen } from "@codemirror/search";
 import { Glyph } from "./Glyph";
 import { Popup } from "./Popup";
-import { extensions, languages, moveItem } from "./noteEditor";
+import { extensions, languages, moveItem, remeasure } from "./noteEditor";
 import {
   COPY_OPTIONS,
   EMPTY_HISTORY,
@@ -290,10 +290,12 @@ export function Notes() {
       if (!pending.current) latest.current.open(latest.current.note?.id, false);
       else view.current?.focus();
     });
+    const unfocus = getCurrentWindow().onFocusChanged(({ payload }) => payload && view.current && remeasure(view.current));
     const onBlur = () => void latest.current.flush();
     window.addEventListener("blur", onBlur);
     return () => {
       unlisten.then((f) => f());
+      unfocus.then((f) => f());
       window.removeEventListener("blur", onBlur);
       view.current?.destroy();
     };
