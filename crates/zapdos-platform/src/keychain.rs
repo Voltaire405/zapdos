@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Mutex;
 
 pub const SERVICE: &str = "zapdos";
 /// Solo en depuración: directorio con una key de prueba por proveedor (`<dir>/<id>`, 0600).
@@ -17,7 +18,18 @@ pub fn account(id: &str) -> String {
     zapdos_core::debug_env(ACCOUNT_ENV).unwrap_or_else(|| id.to_string())
 }
 
-/// Leerla puede abrir el diálogo del llavero.
+/// Las keys ya leídas, por account. Advertencia: una key cambiada fuera de Zapdos (`security`,
+/// Acceso a Llaveros) no se ve hasta reiniciar la app.
+static READ: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+
+fn cached<T>(f: impl FnOnce(&mut HashMap<String, String>) -> T) -> T {
+    f(READ
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_default())
+}
+
+/// La primera lectura puede abrir el diálogo del llavero; las siguientes salen de memoria.
 pub fn read_key(id: &str) -> Result<Option<String>, String> {
     let id = &account(id);
     if let Some(dir) = zapdos_core::debug_env(TEST_KEYS_ENV)
@@ -25,21 +37,29 @@ pub fn read_key(id: &str) -> Result<Option<String>, String> {
     {
         return Ok(Some(key));
     }
+    if let Some(key) = cached(|c| c.get(id).cloned()) {
+        return Ok(Some(key));
+    }
     match keyring::Entry::new(SERVICE, id).and_then(|e| e.get_password()) {
-        Ok(key) => Ok(Some(key)),
+        Ok(key) => Ok(Some(cached(|c| c.entry(id.clone()).or_insert(key).clone()))),
         Err(keyring::Error::NoEntry) => Ok(None),
         Err(e) => Err(format!("no se pudo leer la key de `{id}`: {e}")),
     }
 }
 
 pub fn save_key(id: &str, key: &str) -> Result<(), String> {
-    keyring::Entry::new(SERVICE, &account(id))
+    let id = account(id);
+    keyring::Entry::new(SERVICE, &id)
         .and_then(|e| e.set_password(key))
-        .map_err(|e| format!("no se pudo guardar en el llavero: {e}"))
+        .map_err(|e| format!("no se pudo guardar en el llavero: {e}"))?;
+    cached(|c| c.insert(id, key.to_string()));
+    Ok(())
 }
 
 pub fn delete_key(id: &str) -> Result<(), String> {
-    match keyring::Entry::new(SERVICE, &account(id)).and_then(|e| e.delete_credential()) {
+    let id = account(id);
+    cached(|c| c.remove(&id));
+    match keyring::Entry::new(SERVICE, &id).and_then(|e| e.delete_credential()) {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(e) => Err(format!("no se pudo borrar del llavero: {e}")),
     }
