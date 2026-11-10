@@ -1075,6 +1075,13 @@ main.chat {
     radial-gradient(ellipse 35% 45% at 18% 8%, var(--synth-pink), transparent),
     radial-gradient(ellipse 40% 50% at 85% 100%, var(--synth-cyan), transparent);
 }
+/* Como el «Response canceled.» de Raycast: nota atenuada bajo la respuesta detenida. */
+.chat-stopped {
+  margin: 0;
+  padding-left: 12px;
+  border-left: 2px solid var(--line);
+  color: var(--muted);
+}
 .chat-input .chat-send {
   width: 30px;
   height: 30px;

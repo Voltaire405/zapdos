@@ -5,6 +5,8 @@ use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 pub struct Ticket {
     pub id: u64,
     pub cancel: Arc<AtomicBool>,
+    /// Lo que vigila el proveedor: «Detener» corta solo la respuesta en curso.
+    pub stop: Arc<AtomicBool>,
     /// `true` mientras el stream está activo; la vista lo baja al pedir la acción.
     pub streaming: Arc<AtomicBool>,
     pub actions: mpsc::Receiver<Action>,
@@ -13,6 +15,7 @@ pub struct Ticket {
 struct Slot {
     id: u64,
     cancel: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
     streaming: Arc<AtomicBool>,
     tx: mpsc::Sender<Action>,
 }
@@ -36,6 +39,7 @@ impl InFlight {
                 return None;
             }
             old.cancel.store(true, Ordering::Relaxed);
+            old.stop.store(true, Ordering::Relaxed);
             let _ = old.tx.send(Action::Cancel);
         }
         let id = {
@@ -47,12 +51,14 @@ impl InFlight {
         let ticket = Ticket {
             id,
             cancel: Arc::default(),
+            stop: Arc::default(),
             streaming: Arc::new(AtomicBool::new(true)),
             actions,
         };
         *slot = Some(Slot {
             id,
             cancel: ticket.cancel.clone(),
+            stop: ticket.stop.clone(),
             streaming: ticket.streaming.clone(),
             tx,
         });
@@ -66,8 +72,16 @@ impl InFlight {
         };
         if action == Action::Cancel {
             current.cancel.store(true, Ordering::Relaxed);
+            current.stop.store(true, Ordering::Relaxed);
         }
         current.tx.send(action).is_ok()
+    }
+
+    /// Corta la respuesta en curso; la conversación sigue.
+    pub fn stop(&self) {
+        if let Some(current) = &*self.slot() {
+            current.stop.store(true, Ordering::Relaxed);
+        }
     }
 
     pub fn is_live(&self) -> bool {
@@ -116,8 +130,20 @@ mod tests {
         let in_flight = InFlight::default();
         let a = in_flight.begin().unwrap();
         in_flight.send(Action::Cancel);
+        // El proveedor vigila `stop`: cancelar también lo corta.
+        assert!(a.stop.load(Ordering::Relaxed));
         assert!(a.streaming.load(Ordering::Relaxed));
         assert!(in_flight.begin().is_some());
+    }
+
+    #[test]
+    fn detener_corta_el_stream_sin_cancelar_la_invocacion() {
+        let in_flight = InFlight::default();
+        let a = in_flight.begin().unwrap();
+        in_flight.stop();
+        assert!(a.stop.load(Ordering::Relaxed));
+        assert!(!a.cancel.load(Ordering::Relaxed));
+        assert!(a.actions.try_recv().is_err());
     }
 
     #[test]
@@ -127,7 +153,7 @@ mod tests {
         a.streaming.store(false, Ordering::Relaxed);
         let b = in_flight.begin().unwrap();
         assert_eq!(a.actions.try_recv(), Ok(Action::Cancel));
-        assert!(a.cancel.load(Ordering::Relaxed));
+        assert!(a.cancel.load(Ordering::Relaxed) && a.stop.load(Ordering::Relaxed));
         // El hilo viejo termina después: no libera el hueco de la nueva.
         in_flight.end(a.id);
         assert!(in_flight.send(Action::Primary));

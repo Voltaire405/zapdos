@@ -4,8 +4,8 @@ use crate::paste::{self, Pasting, Payload, RestoreGuard, protected};
 use crate::ports::*;
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -116,7 +116,17 @@ pub trait Ui {
     /// La conversación sigue abierta.
     fn error(&mut self, _message: &str) {}
     fn input(&mut self, _input: &str) {}
+    /// Lo que vigila el proveedor en lugar de la cancelación: «Detener» lo levanta para
+    /// cortar la respuesta sin cerrar la conversación, y quien cancela también.
+    fn stop(&self) -> Option<Arc<AtomicBool>> {
+        None
+    }
+    /// La respuesta se detuvo: lo recibido queda como respuesta.
+    fn stopped(&mut self) {}
 }
+
+/// Detenida antes de recibir nada.
+pub const STOPPED: &str = "Respuesta cancelada.";
 
 /// Nunca contiene el texto.
 #[derive(Debug, Default)]
@@ -682,12 +692,33 @@ fn stream(
     report: &mut Report,
 ) -> Result<String, Outcome> {
     ui.show();
+    let stop = ui.stop();
+    // Un «Detener» que llegó con el turno anterior ya terminado no corta este.
+    if let Some(stop) = &stop {
+        stop.store(cancel.load(Ordering::Relaxed), Ordering::Relaxed);
+    }
+    let abort = stop.as_deref().unwrap_or(cancel);
     let start = Instant::now();
-    let result = llm.stream(request, cancel, &mut |d| ui.delta(d));
+    // El adapter descarta lo recibido al cortarse; detenida, la respuesta es esto.
+    let mut received = String::new();
+    let result = llm.stream(request, abort, &mut |d| {
+        received.push_str(d);
+        ui.delta(d)
+    });
     report.llm = Some(start.elapsed());
     if cancel.load(Ordering::Relaxed) {
         return Err(Outcome::Cancelled);
     }
+    let result = match result {
+        Err(_) if abort.load(Ordering::Relaxed) => match received.trim().is_empty() {
+            true => Err(STOPPED.to_string()),
+            false => {
+                ui.stopped();
+                Ok(received)
+            }
+        },
+        r => r,
+    };
     match result.map(|text| post_process(&text, session.strip_code_fence)) {
         Ok(text) if !text.is_empty() => Ok(text),
         Ok(_) => Err(Outcome::LlmFailed("respuesta vacía".into())),
@@ -1864,15 +1895,24 @@ pub(crate) mod tests {
         assert_eq!(llm.prompts.borrow().len(), 1, "no se llamó al proveedor");
     }
 
+    #[derive(Default)]
     struct ChatUi {
         actions: Vec<Action>,
         histories: Vec<Vec<(Role, String)>>,
         errors: Vec<String>,
+        stop: Option<Arc<AtomicBool>>,
+        stopped: usize,
     }
 
     impl Ui for ChatUi {
         fn show(&mut self) {}
         fn delta(&mut self, _: &str) {}
+        fn stop(&self) -> Option<Arc<AtomicBool>> {
+            self.stop.clone()
+        }
+        fn stopped(&mut self) {
+            self.stopped += 1;
+        }
         fn decide(&mut self) -> Action {
             match self.actions.is_empty() {
                 true => Action::Cancel,
@@ -1898,6 +1938,14 @@ pub(crate) mod tests {
         history: Vec<Message>,
         actions: Vec<Action>,
     ) -> (Report, ChatUi) {
+        let mut ui = ChatUi {
+            actions,
+            ..ChatUi::default()
+        };
+        (chat_on(f, llm, history, &mut ui), ui)
+    }
+
+    fn chat_on(f: &Fakes, llm: &dyn LlmProvider, history: Vec<Message>, ui: &mut ChatUi) -> Report {
         let p = ports(f);
         let launch = Launch::begin(&p, &[]).unwrap();
         let session = Session {
@@ -1906,21 +1954,117 @@ pub(crate) mod tests {
             strip_code_fence: false,
             output: Output::Paste,
         };
-        let mut ui = ChatUi {
-            actions,
-            histories: vec![],
-            errors: vec![],
-        };
-        let r = launch.chat(
+        launch.chat(
             &session,
             history,
             None,
             llm,
             &AtomicBool::new(false),
             Duration::ZERO,
-            &mut ui,
+            ui,
+        )
+    }
+
+    /// Respeta el flag que recibe, como el adapter real. `stop_first`: el usuario detiene
+    /// la primera respuesta tras su primer delta.
+    struct StoppableLlm {
+        stop_first: bool,
+        calls: RefCell<usize>,
+    }
+
+    impl LlmProvider for StoppableLlm {
+        fn stream(
+            &self,
+            _: &ChatRequest,
+            abort: &AtomicBool,
+            on_delta: &mut dyn FnMut(&str),
+        ) -> Result<String, String> {
+            *self.calls.borrow_mut() += 1;
+            if abort.load(Ordering::Relaxed) {
+                return Err(crate::llm::CANCELLED.into());
+            }
+            on_delta("Ho");
+            if self.stop_first && *self.calls.borrow() == 1 {
+                abort.store(true, Ordering::Relaxed);
+                return Err(crate::llm::CANCELLED.into());
+            }
+            on_delta("la");
+            Ok("Hola".into())
+        }
+    }
+
+    #[test]
+    fn detener_conserva_lo_recibido_y_el_chat_sigue_abierto() {
+        let f = Fakes::with_selection(None);
+        let llm = StoppableLlm {
+            stop_first: true,
+            calls: RefCell::new(0),
+        };
+        let mut ui = ChatUi {
+            actions: vec![
+                Action::Send("uno".into()),
+                Action::Send("dos".into()),
+                Action::Primary,
+            ],
+            stop: Some(Arc::default()),
+            ..ChatUi::default()
+        };
+        let e = chat_on(&f, &llm, vec![], &mut ui);
+        assert_eq!(ui.stopped, 1);
+        assert!(ui.errors.is_empty());
+        assert_eq!(
+            ui.histories[1].last(),
+            Some(&(Role::Assistant, "Ho".to_string()))
         );
-        (r, ui)
+        // El stop del primer turno no corta el segundo.
+        assert_eq!(*llm.calls.borrow(), 2);
+        assert_eq!(*f.pasted.borrow(), [Some("Hola".to_string())]);
+        assert_eq!(e.outcome, Outcome::Pasted);
+    }
+
+    #[test]
+    fn un_stop_que_llega_tarde_no_corta_el_turno_siguiente() {
+        let f = Fakes::with_selection(None);
+        let llm = StoppableLlm {
+            stop_first: false,
+            calls: RefCell::new(0),
+        };
+        let mut ui = ChatUi {
+            actions: vec![Action::Send("uno".into())],
+            stop: Some(Arc::new(AtomicBool::new(true))),
+            ..ChatUi::default()
+        };
+        chat_on(&f, &llm, vec![], &mut ui);
+        assert_eq!(ui.stopped, 0);
+        assert_eq!(
+            ui.histories[1].last(),
+            Some(&(Role::Assistant, "Hola".to_string()))
+        );
+    }
+
+    #[test]
+    fn detener_antes_del_primer_delta_deja_un_error_reintentable() {
+        struct Silent;
+        impl LlmProvider for Silent {
+            fn stream(
+                &self,
+                _: &ChatRequest,
+                abort: &AtomicBool,
+                _: &mut dyn FnMut(&str),
+            ) -> Result<String, String> {
+                abort.store(true, Ordering::Relaxed);
+                Err(crate::llm::CANCELLED.into())
+            }
+        }
+        let f = Fakes::with_selection(None);
+        let mut ui = ChatUi {
+            actions: vec![Action::Send("uno".into())],
+            stop: Some(Arc::default()),
+            ..ChatUi::default()
+        };
+        let e = chat_on(&f, &Silent, vec![], &mut ui);
+        assert_eq!(ui.errors, [STOPPED]);
+        assert_eq!(e.outcome, Outcome::Cancelled);
     }
 
     #[test]
@@ -2047,8 +2191,7 @@ pub(crate) mod tests {
         let llm = FakeLlm::replying(Ok("Hola"));
         let mut ui = ChatUi {
             actions: vec![Action::Send("otra vez".into()), Action::Primary],
-            histories: vec![],
-            errors: vec![],
+            ..ChatUi::default()
         };
         let config = command_with(PROMPT, "");
         let r = Launch::begin(&ports(&f), &[Marker::Selection])

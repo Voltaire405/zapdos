@@ -17,6 +17,8 @@ export type ChatState = {
   /** Lo que lleva el stream en curso. */
   partial: string;
   streaming: boolean;
+  /** La última respuesta se detuvo a medias. */
+  stopped: boolean;
   error: Failure | null;
   /** La acción primaria sobre la última respuesta es copiar. */
   copy: boolean;
@@ -35,6 +37,7 @@ export const EMPTY: ChatState = {
   messages: [],
   partial: "",
   streaming: false,
+  stopped: false,
   error: null,
   copy: false,
   target: null,

@@ -142,8 +142,9 @@ export function Chat({ active, review, draft }: { active: boolean; review: boole
         e.preventDefault();
         const text = value.trim();
         const answered = chat.messages.at(-1)?.role === "assistant";
-        if (chat.streaming) return;
-        if (text) {
+        // Lo escrito se conserva: el siguiente Enter lo envía.
+        if (chat.streaming) invoke("stop");
+        else if (text) {
           setValue("");
           setSendError("");
           invoke("chat_send", { text }).catch((err) => setSendError(String(err)));
@@ -163,7 +164,9 @@ export function Chat({ active, review, draft }: { active: boolean; review: boole
   }, []);
 
   const answered = chat.messages.at(-1)?.role === "assistant";
-  const hint = value.trim()
+  const hint = chat.streaming
+    ? "Detener"
+    : value.trim()
     ? "Enviar"
     : chat.error?.no_key
       ? "Abrir Ajustes"
@@ -208,6 +211,7 @@ export function Chat({ active, review, draft }: { active: boolean; review: boole
             {chat.messages.slice(0, lastTurn).map(message)}
             <div className="chat-turn" ref={turn}>
               {chat.messages.slice(lastTurn).map((m, i) => message(m, lastTurn + i))}
+              {chat.stopped && <p className="chat-stopped">Respuesta cancelada.</p>}
               {chat.streaming && (
                 <div className="chat-answer streaming">{chat.partial ? <Markdown components={MARKDOWN}>{chat.partial}</Markdown> : <p className="thinking">Pensando…</p>}</div>
               )}
@@ -254,7 +258,17 @@ export function Chat({ active, review, draft }: { active: boolean; review: boole
             }}
           />
           {/* Clic = Enter, por el mismo camino del teclado. */}
-          {hint === "Enviar" ? (
+          {hint === "Detener" ? (
+            <button
+              type="button"
+              className="round chat-send"
+              aria-label="Detener"
+              title="Detener ↵"
+              onMouseDown={(e) => (e.preventDefault(), window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" })))}
+            >
+              <Glyph name="stop" />
+            </button>
+          ) : hint === "Enviar" ? (
             <button
               type="button"
               className="round chat-send"

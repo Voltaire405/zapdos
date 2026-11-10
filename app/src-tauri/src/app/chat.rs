@@ -32,6 +32,7 @@ struct Chat {
     messages: Vec<Message>,
     partial: String,
     streaming: bool,
+    stopped: bool,
     error: Option<Failure>,
     last: Option<Instant>,
 }
@@ -61,6 +62,8 @@ pub struct State {
     messages: Vec<Msg>,
     partial: String,
     streaming: bool,
+    /// La última respuesta se detuvo a medias.
+    stopped: bool,
     error: Option<Failure>,
     /// La acción primaria sobre la última respuesta es copiar (no pegar).
     copy: bool,
@@ -128,6 +131,7 @@ impl Chat {
             messages,
             partial: self.partial.clone(),
             streaming: self.streaming,
+            stopped: self.stopped,
             error: self.error.clone(),
             copy: self.copy,
             target: self.target.clone(),
@@ -173,6 +177,7 @@ pub fn set_messages(app: &AppHandle, messages: &[Message]) {
     with(app, |c| {
         c.messages = messages.to_vec();
         c.streaming = messages.last().is_some_and(|m| m.role == Role::User);
+        c.stopped &= messages.last().is_some_and(|m| m.role == Role::Assistant);
         c.partial.clear();
         c.error = None;
         c.last = Some(Instant::now());
@@ -195,6 +200,11 @@ pub fn set_input(app: &AppHandle, input: &str) {
 
 pub fn push_delta(app: &AppHandle, delta: &str) {
     with(app, |c| c.partial.push_str(delta));
+}
+
+/// Lo emite `set_messages`, que llega justo después con la respuesta.
+pub fn stopped(app: &AppHandle) {
+    with(app, |c| c.stopped = true);
 }
 
 /// Con `no_key`, Enter en la vista abre Ajustes.

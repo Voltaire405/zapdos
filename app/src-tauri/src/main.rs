@@ -84,6 +84,7 @@ mod app {
             .invoke_handler(tauri::generate_handler![
                 primary,
                 cancel,
+                stop,
                 menu,
                 chat_send,
                 chat_configure,
@@ -525,6 +526,7 @@ mod app {
             window,
             &command.title,
             ticket.streaming,
+            ticket.stop,
             ticket.actions,
         );
         let delay = settings::get(app).restore_delay();
@@ -589,6 +591,7 @@ mod app {
         window: WebviewWindow,
         title: String,
         streaming: Arc<AtomicBool>,
+        stop: Arc<AtomicBool>,
         actions: mpsc::Receiver<Action>,
         /// `invocation://start` (cambiar a la vista de chat) solo con el primer stream.
         started: bool,
@@ -600,6 +603,7 @@ mod app {
             window: &WebviewWindow,
             title: &str,
             streaming: Arc<AtomicBool>,
+            stop: Arc<AtomicBool>,
             actions: mpsc::Receiver<Action>,
         ) -> Self {
             WindowUi {
@@ -607,6 +611,7 @@ mod app {
                 window: window.clone(),
                 title: title.into(),
                 streaming,
+                stop,
                 actions,
                 started: false,
             }
@@ -655,6 +660,14 @@ mod app {
         fn input(&mut self, input: &str) {
             chat::set_input(&self.app, input);
         }
+
+        fn stop(&self) -> Option<Arc<AtomicBool>> {
+            Some(self.stop.clone())
+        }
+
+        fn stopped(&mut self) {
+            chat::stopped(&self.app);
+        }
     }
 
     /// Espera a lo que escriba el usuario.
@@ -668,7 +681,14 @@ mod app {
         chat::set_target(app, launch.destination().name.clone());
         let model = resume.model;
         let llm = llm_for(app, model.provider).inspect_err(|e| eprintln!("zapdos: {e}"))?;
-        let mut ui = WindowUi::new(app, window, "Chat", ticket.streaming, ticket.actions);
+        let mut ui = WindowUi::new(
+            app,
+            window,
+            "Chat",
+            ticket.streaming,
+            ticket.stop,
+            ticket.actions,
+        );
         let session = Session {
             model: model.id,
             effort: resume.effort.as_deref(),
@@ -830,6 +850,12 @@ mod app {
         if back {
             launcher::open(&app);
         }
+    }
+
+    /// Corta la respuesta en curso sin ocultar la ventana: lo recibido queda como respuesta.
+    #[tauri::command]
+    fn stop(in_flight: tauri::State<InFlight>) {
+        in_flight.stop();
     }
 
     #[tauri::command]
