@@ -24,6 +24,8 @@ pub type ClipboardSnapshot = Vec<Vec<(String, Vec<u8>)>>;
 
 pub trait ClipboardStore {
     fn read_text(&self) -> Option<String>;
+    /// En PNG, si lo copiado es una imagen.
+    fn read_image(&self) -> Option<Vec<u8>>;
     /// Escritura temporal para pegar: va marcada como transitoria para los gestores de historial.
     fn write_text(&self, text: &str) -> bool;
     /// Escritura normal, sin marca transitoria: lo que el usuario copia y conserva.

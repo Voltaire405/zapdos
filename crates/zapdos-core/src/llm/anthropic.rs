@@ -1,5 +1,6 @@
 use super::{
-    ChatRequest, LlmProvider, Timeouts, http_client, parse_event, provider_error, read_sse, send,
+    ChatRequest, Image, LlmProvider, Timeouts, http_client, parse_event, provider_error, read_sse,
+    send,
 };
 use serde_json::{Value, json};
 use std::io::BufRead;
@@ -39,12 +40,16 @@ impl LlmProvider for Anthropic {
         cancel: &AtomicBool,
         on_delta: &mut dyn FnMut(&str),
     ) -> Result<String, String> {
+        let mut messages = super::wire_messages(request);
+        if let Some(image) = request.image {
+            attach_image(&mut messages[0], image);
+        }
         // ponytail: `max_tokens` es obligatorio en la API y el comando no lo configura.
         let mut body = json!({
             "model": request.model,
             "max_tokens": 4096,
             "stream": true,
-            "messages": super::wire_messages(request),
+            "messages": messages,
         });
         // Nunca `temperature`: los modelos del registro la rechazan.
         if let Some(effort) = request.effort {
@@ -60,6 +65,15 @@ impl LlmProvider for Anthropic {
         )?;
         parse_sse(std::io::BufReader::new(response), cancel, on_delta)
     }
+}
+
+fn attach_image(message: &mut Value, image: &Image) {
+    use base64::Engine;
+    let data = base64::engine::general_purpose::STANDARD.encode(&image.data);
+    message["content"] = json!([
+        {"type": "image", "source": {"type": "base64", "media_type": image.media_type, "data": data}},
+        {"type": "text", "text": message["content"].take()},
+    ]);
 }
 
 /// Cada `data:` lleva su `type`, así que las líneas `event:` sobran.
@@ -131,6 +145,7 @@ mod tests {
             prompt: "hola",
             history: &[],
             effort: Some("low"),
+            image: None,
         });
         assert_eq!(got.request_line, "POST /v1/messages HTTP/1.1");
         assert!(got.headers.contains(&"x-api-key: sk-prueba".to_string()));
@@ -164,6 +179,47 @@ mod tests {
         );
     }
 
+    fn png() -> Image {
+        Image {
+            media_type: "image/png",
+            data: b"\x89PNG".to_vec(),
+        }
+    }
+
+    #[test]
+    fn la_imagen_va_en_base64_antes_del_texto_del_primer_mensaje() {
+        let image = json!({
+            "type": "image",
+            "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw=="},
+        });
+        let history = [
+            crate::llm::Message::user("Describe:"),
+            crate::llm::Message::assistant("un gato"),
+        ];
+        let (_, body) = body_for(&ChatRequest {
+            history: &history,
+            prompt: "¿y el fondo?",
+            image: Some(&png()),
+            ..hola()
+        });
+        assert_eq!(
+            body["messages"],
+            json!([
+                {"role": "user", "content": [image, {"type": "text", "text": "Describe:"}]},
+                {"role": "assistant", "content": "un gato"},
+                {"role": "user", "content": "¿y el fondo?"},
+            ])
+        );
+        let (_, body) = body_for(&ChatRequest {
+            image: Some(&png()),
+            ..hola()
+        });
+        assert_eq!(
+            body["messages"][0]["content"],
+            json!([image, {"type": "text", "text": "hola"}])
+        );
+    }
+
     #[test]
     fn sin_key_falla_con_mensaje_claro_sin_llamar_a_la_red() {
         // Puerto 9: si se llamara a la red, no habría error de key sino de conexión.
@@ -185,6 +241,7 @@ mod tests {
             prompt: "hola",
             history: &[],
             effort: None,
+            image: None,
         }
     }
 

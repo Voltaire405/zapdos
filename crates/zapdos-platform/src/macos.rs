@@ -141,6 +141,11 @@ impl ClipboardStore for MacOs {
         unsafe { pb.stringForType(NSPasteboardTypeString) }.map(|s| s.to_string())
     }
 
+    fn read_image(&self) -> Option<Vec<u8>> {
+        let image = zapdos_core::clipboard::image(&self.snapshot(), &image_size, &file_path)?;
+        png(&image)
+    }
+
     fn write_text(&self, text: &str) -> bool {
         // Marca transitoria (nspasteboard.org): Maccy y compañía no registran esta escritura.
         self.copy_text(text)

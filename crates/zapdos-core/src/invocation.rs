@@ -1,5 +1,5 @@
 use crate::config::{Command, Inputs, Marker, Output};
-use crate::llm::{ChatRequest, LlmProvider, Message, Role};
+use crate::llm::{ChatRequest, Image, LlmProvider, Message, Role};
 use crate::paste::{self, Pasting, Payload, RestoreGuard, protected};
 use crate::ports::*;
 use std::collections::{BTreeSet, HashMap};
@@ -125,6 +125,8 @@ pub trait Ui {
     fn stopped(&mut self) {}
 }
 
+pub const IMAGE_ONLY_PROMPT: &str = "(imagen del clipboard)";
+
 /// Detenida antes de recibir nada.
 pub const STOPPED: &str = "Respuesta cancelada.";
 
@@ -215,6 +217,7 @@ struct Captured<'a> {
     restore: RestoreGuard<'a>,
     selection: Option<String>,
     clipboard: Option<String>,
+    image: Option<Vec<u8>>,
 }
 
 /// El guard restaura el clipboard en cualquier salida posterior si la copia simulada lo pisó.
@@ -241,6 +244,7 @@ fn capture<'a>(p: &Ports<'a>, report: &mut Report, wants: &[Marker]) -> Option<C
         },
         selection: None,
         clipboard: None,
+        image: None,
     };
     read_texts(p, report, &mut captured, wants, &mut || true);
     report.capture = start.elapsed();
@@ -258,6 +262,7 @@ fn read_texts(
     // El texto del clipboard se lee antes de que lo pise el ⌘C simulado.
     if wants.contains(&Marker::Clipboard) {
         captured.clipboard = p.clipboard.read_text();
+        captured.image = p.clipboard.read_image();
     }
     if wants.contains(&Marker::Selection) {
         let Captured {
@@ -343,6 +348,7 @@ impl<'a> Launch<'a> {
         let inputs = Inputs {
             selection: captured.selection.take(),
             clipboard: captured.clipboard.take(),
+            image: captured.image.take(),
             ..Inputs::default()
         };
         Ok(Launch {
@@ -380,6 +386,7 @@ impl<'a> Launch<'a> {
         self.report.capture += start.elapsed();
         self.inputs.selection = self.inputs.selection.or(self.captured.selection.take());
         self.inputs.clipboard = self.inputs.clipboard.or(self.captured.clipboard.take());
+        self.inputs.image = self.inputs.image.or(self.captured.image.take());
         self.read.extend(wants);
         Ok(self)
     }
@@ -464,8 +471,17 @@ impl<'a> Launch<'a> {
             strip_code_fence: command.strip_code_fence,
             output: command.output,
         };
+        // Leída para una fuente que el usuario no eligió, no se envía.
+        let image = (inputs.image).filter(|_| report.markers.contains(&Marker::Clipboard));
+        // Un mensaje vacío sería una burbuja vacía en la vista y, en un chat reabierto (ya sin
+        // la imagen), un 400 de la API.
+        let prompt = match image.is_some() && prompt.trim().is_empty() {
+            true => IMAGE_ONLY_PROMPT.to_string(),
+            false => prompt,
+        };
         let mut chat = Conversation::new(p, report, destination, &session, restore_delay);
         chat.input = Some(input);
+        chat.image = image.map(Image::optimized);
         chat.converse(Some(prompt), llm, cancel, ui)
     }
 
@@ -518,6 +534,9 @@ struct Conversation<'a, 'p> {
     restore_delay: Duration,
     history: Vec<Message>,
     input: Option<String>,
+    /// Acompaña al primer mensaje del usuario en cada turno.
+    // ponytail: no está en `Message`, así que un chat reabierto desde el historial la pierde.
+    image: Option<Image>,
     /// Un error del proveedor no la termina: el usuario puede reintentar o seguir escribiendo.
     /// Una Invocación de comando solo se abre tras su primera respuesta.
     open: bool,
@@ -541,6 +560,7 @@ impl<'a, 'p> Conversation<'a, 'p> {
             restore_delay,
             history: vec![],
             input: None,
+            image: None,
             open: false,
         }
     }
@@ -566,6 +586,7 @@ impl<'a, 'p> Conversation<'a, 'p> {
             history: &self.history,
             prompt,
             effort: self.effort.as_deref(),
+            image: self.image.as_ref(),
         };
         let text = stream(self.session, &request, llm, cancel, ui, &mut self.report)?;
         shown.push(Message::assistant(&text));
@@ -633,7 +654,7 @@ impl<'a, 'p> Conversation<'a, 'p> {
                 }
                 Action::NewChat => {
                     self.history.clear();
-                    (text, failed, self.input) = (None, None, None);
+                    (text, failed, self.input, self.image) = (None, None, None, None);
                     ui.messages(&[]);
                     continue;
                 }
@@ -855,6 +876,10 @@ pub(crate) mod tests {
             let (_, bytes) = items.first()?.iter().find(|(t, _)| t == TEXT)?;
             String::from_utf8(bytes.clone()).ok()
         }
+        /// Sin decodificar ni convertir a PNG.
+        fn read_image(&self) -> Option<Vec<u8>> {
+            crate::clipboard::image(&self.clipboard.borrow(), &|_| Some((1, 1)), &|_| None)
+        }
         fn write_text(&self, text: &str) -> bool {
             let ok = self.write_ok && self.set_text(text);
             if ok {
@@ -997,6 +1022,7 @@ pub(crate) mod tests {
     struct FakeLlm {
         reply: Result<&'static str, &'static str>,
         prompts: RefCell<Vec<String>>,
+        images: RefCell<Vec<Option<Vec<u8>>>>,
         models: RefCell<Vec<(String, Option<String>)>>,
         /// El usuario cancela tras el primer delta; el fake no lo respeta y termina igual.
         cancel_mid_stream: bool,
@@ -1007,6 +1033,7 @@ pub(crate) mod tests {
             FakeLlm {
                 reply,
                 prompts: RefCell::new(vec![]),
+                images: RefCell::new(vec![]),
                 models: RefCell::new(vec![]),
                 cancel_mid_stream: false,
             }
@@ -1021,6 +1048,7 @@ pub(crate) mod tests {
             on_delta: &mut dyn FnMut(&str),
         ) -> Result<String, String> {
             self.prompts.borrow_mut().push(request.prompt.to_string());
+            (self.images.borrow_mut()).push(request.image.map(|i| i.data.clone()));
             (self.models.borrow_mut())
                 .push((request.model.to_string(), request.effort.map(String::from)));
             let text = self.reply.map_err(String::from)?;
@@ -1140,22 +1168,58 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn clipboard_sin_texto_avisa_y_no_llama_al_proveedor() {
+    fn una_imagen_en_el_clipboard_va_con_el_prompt_y_sigue_en_cada_turno() {
         let f = Fakes::with_selection(Some("seleccionado"));
-        // Solo una imagen en el clipboard: no hay texto que usar.
         let image = vec![original().remove(1)];
         *f.clipboard.borrow_mut() = image.clone();
+        let llm = FakeLlm::replying(Ok("un gato"));
+        let actions = vec![Action::Send("¿y el fondo?".into()), Action::Primary];
+        let (e, _) = invoke_ui(
+            &f,
+            &llm,
+            &command_with("Describe: {clipboard}", ""),
+            actions,
+        );
+        assert_eq!(*llm.prompts.borrow(), ["Describe: ", "¿y el fondo?"]);
+        let png = Some(vec![0x89, b'P', b'N', b'G']);
+        assert_eq!(*llm.images.borrow(), [png.clone(), png]);
+        assert_eq!(e.outcome, Outcome::Pasted);
+        assert_eq!(*f.clipboard.borrow(), image);
+    }
+
+    #[test]
+    fn una_imagen_sin_texto_alrededor_no_deja_un_mensaje_vacio() {
+        let f = Fakes::with_selection(None);
+        *f.clipboard.borrow_mut() = vec![original().remove(1)];
+        let llm = FakeLlm::replying(Ok("un gato"));
+        run_cmd(&f, &llm, " {clipboard} ");
+        assert_eq!(*llm.prompts.borrow(), [IMAGE_ONLY_PROMPT]);
+        assert!(llm.images.borrow()[0].is_some());
+    }
+
+    #[test]
+    fn sin_texto_ni_imagen_en_el_clipboard_avisa_y_no_llama_al_proveedor() {
+        let f = Fakes::with_selection(Some("seleccionado"));
+        *f.clipboard.borrow_mut() = vec![];
         let llm = FakeLlm::replying(Ok("nunca"));
         let (e, events) = run_cmd(&f, &llm, "{clipboard}");
         assert!(events.is_empty());
         assert!(llm.prompts.borrow().is_empty());
         assert!(f.pasted.borrow().is_empty());
-        assert_eq!(*f.clipboard.borrow(), image);
         assert_eq!(e.outcome, Outcome::Empty(Marker::Clipboard));
         assert_eq!(
             Marker::Clipboard.empty_message(),
-            "El clipboard no tiene texto"
+            "El clipboard no tiene texto ni imagen"
         );
+    }
+
+    #[test]
+    fn la_imagen_no_se_envia_si_el_comando_no_usa_el_clipboard() {
+        let f = Fakes::with_selection(Some("ola"));
+        *f.clipboard.borrow_mut() = vec![original().remove(1)];
+        let llm = FakeLlm::replying(Ok("Hola"));
+        run_cmd(&f, &llm, PROMPT);
+        assert_eq!(*llm.images.borrow(), [None]);
     }
 
     #[test]

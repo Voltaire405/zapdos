@@ -115,6 +115,18 @@ pub fn content(
     }
 }
 
+/// Los bytes (PNG o TIFF) si `content` decide que lo copiado es una imagen.
+pub fn image(
+    snapshot: &ClipboardSnapshot,
+    size: &dyn Fn(&[u8]) -> Option<(u32, u32)>,
+    path: &dyn Fn(&str) -> Option<String>,
+) -> Option<Vec<u8>> {
+    match content(snapshot, size, path)? {
+        Content::Image(bytes, ..) => Some(bytes),
+        _ => None,
+    }
+}
+
 /// En una copia de archivos son sus nombres.
 pub fn plain_text(snapshot: &ClipboardSnapshot) -> Option<String> {
     let text = data(snapshot.first()?, TEXT)?;

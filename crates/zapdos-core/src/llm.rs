@@ -103,6 +103,71 @@ pub struct ChatRequest<'a> {
     pub prompt: &'a str,
     /// `None`: el modelo usa el suyo.
     pub effort: Option<&'a str>,
+    /// Adjunta al primer mensaje del usuario, el del historial o, sin él, `prompt`.
+    pub image: Option<&'a Image>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Image {
+    pub media_type: &'static str,
+    pub data: Vec<u8>,
+}
+
+/// El máximo que admiten todos los modelos del registro: más grande, la API la reduce igual tras
+/// recibirla entera. Un modelo con otro límite pediría moverlo a su entrada del registro.
+const MAX_EDGE: f64 = 2576.0;
+const MAX_PIXELS: f64 = 3_750_000.0;
+const JPEG_QUALITY: u8 = 85;
+
+impl Image {
+    /// Si no se decodifica, va tal cual: que la API diga qué le pasa.
+    pub fn optimized(png: Vec<u8>) -> Image {
+        use image::{GenericImageView, imageops::FilterType};
+        let original = Image {
+            media_type: "image/png",
+            data: png,
+        };
+        let Ok(decoded) = image::load_from_memory(&original.data) else {
+            return original;
+        };
+        let (w, h) = decoded.dimensions();
+        let (wf, hf) = (f64::from(w), f64::from(h));
+        let scale = (MAX_EDGE / wf.max(hf))
+            .min((MAX_PIXELS / (wf * hf)).sqrt())
+            .min(1.0);
+        let resized = scale < 1.0;
+        let decoded = match resized {
+            true => decoded.resize(
+                ((wf * scale) as u32).max(1),
+                ((hf * scale) as u32).max(1),
+                FilterType::CatmullRom,
+            ),
+            false => decoded,
+        };
+        let mut jpeg = Vec::new();
+        let encoded = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, JPEG_QUALITY)
+            .encode_image(&on_white(&decoded));
+        if encoded.is_err() || (!resized && original.data.len() <= jpeg.len()) {
+            return original;
+        }
+        Image {
+            media_type: "image/jpeg",
+            data: jpeg,
+        }
+    }
+}
+
+/// JPEG no tiene transparencia: sin esto, la sombra de una captura de ventana sale negra.
+fn on_white(img: &image::DynamicImage) -> image::RgbImage {
+    if !img.color().has_alpha() {
+        return img.to_rgb8();
+    }
+    let rgba = img.to_rgba8();
+    image::RgbImage::from_fn(rgba.width(), rgba.height(), |x, y| {
+        let [r, g, b, a] = rgba.get_pixel(x, y).0;
+        let over = |c: u8| ((u16::from(c) * u16::from(a) + 255 * (255 - u16::from(a))) / 255) as u8;
+        image::Rgb([over(r), over(g), over(b)])
+    })
 }
 
 pub trait LlmProvider {
@@ -301,6 +366,10 @@ impl LlmProvider for OpenAiCompat {
         cancel: &AtomicBool,
         on_delta: &mut dyn FnMut(&str),
     ) -> Result<String, String> {
+        // ponytail: sin el formato `image_url` de OpenAI; añadirlo cuando el registro lo use.
+        if request.image.is_some() {
+            return Err("este modelo no admite imágenes".into());
+        }
         let messages = wire_messages(request);
         let body = json!({"model": request.model, "messages": messages, "stream": true});
         let mut http = self
@@ -472,6 +541,7 @@ mod tests {
                     prompt: "hola",
                     history: &[],
                     effort: None,
+                    image: None,
                 },
                 &AtomicBool::new(false),
                 &mut |d| deltas.push(d.to_string()),
@@ -515,6 +585,7 @@ mod tests {
             prompt: "hola",
             history: &[],
             effort: None,
+            image: None,
         }
     }
 
@@ -723,6 +794,45 @@ mod tests {
             check.message(),
             "No se pudo comprobar (proveedor caído (503))"
         );
+    }
+
+    fn encode_png(img: image::RgbaImage) -> Vec<u8> {
+        let mut png = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        png.into_inner()
+    }
+
+    #[test]
+    fn una_imagen_grande_se_reduce_al_limite_del_modelo_en_jpeg_sobre_blanco() {
+        // Transparente salvo un borde opaco: la sombra de una captura de ventana.
+        let png = encode_png(image::RgbaImage::from_fn(4000, 1000, |x, _| match x {
+            0..10 => image::Rgba([200, 0, 0, 255]),
+            _ => image::Rgba([0, 0, 0, 0]),
+        }));
+        let img = Image::optimized(png);
+        assert_eq!(img.media_type, "image/jpeg");
+        let decoded = image::load_from_memory(&img.data).unwrap().to_rgb8();
+        assert!(
+            (2570..=2576).contains(&decoded.width()),
+            "{}",
+            decoded.width()
+        );
+        assert!(u64::from(decoded.width()) * u64::from(decoded.height()) <= 3_750_000);
+        let center = decoded.get_pixel(1288, decoded.height() / 2).0;
+        assert!(center.iter().all(|&c| c > 245), "{center:?}");
+    }
+
+    #[test]
+    fn una_imagen_pequena_queda_en_png_si_pesa_menos_y_una_rota_va_tal_cual() {
+        let png = encode_png(image::RgbaImage::from_pixel(
+            4,
+            4,
+            image::Rgba([0, 0, 0, 255]),
+        ));
+        assert_eq!(Image::optimized(png.clone()).data, png);
+        let broken = Image::optimized(b"\x89PNG".to_vec());
+        assert_eq!(broken.media_type, "image/png");
+        assert_eq!(broken.data, b"\x89PNG");
     }
 
     #[test]

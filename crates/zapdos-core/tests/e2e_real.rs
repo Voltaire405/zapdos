@@ -16,6 +16,7 @@ fn anthropic_real_responde_en_streaming_con_esfuerzo() {
         prompt: "Di «hola» en minúsculas. Responde solo con esa palabra.",
         history: &[],
         effort: Some("low"),
+        image: None,
     };
     let mut deltas = 0;
     let text = llm

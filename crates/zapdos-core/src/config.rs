@@ -123,7 +123,7 @@ impl Marker {
     pub fn empty_message(&self) -> String {
         match self {
             Marker::Selection => "No hay texto seleccionado".into(),
-            Marker::Clipboard => "El clipboard no tiene texto".into(),
+            Marker::Clipboard => "El clipboard no tiene texto ni imagen".into(),
             Marker::Either(alts) => alts[0].empty_message(),
             Marker::Argument(a) => format!("Falta el argumento «{}»", a.name),
         }
@@ -856,6 +856,8 @@ fn set_value(table: &mut dyn toml_edit::TableLike, key: &str, new: toml_edit::Va
 pub struct Inputs {
     pub selection: Option<String>,
     pub clipboard: Option<String>,
+    /// PNG del clipboard: va adjunta al prompt y basta para llenar `{clipboard}`.
+    pub image: Option<Vec<u8>>,
     /// La fuente que el usuario eligió para los `{selection|clipboard}`; sin ella, la primera.
     pub pick: Option<Marker>,
     /// Por nombre de argumento.
@@ -883,6 +885,12 @@ impl Inputs {
                 .or(a.default.as_deref()),
         };
         value.filter(|s| !s.is_empty())
+    }
+
+    /// Sin valor que lo llene: una imagen basta para `{clipboard}` aunque no haya texto.
+    fn missing(&self, marker: &Marker) -> bool {
+        self.get(marker).is_none()
+            && !(*self.resolve(marker) == Marker::Clipboard && self.image.is_some())
     }
 }
 
@@ -944,7 +952,7 @@ impl Command {
     /// `Err`: el primer marcador vacío. El texto insertado no se vuelve a interpretar.
     pub fn render_prompt(&self, inputs: &Inputs) -> Result<String, Marker> {
         let markers = self.markers();
-        if let Some(m) = markers.iter().find(|m| inputs.get(m).is_none()) {
+        if let Some(m) = markers.iter().find(|m| inputs.missing(m)) {
             return Err(inputs.resolve(m).clone());
         }
         let mut out = String::new();
