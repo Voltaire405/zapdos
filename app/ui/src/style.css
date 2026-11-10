@@ -44,7 +44,8 @@
   --toast-detail: #dcdce0;
   --acrylic: rgb(84 84 90 / 0.6);
   --acrylic-selected: rgb(255 255 255 / 0.12);
-  --radius: 12px;
+  /* Concéntrico con la píldora del pie (17 de radio + 10 de margen); igual a WINDOW_RADIUS en main.rs. */
+  --radius: 27px;
   /* Ajustes: el texto de los botones es siempre --fg, el único que theme.test.ts mide sobre ellos. */
   --card: rgb(255 255 255 / 0.04);
   --btn: rgb(255 255 255 / 0.12);
@@ -91,11 +92,6 @@ body {
   overflow: hidden;
   position: relative;
   isolation: isolate;
-}
-/* La ventana principal (launcher, chat, editor) es más grande y más redonda que Ajustes y Notes;
-   el radio nativo de su vidrio va en `glass` (main.rs). */
-#root[data-win="main"] {
-  --radius: 24px;
 }
 /* `data-bg` lo pone main.tsx. */
 #root {

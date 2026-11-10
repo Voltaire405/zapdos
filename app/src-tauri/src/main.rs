@@ -138,7 +138,7 @@ mod app {
                     let _ = LOG.set(RotatingLog::new(dir.join("zapdos.log"), MAX_LOG_BYTES));
                 }
                 let window = app.get_webview_window("main").expect("ventana main");
-                glass(&window, 24.0); // como Raycast
+                glass(&window, WINDOW_RADIUS);
                 // SAFETY: `setup` corre en el hilo principal y la ventana existe.
                 unsafe {
                     into_panel(window.ns_window()?);
@@ -687,6 +687,10 @@ mod app {
         ))
     }
 
+    /// Radio concéntrico con la píldora del pie: 17 (mitad de sus 34 px) + 10 de margen al borde.
+    /// Debe igualar `--radius` en style.css.
+    const WINDOW_RADIUS: f64 = 27.0;
+
     /// El fondo de vidrio de una ventana: Liquid Glass de macOS 26+ (el de Siri, que deja ver el
     /// escritorio con su color) y, si no lo hay, el material HUD activo de antes (Zapdos nunca es
     /// la app activa y el inactivo es plano). En el hilo principal.
@@ -695,6 +699,9 @@ mod app {
         // El vidrio sigue la apariencia de la ventana: con macOS en modo claro sería blanquecino
         // bajo una UI oscura (tema grafito).
         let _ = window.set_theme(Some(tauri::Theme::Dark));
+        // La sombra nativa sigue el rectángulo de la ventana y asoma negra fuera de las esquinas
+        // redondas del vidrio.
+        let _ = window.set_shadow(false);
         let options = LiquidGlassOptions::new(NSGlassEffectViewStyle::Regular).radius(radius);
         if let Err(e) = apply_liquid_glass(window, options) {
             eprintln!("zapdos: sin Liquid Glass ({e:?}); material HUD");
@@ -726,7 +733,7 @@ mod app {
                 .visible(false)
                 .focused(false);
         let window = configure(builder).build()?;
-        glass(&window, 12.0); // el radio de Ajustes y Notes (la main usa 24)
+        glass(&window, WINDOW_RADIUS);
         // SAFETY: hilo principal (lo exige la firma) y ventana recién creada.
         unsafe { into_panel(window.ns_window()?) };
         let hidden = window.clone();
