@@ -97,9 +97,9 @@ export function Chat({ active, review, draft }: { active: boolean; review: boole
     return shortCircuit(sparks.current, field);
   }, [active, chat.streaming]);
 
-  // Cada pregunta arranca arriba, como la primera, y la respuesta crece debajo sin mover el scroll.
-  // Solo al enviar o al mostrarse: al terminar la respuesta no se toca, el usuario puede ir leyendo.
+  // Cada pregunta arranca arriba, como la primera. Al terminar la respuesta el scroll no se toca.
   const turn = useRef<HTMLDivElement>(null);
+  const raising = useRef(false);
   const turnToTop = (ms = 0) => {
     const el = list.current;
     if (!el || !turn.current) return;
@@ -108,16 +108,30 @@ export function Chat({ active, review, draft }: { active: boolean; review: boole
     // `instant` en cada paso: el `scroll-behavior: smooth` del CSS animaría cada uno por su cuenta.
     if (!ms || matchMedia("(prefers-reduced-motion: reduce)").matches) return el.scrollTo({ top: to, behavior: "instant" });
     const start = performance.now();
+    raising.current = true;
     const step = (now: number) => {
       const t = Math.min((now - start) / ms, 1);
       el.scrollTo({ top: from + (to - from) * (1 - (1 - t) ** 3), behavior: "instant" });
       if (t < 1) requestAnimationFrame(step);
+      else raising.current = false;
     };
     requestAnimationFrame(step);
   };
+  // La lista sigue el final de la respuesta mientras se genera; subir con la rueda suelta el
+  // seguimiento y volver al final lo retoma.
+  const following = useRef(true);
   const sent = chat.messages.at(-1)?.role === "user";
-  useLayoutEffect(() => void (sent && turnToTop(500)), [chat.messages.length]);
+  useLayoutEffect(() => {
+    if (!sent) return;
+    following.current = true;
+    turnToTop(500);
+  }, [chat.messages.length]);
   useLayoutEffect(() => void (active && turnToTop()), [active]);
+  useLayoutEffect(() => {
+    const el = list.current;
+    // Durante la subida animada del turno, seguir el final pelearía con cada paso de la animación.
+    if (el && chat.streaming && following.current && !raising.current) el.scrollTo({ top: el.scrollHeight, behavior: "instant" });
+  }, [chat.partial]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -207,7 +221,17 @@ export function Chat({ active, review, draft }: { active: boolean; review: boole
           </div>
         </div>
       </div>
-      <div className="chat-list" ref={list}>
+      <div
+        className="chat-list"
+        ref={list}
+        onWheel={(e) => {
+          if (e.deltaY < 0 && e.currentTarget.scrollTop > 0) following.current = false;
+        }}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          if (el.scrollHeight - el.scrollTop - el.clientHeight < 4) following.current = true;
+        }}
+      >
         {chat.messages.length === 0 && !error ? (
           <div className="chat-empty">
             <h1>Pregunta lo que quieras</h1>
