@@ -71,7 +71,7 @@ export function actionOptions(c: ChatState, review: boolean): Option[] {
   const enter = answered && !review ? ["↵"] : undefined;
   return [
     ...(answered ? [item("paste", pasteLabel(c), "paste", 0, c.copy ? undefined : enter), item("copy_response", "Copiar respuesta", "copy", 0, c.copy ? enter : undefined)] : []),
-    ...(c.messages.length ? [item("retry", "Reintentar", "retry", 0)] : []),
+    ...(c.messages.length ? [item("retry", "Reintentar", "retry", 0, ["⌘", "R"])] : []),
     ...(c.input ? [item("copy_input", "Copiar entrada", "input", 0)] : []),
     ...(c.messages.length ? [item("new_chat", "Nuevo chat", "sparkles", 1, ["⌘", "N"])] : []),
     item("model", "Cambiar modelo…", "cube", 1, ["⇧", "⌘", "M"]),

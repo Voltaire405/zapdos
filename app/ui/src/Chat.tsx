@@ -158,6 +158,13 @@ export function Chat({ active, review, draft }: { active: boolean; review: boole
         invoke("menu", { action: "new_chat" });
         return;
       }
+      if (e.metaKey && !e.shiftKey && k === "r") {
+        e.preventDefault();
+        if (!chat.messages.length) return;
+        setPopup(null);
+        invoke("menu", { action: "retry" });
+        return;
+      }
       if (popup) return; // sus teclas son del `Popup`
       if (e.key === "Enter") {
         e.preventDefault();
