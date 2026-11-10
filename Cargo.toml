@@ -2,6 +2,13 @@
 resolver = "3"
 members = ["crates/zapdos-core", "crates/zapdos-platform", "crates/zapdos-spike", "app/src-tauri"]
 
+# Sin `panic = "abort"`: la restauración del clipboard corre en el drop de su guard, también
+# durante un pánico, y los locks se recuperan de un Mutex envenenado.
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+
 [workspace.package]
 edition = "2024"
 version = "0.2.0"
