@@ -3,12 +3,13 @@ use serde::Serialize;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow, WindowEvent};
 use zapdos_core::notes::{Store, Summary};
 use zapdos_core::ports::ClipboardStore;
-use zapdos_platform::macos::{MacOs, float_over_fullscreen, order_front};
+use zapdos_platform::macos::{KEY_PANEL, MacOs, float_over_fullscreen, order_front};
 
-const WINDOW: &str = "notes";
+pub const WINDOW: &str = "notes";
+const TITLE: &str = "Zapdos Notes";
 /// Una operación de archivos a la vez: el índice se lee y se reescribe entero.
 static FILES: Mutex<()> = Mutex::new(());
 
@@ -129,10 +130,19 @@ pub fn notes_settings(app: AppHandle) {
 
 /// Seguro desde cualquier hilo.
 pub fn toggle(app: &AppHandle) {
+    show(app, true);
+}
+
+/// Desde el launcher, que puede estar sobre Notes: elegirla nunca la oculta.
+pub fn open(app: &AppHandle) {
+    show(app, false);
+}
+
+fn show(app: &AppHandle, hide_if_key: bool) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         let window = match handle.get_webview_window(WINDOW) {
-            Some(w) if w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false) => {
+            Some(w) if hide_if_key && is_key(&w) => {
                 let _ = w.hide();
                 return eprintln!("zapdos: notas ocultas");
             }
@@ -152,7 +162,7 @@ pub fn toggle(app: &AppHandle) {
 /// Sin barra de título: se arrastra por su cabecera.
 fn create(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let window = super::floating_panel(app, WINDOW, "index.html#notes", |b| {
-        b.title("Zapdos Notes")
+        b.title(TITLE)
             .inner_size(560.0, 400.0)
             .min_inner_size(320.0, 180.0)
             .center()
@@ -160,16 +170,59 @@ fn create(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     })?;
     // SAFETY: hilo principal (`toggle`) y ventana recién creada.
     unsafe { float_over_fullscreen(window.ns_window()?) };
+    let app = app.clone();
+    window.on_window_event(move |e| match e {
+        WindowEvent::Focused(true) => set_destination(true),
+        // La main encima no le quita el destino: volver de un resultado al launcher captura
+        // el destino con la main aún a la vista.
+        WindowEvent::Focused(false) if !main_visible(&app) => set_destination(false),
+        _ => {}
+    });
     eprintln!("zapdos: notas creadas");
     Ok(window)
+}
+
+fn main_visible(app: &AppHandle) -> bool {
+    app.get_webview_window("main")
+        .is_some_and(|w| w.is_visible().unwrap_or(false))
+}
+
+fn set_destination(notes: bool) {
+    *KEY_PANEL.lock().unwrap_or_else(|e| e.into_inner()) = notes.then_some(TITLE);
+}
+
+/// La main se ocultó: Notes solo sigue de destino si el teclado volvió a ella.
+/// En el hilo principal (evento de ventana).
+pub fn main_hidden(app: &AppHandle) {
+    if !app.get_webview_window(WINDOW).is_some_and(|w| is_key(&w)) {
+        set_destination(false);
+    }
+    unpark(app);
+}
+
+fn is_key(window: &WebviewWindow) -> bool {
+    window.is_visible().unwrap_or(false) && window.is_focused().unwrap_or(false)
+}
+
+/// Notes solo sigue a la vista bajo la main si es el destino (`park`): recupera el teclado para
+/// recibir el ⌘C o el ⌘V simulado. `false` si no está a la vista.
+pub fn take_keyboard(app: &AppHandle) -> bool {
+    let visible = app
+        .get_webview_window(WINDOW)
+        .filter(|w| w.is_visible().unwrap_or(false));
+    visible.is_some_and(|w| w.show().is_ok())
 }
 
 /// Notes se apartó para que la ventana main la tape (`park`) y debe volver cuando esta se oculte.
 static PARKED: AtomicBool = AtomicBool::new(false);
 
-/// La ventana main va a mostrarse: Notes se oculta. Si quedara visible, al ocultarse la main
-/// AppKit le daría la ventana clave y el ⌘V simulado se pegaría en la nota.
+/// La ventana main va a mostrarse: Notes se oculta, salvo que tenga el teclado, que entonces es
+/// el destino. Si quedara visible sin serlo, al ocultarse la main AppKit le daría la ventana
+/// clave y el ⌘V simulado se pegaría en la nota.
 pub fn park(app: &AppHandle) {
+    if app.get_webview_window(WINDOW).is_some_and(|w| is_key(&w)) {
+        return eprintln!("zapdos: notas como destino");
+    }
     if super::hide_if_visible(app, WINDOW) {
         PARKED.store(true, Ordering::Relaxed);
         eprintln!("zapdos: notas apartadas");
@@ -177,8 +230,7 @@ pub fn park(app: &AppHandle) {
 }
 
 /// La main dejó de ser clave (se ocultó): Notes vuelve al frente sin quitarle el teclado a nadie.
-/// En el hilo principal (evento de ventana).
-pub fn unpark(app: &AppHandle) {
+fn unpark(app: &AppHandle) {
     if !PARKED.swap(false, Ordering::Relaxed) {
         return;
     }

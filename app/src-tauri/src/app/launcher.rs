@@ -148,10 +148,11 @@ fn pick_and_run(
         target: launch.destination().name.clone(),
         notice: NOTICE.lock().unwrap().take(),
     };
+    let destino = opened.target.clone().unwrap_or_default();
     let _ = window.emit("launcher://open", opened);
     present(&window);
     eprintln!(
-        "zapdos: launcher visible_ms={:.1}{highlighted}",
+        "zapdos: launcher visible_ms={:.1}{highlighted} destino={destino}",
         pressed.elapsed().as_secs_f64() * 1e3
     );
     // Cerrar sin elegir suelta `launch`, que no leyó nada.
@@ -182,7 +183,7 @@ fn pick_and_run(
         }
         Choice::Notes => {
             hide(app);
-            return super::notes::toggle(app);
+            return super::notes::open(app);
         }
         Choice::Paste { entry, action } => {
             let destination = launch.destination();
@@ -230,12 +231,19 @@ fn pick_and_run(
 }
 
 /// Antes de la copia simulada: oculta el panel y espera (hasta `FOCUS_TIMEOUT`) a que
-/// ninguna ventana de Zapdos sea la clave, para que el ⌘C llegue al destino. `false` si no.
+/// ninguna ventana de Zapdos sea la clave (o a que lo sea Notes, si es el destino), para que el
+/// ⌘C llegue al destino. `false` si no.
 pub(crate) fn yield_keyboard(window: &tauri::WebviewWindow) -> bool {
-    hide(window.app_handle());
+    let app = window.app_handle();
+    hide(app);
+    let notes = super::notes::take_keyboard(app);
     let t = Instant::now();
-    let windows = || window.app_handle().webview_windows().into_values();
-    while windows().any(|w| w.is_focused().unwrap_or(false)) {
+    let settled = || {
+        app.webview_windows().iter().all(|(label, w)| {
+            w.is_focused().unwrap_or(false) == (notes && label == super::notes::WINDOW)
+        })
+    };
+    while !settled() {
         if t.elapsed() >= FOCUS_TIMEOUT {
             return false;
         }

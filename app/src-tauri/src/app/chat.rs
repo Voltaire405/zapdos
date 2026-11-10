@@ -163,6 +163,7 @@ pub fn start(app: &AppHandle, command: &Command) {
 }
 
 pub fn set_target(app: &AppHandle, name: Option<String>) {
+    eprintln!("zapdos: chat destino={}", name.as_deref().unwrap_or("-"));
     with(app, |c| c.target = name);
     emit(app);
 }

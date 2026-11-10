@@ -155,7 +155,7 @@ mod app {
                             recorder::release(blurred.app_handle());
                         }
                         // Ya no es la clave: Notes puede volver sin recibir el ⌘V del pegado.
-                        notes::unpark(blurred.app_handle());
+                        notes::main_hidden(blurred.app_handle());
                     }
                 });
                 status_icon::install(app.handle())?;
@@ -402,7 +402,8 @@ mod app {
         if !in_flight.is_live() {
             return false;
         }
-        if let Some(d) = MacOs.capture().filter(|d| !is_own(d)) {
+        let frontmost = || MacOs.capture().filter(|d| !is_own(d));
+        if let Some(d) = zapdos_platform::macos::key_panel().or_else(frontmost) {
             chat::set_target(app, d.name.clone());
             in_flight.send(Action::Retarget(d));
         }
@@ -758,7 +759,11 @@ mod app {
             // Un panel a la vez: al ocultarse la main, AppKit daría la ventana clave a Ajustes
             // y el ⌘C o ⌘V simulado iría a Ajustes en vez de al destino.
             settings::hide_settings(window.app_handle());
-            notes::park(window.app_handle());
+            // Ya visible (del launcher al chat), la main tiene el teclado y Notes, aunque sea
+            // el destino, no: apartarla solo se decide al mostrarse.
+            if !window.is_visible().unwrap_or(false) {
+                notes::park(window.app_handle());
+            }
             place_in_upper_third(window);
         }
         let _ = window.show();

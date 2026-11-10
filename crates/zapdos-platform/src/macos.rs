@@ -25,7 +25,7 @@ pub struct MacOs;
 pub fn ports() -> Ports<'static> {
     static CACHE: StrategyCache = StrategyCache::new();
     Ports {
-        focus: &MacOs,
+        focus: &Focus,
         selection: &MacOs,
         clipboard: &MacOs,
         keyboard: &MacOs,
@@ -60,6 +60,44 @@ impl FocusTracker for MacOs {
     }
 }
 
+/// El nombre del panel de Zapdos que tiene el teclado y admite texto (Notes). Los paneles no
+/// activan la app: la app al frente es la de debajo, no quien recibe el ⌘C y el ⌘V simulados.
+pub static KEY_PANEL: Mutex<Option<&'static str>> = Mutex::new(None);
+
+fn own_pid() -> i32 {
+    std::process::id() as i32
+}
+
+/// El panel de `KEY_PANEL` como destino, si lo hay.
+pub fn key_panel() -> Option<Destination> {
+    let panel = (*KEY_PANEL.lock().unwrap_or_else(|e| e.into_inner()))?;
+    Some(Destination {
+        bundle_id: NSRunningApplication::currentApplication()
+            .bundleIdentifier()
+            .map(|s| s.to_string()),
+        pid: own_pid(),
+        name: Some(panel.into()),
+    })
+}
+
+/// El destino de una Invocación: el panel propio con el teclado o, si no, la app al frente.
+struct Focus;
+
+impl FocusTracker for Focus {
+    fn capture(&self) -> Option<Destination> {
+        key_panel().or_else(|| MacOs.capture())
+    }
+
+    fn secure_input(&self) -> bool {
+        MacOs.secure_input()
+    }
+
+    fn restore(&self, destination: &Destination) -> bool {
+        // Activar Zapdos le quitaría el frente a la app de debajo.
+        destination.pid == own_pid() || FocusTracker::restore(&MacOs, destination)
+    }
+}
+
 pub fn app_name(destination: &Destination) -> Option<String> {
     NSRunningApplication::runningApplicationWithProcessIdentifier(destination.pid)?
         .localizedName()
@@ -80,6 +118,11 @@ fn ax_attribute(element: &AXUIElement, name: &'static str) -> Option<CFRetained<
 
 impl SelectionReader for MacOs {
     fn read(&self, destination: &Destination) -> Option<String> {
+        // Con el launcher abierto, el elemento enfocado de Zapdos es su buscador y no la nota:
+        // la selección de un panel propio se lee siempre con la copia simulada.
+        if destination.pid == own_pid() {
+            return None;
+        }
         // Desde la app del destino es más fiable que desde el elemento system-wide.
         let app = unsafe { AXUIElement::new_application(destination.pid) };
         let focused = ax_attribute(&app, "AXFocusedUIElement")?
