@@ -917,6 +917,14 @@ pre {
   gap: 12px;
   scroll-behavior: smooth;
 }
+/* Alto mínimo de la lista: el último turno siempre puede subir hasta arriba, aunque sea corto. */
+.chat-turn {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 100%;
+}
 .chat-empty {
   margin: auto;
   text-align: center;

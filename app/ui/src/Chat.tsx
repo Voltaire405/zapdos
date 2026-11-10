@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { MENU, type Menu } from "./keys";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -6,7 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import Markdown from "react-markdown";
 import { Glyph } from "./Glyph";
 import { Popup } from "./Popup";
-import { EMPTY, configure, effortLabel, options, pasteLabel, type ChatState, type Option, type PopupKind } from "./chatState";
+import { EMPTY, configure, effortLabel, options, pasteLabel, type ChatState, type Msg, type Option, type PopupKind } from "./chatState";
 
 /** Copia con el mismo comando que los bloques de código de Notes: la copia del usuario entra al historial. */
 function CodeBlock({ children }: { children?: ReactNode }) {
@@ -90,9 +90,27 @@ export function Chat({ active, review, draft }: { active: boolean; review: boole
   }, [active, popup === null]);
   useEffect(() => setValue(draft.text), [draft]);
 
-  useEffect(() => {
-    list.current?.scrollTo({ top: list.current.scrollHeight });
-  }, [chat.messages.length, chat.partial, chat.error]);
+  // Cada pregunta arranca arriba, como la primera, y la respuesta crece debajo sin mover el scroll.
+  // Solo al enviar o al mostrarse: al terminar la respuesta no se toca, el usuario puede ir leyendo.
+  const turn = useRef<HTMLDivElement>(null);
+  const turnToTop = (ms = 0) => {
+    const el = list.current;
+    if (!el || !turn.current) return;
+    const from = el.scrollTop;
+    const to = from + turn.current.getBoundingClientRect().top - el.getBoundingClientRect().top - parseFloat(getComputedStyle(el).paddingTop);
+    // `instant` en cada paso: el `scroll-behavior: smooth` del CSS animaría cada uno por su cuenta.
+    if (!ms || matchMedia("(prefers-reduced-motion: reduce)").matches) return el.scrollTo({ top: to, behavior: "instant" });
+    const start = performance.now();
+    const step = (now: number) => {
+      const t = Math.min((now - start) / ms, 1);
+      el.scrollTo({ top: from + (to - from) * (1 - (1 - t) ** 3), behavior: "instant" });
+      if (t < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  };
+  const sent = chat.messages.at(-1)?.role === "user";
+  useLayoutEffect(() => void (sent && turnToTop(500)), [chat.messages.length]);
+  useLayoutEffect(() => void (active && turnToTop()), [active]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -157,6 +175,7 @@ export function Chat({ active, review, draft }: { active: boolean; review: boole
   const error = sendError || chat.error?.message;
   const effort = effortLabel(chat);
   const items = popup ? options(popup.kind, chat, popup.query, review) : [];
+  const lastTurn = Math.max(chat.messages.map((m) => m.role).lastIndexOf("user"), 0);
 
   return (
     <main className="chat">
@@ -185,22 +204,17 @@ export function Chat({ active, review, draft }: { active: boolean; review: boole
             <p>La forma más rápida de preguntar a la IA, desde el launcher.</p>
           </div>
         ) : (
-          chat.messages.map((m, i) =>
-            m.role === "user" ? (
-              <div key={i} className="chat-user">
-                <span>{m.label ?? m.text}</span>
-              </div>
-            ) : (
-              <div key={i} className="chat-answer">
-                <Markdown components={MARKDOWN}>{m.text}</Markdown>
-              </div>
-            ),
-          )
+          <>
+            {chat.messages.slice(0, lastTurn).map(message)}
+            <div className="chat-turn" ref={turn}>
+              {chat.messages.slice(lastTurn).map((m, i) => message(m, lastTurn + i))}
+              {chat.streaming && (
+                <div className="chat-answer streaming">{chat.partial ? <Markdown components={MARKDOWN}>{chat.partial}</Markdown> : <p className="thinking">Pensando…</p>}</div>
+              )}
+              {error && <p className="error">{error}</p>}
+            </div>
+          </>
         )}
-        {chat.streaming && (
-          <div className="chat-answer streaming">{chat.partial ? <Markdown components={MARKDOWN}>{chat.partial}</Markdown> : <p className="thinking">Pensando…</p>}</div>
-        )}
-        {error && <p className="error">{error}</p>}
       </div>
       {popup && (
         <Popup
@@ -268,6 +282,18 @@ export function Chat({ active, review, draft }: { active: boolean; review: boole
         </button>
       </div>
     </main>
+  );
+}
+
+function message(m: Msg, i: number) {
+  return m.role === "user" ? (
+    <div key={i} className="chat-user">
+      <span>{m.label ?? m.text}</span>
+    </div>
+  ) : (
+    <div key={i} className="chat-answer">
+      <Markdown components={MARKDOWN}>{m.text}</Markdown>
+    </div>
   );
 }
 
