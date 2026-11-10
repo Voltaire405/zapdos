@@ -1,5 +1,6 @@
 use serde_json::{Value, json};
 use std::io::{self, BufRead};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -117,7 +118,7 @@ pub trait LlmProvider {
 
 pub const CANCELLED: &str = "cancelado";
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Timeouts {
     pub connect: Duration,
     /// Máximo sin recibir datos (espera de cabeceras o entre trozos del stream).
@@ -134,13 +135,24 @@ impl Default for Timeouts {
 }
 
 /// En reqwest blocking, `timeout` vale para la espera de la respuesta y para cada lectura del
-/// cuerpo: es un timeout de inactividad, no total.
+/// cuerpo: es un timeout de inactividad, no total. Uno por proceso mientras no cambien los
+/// timeouts: cada `Client` trae su hilo, su runtime y su pool, y uno nuevo por Invocación
+/// repetiría DNS, TCP y TLS antes del primer token.
 pub fn http_client(timeouts: Timeouts) -> reqwest::blocking::Client {
-    reqwest::blocking::Client::builder()
+    static SHARED: Mutex<Option<(Timeouts, reqwest::blocking::Client)>> = Mutex::new(None);
+    let mut shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((t, client)) = shared.as_ref()
+        && *t == timeouts
+    {
+        return client.clone();
+    }
+    let client = reqwest::blocking::Client::builder()
         .connect_timeout(timeouts.connect)
         .timeout(timeouts.idle)
         .build()
-        .expect("cliente HTTP")
+        .expect("cliente HTTP");
+    *shared = Some((timeouts, client.clone()));
+    client
 }
 
 pub fn send(
