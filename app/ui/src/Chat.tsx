@@ -6,6 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import Markdown from "react-markdown";
 import { Glyph } from "./Glyph";
 import { Popup } from "./Popup";
+import { shortCircuit } from "./shortCircuit";
 import { EMPTY, configure, effortLabel, options, pasteLabel, type ChatState, type Msg, type Option, type PopupKind } from "./chatState";
 
 /** Copia con el mismo comando que los bloques de código de Notes: la copia del usuario entra al historial. */
@@ -49,6 +50,7 @@ export function Chat({ active, review, draft }: { active: boolean; review: boole
   const [sendError, setSendError] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const lastSpark = useRef(0);
+  const sparks = useRef<HTMLCanvasElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const live = useRef({ chat, value, popup, active, review });
   live.current = { chat, value, popup, active, review };
@@ -89,6 +91,11 @@ export function Chat({ active, review, draft }: { active: boolean; review: boole
     if (active && !popup) input.current?.focus();
   }, [active, popup === null]);
   useEffect(() => setValue(draft.text), [draft]);
+  useEffect(() => {
+    const field = input.current?.parentElement;
+    if (!active || !chat.streaming || !sparks.current || !field) return;
+    return shortCircuit(sparks.current, field);
+  }, [active, chat.streaming]);
 
   // Cada pregunta arranca arriba, como la primera, y la respuesta crece debajo sin mover el scroll.
   // Solo al enviar o al mostrarse: al terminar la respuesta no se toca, el usuario puede ir leyendo.
@@ -295,6 +302,7 @@ export function Chat({ active, review, draft }: { active: boolean; review: boole
           ⌘
         </button>
       </div>
+      {chat.streaming && <canvas className="chat-sparks" ref={sparks} aria-hidden />}
     </main>
   );
 }

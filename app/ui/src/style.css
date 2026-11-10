@@ -1005,6 +1005,13 @@ pre {
   margin: 0;
   color: var(--muted);
 }
+.chat-sparks {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
 @keyframes blink {
   to {
     visibility: hidden;
@@ -1183,6 +1190,8 @@ main.chat {
 }
 .popup {
   position: absolute;
+  /* Por encima de las chispas del chat, que van después en el DOM. */
+  z-index: 1;
   right: 12px;
   bottom: 54px;
   width: 360px;
@@ -1495,7 +1504,8 @@ main.chat {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .cm-spark {
+  .cm-spark,
+  .chat-sparks {
     display: none;
   }
   .notes-foot .tick {
