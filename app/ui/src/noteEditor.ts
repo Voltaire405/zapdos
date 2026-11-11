@@ -242,7 +242,7 @@ const theme = EditorView.theme(
   {
     "&": { height: "100%", background: "transparent", color: "var(--fg)" },
     "&.cm-focused": { outline: "none" },
-    ".cm-scroller": { fontFamily: "inherit", lineHeight: "1.6", padding: "2px 18px 14px" },
+    ".cm-scroller": { fontFamily: '"Zapdos Ligaduras", -apple-system, BlinkMacSystemFont, sans-serif', lineHeight: "1.6", padding: "2px 18px 14px" },
     ".cm-content": { fontSize: "calc(15px * var(--note-zoom, 1))", caretColor: "var(--accent)" },
     ".cm-cursor, .cm-dropCursor": { borderLeft: "2px solid var(--accent)" },
     "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground": { background: "var(--text-selection)" },

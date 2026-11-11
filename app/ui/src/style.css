@@ -1387,10 +1387,20 @@ main.chat {
 .tok-link {
   color: var(--link);
 }
+/* Solo los símbolos de operador del texto de las notas salen de JetBrains Mono: así
+   `->` o `=>` comparten fuente y se unen en ligadura, y la prosa sigue en la del sistema. */
+@font-face {
+  font-family: "Zapdos Ligaduras";
+  src: url("@fontsource/jetbrains-mono/files/jetbrains-mono-latin-400-normal.woff2") format("woff2");
+  unicode-range: U+21, U+26, U+2A-2B, U+2D, U+2F, U+3C-3E, U+7C, U+7E;
+}
 .cm-inline-code,
 .cm-codeblock {
   font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.9em;
+  /* WebKit no aplica las ligaduras contextuales de JetBrains Mono si no se piden. */
+  font-feature-settings: "calt" 1, "liga" 1;
+  text-rendering: optimizeLegibility;
 }
 .cm-inline-code {
   padding: 1px 3px;
