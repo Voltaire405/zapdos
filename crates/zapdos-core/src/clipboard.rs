@@ -85,13 +85,16 @@ fn data<'a>(item: &'a [(String, Vec<u8>)], kind: &str) -> Option<&'a [u8]> {
         .map(|(_, d)| d.as_slice())
 }
 
+/// Ancho y alto de una imagen codificada, si se puede decodificar.
+pub type SizeOf = dyn Fn(&[u8]) -> Option<(u32, u32)>;
+
 /// Qué se copió. Archivos antes que texto (Finder pone también el nombre como texto), texto
 /// antes que imagen (Excel o Pages añaden una imagen del texto) salvo un enlace suelto (Safari
 /// lo añade a la imagen copiada). `size` decodifica una imagen; `path`, una URL de archivo (las
 /// de Finder son referencias `file:///.file/id=…`, que solo el SO resuelve).
 pub fn content(
     snapshot: &ClipboardSnapshot,
-    size: &dyn Fn(&[u8]) -> Option<(u32, u32)>,
+    size: &SizeOf,
     path: &dyn Fn(&str) -> Option<String>,
 ) -> Option<Content> {
     let first = snapshot.first()?;
@@ -118,7 +121,7 @@ pub fn content(
 /// Los bytes (PNG o TIFF) si `content` decide que lo copiado es una imagen.
 pub fn image(
     snapshot: &ClipboardSnapshot,
-    size: &dyn Fn(&[u8]) -> Option<(u32, u32)>,
+    size: &SizeOf,
     path: &dyn Fn(&str) -> Option<String>,
 ) -> Option<Vec<u8>> {
     match content(snapshot, size, path)? {
@@ -468,7 +471,7 @@ mod tests {
 
     #[test]
     fn la_copia_vuelve_igual_de_disco() {
-        let snap = vec![text("hola"), vec![vec![(PNG.into(), vec![0, 1, 255])]]].concat();
+        let snap = [text("hola"), vec![vec![(PNG.into(), vec![0, 1, 255])]]].concat();
         assert_eq!(decode(&encode(&snap)), Some(snap.clone()));
         assert_eq!(decode(&encode(&vec![])), Some(vec![]));
         // Truncada o con bytes de más: ilegible, nunca un pánico.

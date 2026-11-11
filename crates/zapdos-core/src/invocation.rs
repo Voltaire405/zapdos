@@ -486,6 +486,7 @@ impl<'a> Launch<'a> {
     }
 
     /// `input`: lo que copia «Copiar entrada», el de la Invocación que originó el chat.
+    #[allow(clippy::too_many_arguments)]
     pub fn chat(
         self,
         session: &Session,
