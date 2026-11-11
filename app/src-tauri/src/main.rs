@@ -781,6 +781,10 @@ mod app {
                 .build();
             let _ = window.set_effects(hud);
         }
+        if let Ok(ns_window) = window.ns_window() {
+            // SAFETY: hilo principal (lo exige la firma) y ventana viva.
+            unsafe { zapdos_platform::macos::round_content(ns_window, radius) };
+        }
     }
 
     /// Se convierte en panel antes de mostrarse, para recibir el teclado sin activar Zapdos.

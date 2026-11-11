@@ -387,6 +387,28 @@ pub unsafe fn float_over_fullscreen(ns_window: *mut std::ffi::c_void) {
     );
 }
 
+/// Recorta la vista de contenido al radio dado. El vidrio y la web pintan el rectángulo entero de
+/// la ventana: sin este recorte asoma una cuña tenue en cada esquina, fuera del arco.
+///
+/// # Safety
+/// `ns_window` debe ser un `NSWindow` vivo y la llamada debe hacerse en el hilo principal.
+pub unsafe fn round_content(ns_window: *mut std::ffi::c_void, radius: f64) {
+    use objc2::{msg_send, runtime::AnyObject};
+    use objc2_app_kit::{NSView, NSWindow};
+    let window = unsafe { &*ns_window.cast::<NSWindow>() };
+    let Some(content) = window.contentView() else {
+        return;
+    };
+    content.setWantsLayer(true);
+    let view: &NSView = &content;
+    // CALayer: sin la feature de QuartzCore, por mensaje.
+    let layer: Option<&AnyObject> = unsafe { msg_send![view, layer] };
+    if let Some(layer) = layer {
+        let _: () = unsafe { msg_send![layer, setCornerRadius: radius] };
+        let _: () = unsafe { msg_send![layer, setMasksToBounds: true] };
+    }
+}
+
 /// Muestra la ventana al frente de su nivel sin hacerla clave: el teclado sigue donde estaba.
 ///
 /// # Safety
