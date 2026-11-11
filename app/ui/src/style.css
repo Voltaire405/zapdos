@@ -1389,7 +1389,7 @@ main.chat {
 }
 .cm-inline-code,
 .cm-codeblock {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.9em;
 }
 .cm-inline-code {

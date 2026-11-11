@@ -6,6 +6,8 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { EditorState, Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { openSearchPanel, searchPanelOpen } from "@codemirror/search";
+import "@fontsource/jetbrains-mono/latin-400.css";
+import "@fontsource/jetbrains-mono/latin-400-italic.css";
 import { Glyph } from "./Glyph";
 import { Popup } from "./Popup";
 import { extensions, languages, moveItem, remeasure } from "./noteEditor";
