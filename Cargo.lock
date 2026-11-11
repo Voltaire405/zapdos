@@ -5726,6 +5726,7 @@ dependencies = [
 name = "zapdos"
 version = "0.2.0"
 dependencies = [
+ "notify-rust",
  "serde",
  "serde_json",
  "tauri",

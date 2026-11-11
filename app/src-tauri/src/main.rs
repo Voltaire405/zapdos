@@ -64,6 +64,9 @@ mod app {
     static LOG: OnceLock<RotatingLog> = OnceLock::new();
 
     pub fn run() {
+        // Solo la primera llamada cuenta: en `tauri dev` el plugin firmaría las notificaciones
+        // como Terminal, y se vería su icono en vez del de Zapdos.
+        let _ = notify_rust::set_application("com.voltaire405.zapdos");
         tauri::Builder::default()
             // Primero: una segunda instancia termina sin crear otro icono.
             .plugin(tauri_plugin_single_instance::init(|app, argv, _| {
