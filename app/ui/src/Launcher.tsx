@@ -355,7 +355,7 @@ export function Launcher({
         arcs={1.35}
         speed={1.85}
         interactive
-        intensity={0.13}
+        intensity={0.09}
         glow={1}
         thickness={1.5}
         flicker={0.6}
