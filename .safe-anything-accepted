@@ -1,0 +1,12 @@
+# Avisos de dependencias sin versión corregida o fijados por tauri, aceptados
+# a sabiendas. Formato: crate@versión ID. Si la versión cambia o aparece otro
+# advisory, el aviso vuelve a fallar en scripts/security-scan.sh.
+#
+# Sin mantenimiento y sin versión corregida; los fija tauri / notify-rust.
+chrono@0.4.45 RUSTSEC-2026-0543
+proc-macro-error@1.0.4 RUSTSEC-2024-0370
+zbus_names@4.3.5 RUSTSEC-2026-0371
+zvariant@5.15.1 RUSTSEC-2026-0370
+zvariant_derive@5.15.1 RUSTSEC-2026-0372
+# glib 0.18 lo fija gtk 0.18 de tauri; solo se compila en Linux.
+glib@0.18.5 GHSA-wrw7-89jp-8q8g
