@@ -42,6 +42,16 @@ const style = HighlightStyle.define([
   { tag: [t.propertyName, t.attributeName, t.labelName], class: "tok-property" },
 ]);
 
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+function codeHeaderButton(className: string, title: string): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = className;
+  button.title = title;
+  return button;
+}
+
 class CodeHeader extends WidgetType {
   constructor(
     readonly lang: string,
@@ -56,8 +66,19 @@ class CodeHeader extends WidgetType {
   toDOM() {
     const box = document.createElement("span");
     box.className = "cm-code-header";
-    box.innerHTML = `<button type="button" class="cm-code-lang" title="Cambiar lenguaje"></button><button type="button" class="cm-code-copy" title="Copiar código" aria-label="Copiar código"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 9h11v11H9zM5 15H4V4h11v1"/></svg></button>`;
-    box.querySelector(".cm-code-lang")!.textContent = this.lang || "Texto";
+    const lang = codeHeaderButton("cm-code-lang", "Cambiar lenguaje");
+    lang.textContent = this.lang || "Texto";
+    const copy = codeHeaderButton("cm-code-copy", "Copiar código");
+    copy.setAttribute("aria-label", "Copiar código");
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("class", "glyph");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS(SVG_NS, "path");
+    path.setAttribute("d", "M9 9h11v11H9zM5 15H4V4h11v1");
+    svg.append(path);
+    copy.append(svg);
+    box.append(lang, copy);
     box.dataset.from = String(this.from);
     box.dataset.to = String(this.to);
     return box;
