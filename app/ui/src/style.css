@@ -18,7 +18,8 @@
   --chip: rgb(255 255 255 / 0.08);
   /* Dorado del rayo del logo. */
   --accent: #f4bc35;
-  --selected: rgb(244 188 53 / 0.18);
+  /* El dorado de --accent, oscurecido: así la fila puede ser más opaca sin bajar --fg de AA. */
+  --selected: rgb(171 132 37 / 0.5);
   --relief-top: rgb(255 255 255 / 0.16);
   --relief-bottom: rgb(255 255 255 / 0.05);
   --relief-edge: rgb(255 255 255 / 0.14);
