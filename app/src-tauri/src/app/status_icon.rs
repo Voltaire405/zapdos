@@ -359,7 +359,7 @@ pub fn on_menu(app: &AppHandle, id: &str) {
     match id {
         "launcher" => {
             if let Some(config) = config {
-                super::launcher::toggle(app, config, Instant::now(), false);
+                super::launcher::toggle(app, config, Instant::now());
             }
         }
         "settings" => super::settings::open(app, None),

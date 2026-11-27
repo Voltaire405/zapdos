@@ -150,15 +150,10 @@ test("--fg sobre la selección y las coincidencias de Notes cumple AA", () => {
   }
 });
 
-// Rayo del launcher y corriente del chat: decorativos (3:1), y su destello no puede bajar --fg de AA.
-for (const stroke of ["lightning-core", "lightning-glow", "electric"]) {
+// Emblema del launcher y corriente del chat: decorativos (3:1).
+for (const stroke of ["emblem-core", "emblem-glow", "electric"]) {
   test(`--${stroke} cumple 3:1 sobre el panel`, () => {
     const c = contrast(parse(token(stroke)), panel);
     assert.ok(c >= 3, `${c.toFixed(2)}:1`);
   });
 }
-test("--fg sobre el destello del rayo cumple AA", () => {
-  const [r, g, b] = parse(token("lightning-glow"));
-  const c = contrast(parse(token("fg")), over([r, g, b, 0.16], panel));
-  assert.ok(c >= 4.5, `${c.toFixed(2)}:1`);
-});
