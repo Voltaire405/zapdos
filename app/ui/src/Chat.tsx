@@ -6,7 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import Markdown from "react-markdown";
 import { Glyph } from "./Glyph";
 import { Popup } from "./Popup";
-import { shortCircuit } from "./shortCircuit";
+import { ElectricBorder } from "./ElectricBorder";
 import { EMPTY, configure, effortLabel, options, pasteLabel, type ChatState, type Msg, type Option, type PopupKind } from "./chatState";
 
 /** Copia con el mismo comando que los bloques de código de Notes: la copia del usuario entra al historial. */
@@ -50,7 +50,7 @@ export function Chat({ active, review, draft }: { active: boolean; review: boole
   const [sendError, setSendError] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const lastSpark = useRef(0);
-  const sparks = useRef<HTMLCanvasElement>(null);
+  const [electric] = useState(() => getComputedStyle(document.documentElement).getPropertyValue("--electric").trim());
   const list = useRef<HTMLDivElement>(null);
   const live = useRef({ chat, value, popup, active, review });
   live.current = { chat, value, popup, active, review };
@@ -91,11 +91,6 @@ export function Chat({ active, review, draft }: { active: boolean; review: boole
     if (active && !popup) input.current?.focus();
   }, [active, popup === null]);
   useEffect(() => setValue(draft.text), [draft]);
-  useEffect(() => {
-    const field = input.current?.parentElement;
-    if (!active || !chat.streaming || !sparks.current || !field) return;
-    return shortCircuit(sparks.current, field);
-  }, [active, chat.streaming]);
 
   // Cada pregunta arranca arriba, como la primera. Al terminar la respuesta el scroll no se toca.
   const turn = useRef<HTMLDivElement>(null);
@@ -281,49 +276,51 @@ export function Chat({ active, review, draft }: { active: boolean; review: boole
         >
           +
         </button>
-        <label className="chat-input">
-          <input
-            ref={input}
-            spellCheck={false}
-            placeholder={chat.streaming ? "Generando…" : "Pregunta lo que quieras…"}
-            value={value}
-            onChange={(e) => {
-              setValue(e.target.value);
-              const now = performance.now();
-              if ((e.nativeEvent as InputEvent).inputType?.startsWith("insert") && now - lastSpark.current > 40) {
-                lastSpark.current = now;
-                spark(e.target);
-              }
-            }}
-          />
-          {/* Clic = Enter, por el mismo camino del teclado. */}
-          {hint === "Detener" ? (
-            <button
-              type="button"
-              className="round chat-send"
-              aria-label="Detener"
-              title="Detener ↵"
-              onMouseDown={(e) => (e.preventDefault(), window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" })))}
-            >
-              <Glyph name="stop" />
-            </button>
-          ) : hint === "Enviar" ? (
-            <button
-              type="button"
-              className="round chat-send"
-              aria-label="Enviar"
-              title="Enviar ↵"
-              onMouseDown={(e) => (e.preventDefault(), window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" })))}
-            >
-              <Glyph name="arrow-up" />
-            </button>
-          ) : hint && (
-            <button type="button" className="chat-hint" onMouseDown={(e) => (e.preventDefault(), window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" })))}>
-              {hint}
-              <kbd>↵</kbd>
-            </button>
-          )}
-        </label>
+        <ElectricBorder className="chat-field" color={electric} borderRadius={20} active={active && chat.streaming}>
+          <label className="chat-input">
+            <input
+              ref={input}
+              spellCheck={false}
+              placeholder={chat.streaming ? "Generando…" : "Pregunta lo que quieras…"}
+              value={value}
+              onChange={(e) => {
+                setValue(e.target.value);
+                const now = performance.now();
+                if ((e.nativeEvent as InputEvent).inputType?.startsWith("insert") && now - lastSpark.current > 40) {
+                  lastSpark.current = now;
+                  spark(e.target);
+                }
+              }}
+            />
+            {/* Clic = Enter, por el mismo camino del teclado. */}
+            {hint === "Detener" ? (
+              <button
+                type="button"
+                className="round chat-send"
+                aria-label="Detener"
+                title="Detener ↵"
+                onMouseDown={(e) => (e.preventDefault(), window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" })))}
+              >
+                <Glyph name="stop" />
+              </button>
+            ) : hint === "Enviar" ? (
+              <button
+                type="button"
+                className="round chat-send"
+                aria-label="Enviar"
+                title="Enviar ↵"
+                onMouseDown={(e) => (e.preventDefault(), window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" })))}
+              >
+                <Glyph name="arrow-up" />
+              </button>
+            ) : hint && (
+              <button type="button" className="chat-hint" onMouseDown={(e) => (e.preventDefault(), window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" })))}>
+                {hint}
+                <kbd>↵</kbd>
+              </button>
+            )}
+          </label>
+        </ElectricBorder>
         <button
           type="button"
           className="round"
@@ -334,7 +331,6 @@ export function Chat({ active, review, draft }: { active: boolean; review: boole
           ⌘
         </button>
       </div>
-      {chat.streaming && <canvas className="chat-sparks" ref={sparks} aria-hidden />}
     </main>
   );
 }

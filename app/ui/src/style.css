@@ -38,6 +38,8 @@
      tenue para que --fg siga en AA (theme.test.ts). */
   --lightning-core: #eadcff;
   --lightning-glow: #b98aff;
+  /* Corriente del borde del chat mientras genera. */
+  --electric: #7df9ff;
   --error: #ff6961;
   --ok: #6fdc8c;
   --toast-ok: rgb(52 199 89 / 0.1);
@@ -1009,7 +1011,6 @@ pre {
   margin: 0;
   color: var(--muted);
 }
-.chat-sparks,
 .lightning {
   position: absolute;
   inset: 0;
@@ -1048,6 +1049,20 @@ pre {
 }
 .round:active:not(:disabled) {
   box-shadow: inset 0 1px 3px var(--relief-shadow);
+}
+.chat-field {
+  flex: 1;
+  display: flex;
+}
+.electric-border {
+  position: relative;
+  isolation: isolate;
+}
+.electric-border__canvas {
+  position: absolute;
+  z-index: 1;
+  display: block;
+  pointer-events: none;
 }
 .chat-input {
   flex: 1;
@@ -1520,7 +1535,6 @@ main.chat {
 }
 @media (prefers-reduced-motion: reduce) {
   .cm-spark,
-  .chat-sparks,
   .lightning {
     display: none;
   }

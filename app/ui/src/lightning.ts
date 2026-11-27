@@ -1,4 +1,4 @@
-import type { Point } from "./shortCircuit";
+export type Point = { x: number; y: number };
 
 export type Channel = { points: Point[]; width: number };
 
