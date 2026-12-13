@@ -508,19 +508,29 @@ const SEED_0_1: &str = "# Comandos de Zapdos. Cada [[command]] puede llevar su p
 /// También reemplaza la semilla de la 0.1.0 sin tocar; nunca pisa un archivo que el usuario
 /// haya editado.
 pub fn seed(path: &Path) -> std::io::Result<()> {
+    seed_with_profile(path, false)
+}
+
+/// En desarrollo, los atajos iniciales dejan libres los de la aplicación instalada.
+pub fn seed_with_profile(path: &Path, dev: bool) -> std::io::Result<()> {
     use std::io::{ErrorKind, Write};
+    let initial = if dev {
+        SEED.replace("Alt+Space", "Ctrl+Alt+Space") + "\n[notes]\nhotkey = \"Ctrl+Alt+Cmd+N\"\n"
+    } else {
+        SEED.to_owned()
+    };
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
     if std::fs::read_to_string(path).is_ok_and(|s| s == SEED_0_1) {
-        return std::fs::write(path, SEED);
+        return std::fs::write(path, initial);
     }
     match std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(path)
     {
-        Ok(mut f) => f.write_all(SEED.as_bytes()),
+        Ok(mut f) => f.write_all(initial.as_bytes()),
         Err(e) if e.kind() == ErrorKind::AlreadyExists => Ok(()),
         Err(e) => Err(e),
     }
@@ -1320,6 +1330,20 @@ mod tests {
         seed(&path).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), editada);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn development_shortcuts_leave_production_defaults_free() {
+        let dir = std::env::temp_dir().join(format!("zapdos-dev-{}", std::process::id()));
+        let path = dir.join("commands.toml");
+        seed_with_profile(&path, true).unwrap();
+        let config = ConfigHandle::new(path.clone()).reload().unwrap().unwrap();
+        assert_eq!(config.launcher.effective_hotkey(), "Ctrl+Alt+Space");
+        assert_eq!(config.notes.hotkey.as_deref(), Some("Ctrl+Alt+Cmd+N"));
+        std::fs::write(&path, SEED).unwrap();
+        seed_with_profile(&path, true).unwrap();
+        assert_eq!(std::fs::read_to_string(path).unwrap(), SEED);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -22,6 +22,7 @@ mod app {
     mod editor;
     mod export;
     mod import;
+    mod installation;
     mod launcher;
     mod notes;
     mod recorder;
@@ -64,9 +65,13 @@ mod app {
     static LOG: OnceLock<RotatingLog> = OnceLock::new();
 
     pub fn run() {
+        if !cfg!(debug_assertions) && !installation::check_location() {
+            return;
+        }
+        let context = tauri::generate_context!();
         // Solo la primera llamada cuenta: en `tauri dev` el plugin firmaría las notificaciones
         // como Terminal, y se vería su icono en vez del de Zapdos.
-        let _ = notify_rust::set_application("com.voltaire405.zapdos");
+        let _ = notify_rust::set_application(&context.config().identifier);
         tauri::Builder::default()
             // Primero: una segunda instancia termina sin crear otro icono.
             .plugin(tauri_plugin_single_instance::init(|app, argv, _| {
@@ -177,7 +182,7 @@ mod app {
                 eprintln!("zapdos: residente");
                 Ok(())
             })
-            .run(tauri::generate_context!())
+            .run(context)
             .expect("no se pudo arrancar Zapdos");
     }
 
@@ -298,7 +303,8 @@ mod app {
         };
         eprintln!("zapdos: configuración {}", path.display());
         // Sin archivo no hay atajos ni Ajustes que valgan: se crea uno válido.
-        if let Err(e) = zapdos_core::config::seed(&path) {
+        let dev = cfg!(debug_assertions) && app.config().identifier == "com.voltaire405.zapdos.dev";
+        if let Err(e) = zapdos_core::config::seed_with_profile(&path, dev) {
             eprintln!("zapdos: no se pudo crear commands.toml: {e}");
         }
         app.manage(ConfigHandle::new(path));

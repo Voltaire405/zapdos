@@ -15,24 +15,35 @@ macOS asocia el permiso de Accesibilidad a la firma del binario. Firmar cada com
 security find-identity -v -p codesigning   # debe incluir "Zapdos Dev"
 ```
 
-## Compilar
+## Instalar y actualizar en este Mac
 
-`cargo build` a secas compila la app en modo desarrollo (carga `devUrl`). El `.app` con la UI embebida sale del CLI de Tauri; fírmalo tras cada compilación:
+Sal de la versión instalada desde el icono de estado y ejecuta desde la raíz del proyecto
 
 ```sh
-pnpm --dir app/ui install
-(cd app && ui/node_modules/.bin/tauri build --debug --bundles app)
-codesign --force --deep --sign "Zapdos Dev" target/debug/bundle/macos/Zapdos.app
+make install
+open /Applications/Zapdos.app
 ```
 
-### Build de producción
+El instalador prepara la UI, compila en modo de producción y verifica la firma «Zapdos Dev» antes de reemplazar la aplicación. Si falla el traslado de la nueva versión, intenta restaurar la anterior. Requiere acceso de escritura a `/Applications`. No borra otras copias ni toca los datos del usuario. Si el inicio automático ya estaba configurado con el LaunchAgent de Zapdos, actualiza su ruta.
 
-Es el mismo comando sin `--debug`; el `.app` sale en `target/release/` y se firma igual:
+La versión de producción abierta desde otra carpeta redirige a la instalación oficial o, si falta, muestra instrucciones. Para actualizar por ahora hay que repetir `make install` con el código nuevo. La firma es local y el instalador no publica binarios.
+
+## Desarrollo
 
 ```sh
 pnpm --dir app/ui install
-(cd app && ui/node_modules/.bin/tauri build --bundles app)
-codesign --force --deep --sign "Zapdos Dev" target/release/bundle/macos/Zapdos.app
+make dev
+```
+
+Con recarga en caliente, Zapdos Dev usa `com.voltaire405.zapdos.dev`, otra carpeta en Application Support y la cuenta `anthropic-dev` del llavero. Puede convivir con la instalación. El launcher empieza con ⌃⌥Espacio y Zapdos Notes con ⌃⌥⌘N. Si ya asignaste alguno de esos atajos en producción, cambia el de desarrollo desde Ajustes.
+
+### Compilar para pruebas
+
+El paquete de depuración de los E2E conserva la identidad de producción. Cierra antes la versión instalada. Para generar el paquete con la UI embebida y firmarlo
+
+```sh
+(cd app && ui/node_modules/.bin/tauri build --debug --bundles app)
+codesign --force --deep --sign "Zapdos Dev" target/debug/bundle/macos/Zapdos.app
 ```
 
 Diferencias con la build `--debug` (las de la tabla son solo de depuración y se quitan en release):
