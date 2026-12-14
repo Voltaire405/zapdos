@@ -26,7 +26,15 @@ open /Applications/Zapdos.app
 
 El instalador prepara la UI, compila en modo de producción y verifica la firma «Zapdos Dev» antes de reemplazar la aplicación. Si falla el traslado de la nueva versión, intenta restaurar la anterior. Requiere acceso de escritura a `/Applications`. No borra otras copias ni toca los datos del usuario. Si el inicio automático ya estaba configurado con el LaunchAgent de Zapdos, actualiza su ruta.
 
-La versión de producción abierta desde otra carpeta redirige a la instalación oficial o, si falta, muestra instrucciones. Para actualizar por ahora hay que repetir `make install` con el código nuevo. La firma es local y el instalador no publica binarios.
+La versión de producción abierta desde otra carpeta redirige a la instalación oficial o, si falta, muestra instrucciones. Sin canal configurado, repite `make install` con el código nuevo para actualizar. La firma es local y el instalador no publica binarios.
+
+## Actualizaciones
+
+Las versiones publicadas con `make release` y las instaladas con `make install REPO=PROPIETARIO/REPOSITORIO` incorporan el canal de actualizaciones y la clave pública del proyecto. Consulta [la preparación del canal](docs/releases.md) antes de la primera instalación. Las compilaciones de depuración y `make install` sin repositorio no comprueban versiones.
+
+En **Ajustes → Acerca de** puedes buscar actualizaciones, desactivar la comprobación automática o elegir la descarga manual. El icono de estado ofrece la acción disponible. Por defecto, Zapdos comprueba la versión a los 30 segundos de abrirse y cada seis horas. Si hay un error, vuelve a intentarlo en 15 minutos.
+
+La descarga se verifica en Rust y permanece en memoria hasta su instalación. Al salir antes de instalar, se volverá a descargar en una comprobación posterior. El reinicio automático espera cinco minutos sin actividad en Zapdos y todas sus ventanas ocultas. Incluso al pulsar «Actualizar y reiniciar», una Invocación viva, un Resultado pendiente, un Chat vigente o cambios sin guardar aplazan el reinicio.
 
 ## Distribución
 

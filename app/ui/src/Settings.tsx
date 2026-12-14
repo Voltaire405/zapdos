@@ -9,6 +9,8 @@ import { Shortcuts } from "./Shortcuts";
 import logo from "./assets/logo.png";
 
 type Timings = { restore_delay_ms: number; connect_s: number; idle_s: number; chat_ttl_min: number };
+type Preferences = Timings & { auto_check: boolean; auto_install: boolean };
+type Update = { action: "check" | "download" | "restart" | null; label: string; message: string; configured: boolean };
 type Model = { id: string; name: string };
 /** Lo que manda Rust: de la key solo si existe, nunca su valor. */
 type View = {
@@ -17,7 +19,7 @@ type View = {
   models: Model[];
   default_model: string;
   config_path: string;
-  settings: Timings;
+  settings: Preferences;
   trusted: boolean;
   visible: boolean;
   autostart: boolean;
@@ -131,10 +133,10 @@ function Ai({ view, reload }: { view: View; reload: () => void }) {
   );
 }
 
-function Advanced({ view, timings, setTimings }: { view: View; timings: Timings; setTimings: (t: Timings) => void }) {
+function Advanced({ view, timings, setTimings, onSaved }: { view: View; timings: Timings; setTimings: (t: Timings) => void; onSaved: (t: Preferences) => void }) {
   const [saved, setSaved] = useState("");
   const save = () =>
-    invoke<Timings>("save_settings", { settings: timings }).then((s) => (setTimings(s), setSaved("Guardado: se aplica a la siguiente invocación")));
+    invoke<Preferences>("save_settings", { settings: { ...timings, auto_check: view.settings.auto_check, auto_install: view.settings.auto_install } }).then((s) => (onSaved(s), setSaved("Guardado: se aplica a la siguiente invocación")));
   const timing = (k: keyof Timings, label: string, unit: string, min: number, max: number) => (
     <Pref label={label}>
       <input
@@ -171,25 +173,73 @@ function Advanced({ view, timings, setTimings }: { view: View; timings: Timings;
   );
 }
 
-/** En inglés a propósito, como el de Raycast. */
-function About({ version }: { version: string }) {
+function About({ view, onSaved }: { view: View; onSaved: (s: Preferences) => void }) {
+  const [update, setUpdate] = useState<Update>();
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    const events = listen<Update>("updates://state", (e) => setUpdate(e.payload));
+    void events.then(() => invoke<Update>("update_state")).then(setUpdate);
+    return () => void events.then((stop) => stop());
+  }, []);
+  const save = async (change: Partial<Preferences>) => {
+    setSaving(true);
+    setError("");
+    try {
+      onSaved(await invoke<Preferences>("save_settings", { settings: { ...view.settings, ...change } }));
+    } catch {
+      setError("No se pudo guardar la preferencia.");
+    } finally {
+      setSaving(false);
+    }
+  };
   return (
-    <div className="about">
-      <img src={logo} alt="" />
-      <h1>Zapdos</h1>
-      <p>Version {version}</p>
-      <p className="muted">© Micromegasoft 2026. All Rights Reserved.</p>
-    </div>
+    <>
+      <div className="about">
+        <img src={logo} alt="" />
+        <h1>Zapdos</h1>
+        <p>Versión {view.version}</p>
+        <p className="muted">© Micromegasoft 2026. All Rights Reserved.</p>
+      </div>
+      {update && <>
+        <div className="pref-divider" />
+        <Pref label="Actualizaciones" note={<span role="status">{error || update.message}</span>}>
+          <button disabled={!update.action} onClick={() => invoke("update_action", { action: update.action })}>
+            {update.label}
+          </button>
+        </Pref>
+        {update.configured && <>
+          <Pref label="Comprobación">
+            <label className="switch">
+              <input type="checkbox" role="switch" disabled={saving} checked={view.settings.auto_check}
+                onChange={(e) => save({ auto_check: e.target.checked })} />
+              Al iniciar y cada seis horas
+            </label>
+          </Pref>
+          <Pref label="Instalación" note="Zapdos espera cinco minutos sin actividad y a que termines de trabajar antes de reiniciar.">
+            <label className="switch">
+              <input type="checkbox" role="switch" disabled={saving || !view.settings.auto_check}
+                checked={view.settings.auto_check && view.settings.auto_install}
+                onChange={(e) => save({ auto_install: e.target.checked })} />
+              Descargar y reiniciar automáticamente
+            </label>
+          </Pref>
+        </>}
+      </>}
+    </>
   );
 }
 
 /** Se abre en `index.html#settings:<sección>`. */
 export function Settings() {
   const [view, setView] = useState<View>();
-  const [timings, setTimings] = useState<Timings>();
+  const [draft, setDraft] = useState<Timings>();
+  const modified = draft !== undefined;
+  useEffect(() => { void invoke("update_dirty", { dirty: modified }); }, [modified]);
+  const onSaved = (settings: Preferences) => setView((v) => v && { ...v, settings });
   const [tab, setTab] = useState<Tab>(() => tabOf(location.hash.split(":")[1] ?? "") ?? "general");
   const reload = useCallback(() => {
-    invoke<View>("settings_state").then((v) => (setView(v), setTimings(v.settings)));
+    invoke<View>("settings_state").then(setView);
   }, []);
   useEffect(() => {
     reload();
@@ -214,7 +264,7 @@ export function Settings() {
     window.addEventListener("keydown", onKey);
     return () => (window.removeEventListener("keydown", onKey), void unlisten.then((f) => f()));
   }, [reload]);
-  if (!view || !timings) return null;
+  if (!view) return null;
 
   return (
     <div className="settings">
@@ -231,8 +281,9 @@ export function Settings() {
         {tab === "general" && <General view={view} reload={reload} />}
         {tab === "ia" && <Ai view={view} reload={reload} />}
         {tab === "atajos" && <Shortcuts />}
-        {tab === "avanzado" && <Advanced view={view} timings={timings} setTimings={setTimings} />}
-        {tab === "acerca" && <About version={view.version} />}
+        {tab === "avanzado" && <Advanced view={view} timings={draft ?? view.settings} setTimings={setDraft}
+          onSaved={(s) => { onSaved(s); setDraft(undefined); }} />}
+        {tab === "acerca" && <About view={view} onSaved={onSaved} />}
       </section>
     </div>
   );

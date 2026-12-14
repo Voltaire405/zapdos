@@ -46,6 +46,8 @@ const PLACEHOLDERS: Record<PopupKind, string> = {
 export function Chat({ active, review, draft }: { active: boolean; review: boolean; draft: { text: string; n: number } }) {
   const [chat, setChat] = useState<ChatState>(EMPTY);
   const [value, setValue] = useState("");
+  const hasDraft = value.length > 0;
+  useEffect(() => { void invoke("update_dirty", { dirty: hasDraft }); }, [hasDraft]);
   const [popup, setPopup] = useState<(Menu & { kind: PopupKind }) | null>(null);
   const [sendError, setSendError] = useState("");
   const input = useRef<HTMLInputElement>(null);

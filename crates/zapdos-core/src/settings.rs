@@ -13,6 +13,8 @@ pub struct Settings {
     pub idle_s: u64,
     /// Minutos sin actividad tras los que se limpia el chat.
     pub chat_ttl_min: u64,
+    pub auto_check: bool,
+    pub auto_install: bool,
 }
 
 impl Default for Settings {
@@ -23,6 +25,8 @@ impl Default for Settings {
             connect_s: t.connect.as_secs(),
             idle_s: t.idle.as_secs(),
             chat_ttl_min: 5,
+            auto_check: true,
+            auto_install: true,
         }
     }
 }
@@ -41,6 +45,8 @@ impl Settings {
             connect_s: self.connect_s.clamp(1, 120),
             idle_s: self.idle_s.clamp(1, 600),
             chat_ttl_min: self.chat_ttl_min.clamp(1, 1440),
+            auto_check: self.auto_check,
+            auto_install: self.auto_install,
         }
     }
 
@@ -80,12 +86,14 @@ mod tests {
     #[test]
     fn un_campo_que_falta_toma_su_valor_por_defecto() {
         let s = Settings::parse(r#"{"idle_s": 5}"#);
+        assert!(s.auto_check && s.auto_install);
         assert_eq!((s.restore_delay_ms, s.connect_s, s.idle_s), (300, 10, 5));
     }
 
     #[test]
     fn los_valores_fuera_de_rango_se_recortan() {
         let s = Settings::parse(r#"{"restore_delay_ms": 99999, "connect_s": 0, "idle_s": 0}"#);
+        assert!(s.auto_check && s.auto_install);
         assert_eq!((s.restore_delay_ms, s.connect_s, s.idle_s), (5000, 1, 1));
         assert_eq!(Settings::parse(r#"{"chat_ttl_min": 0}"#).chat_ttl_min, 1);
     }
@@ -97,6 +105,8 @@ mod tests {
             connect_s: 3,
             idle_s: 20,
             chat_ttl_min: 12,
+            auto_check: false,
+            auto_install: false,
         };
         assert_eq!(Settings::parse(&s.to_json()), s);
     }

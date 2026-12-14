@@ -88,6 +88,8 @@ export function Notes() {
   const view = useRef<EditorView | null>(null);
   const pending = useRef<{ id: string; timer: number } | null>(null);
   const baseline = useRef(0);
+  const saving = useRef(0);
+  const failed = useRef(new Set<string>());
 
   const flash = (msg: string) => {
     setToast(msg);
@@ -104,7 +106,17 @@ export function Notes() {
     pending.current = null;
     const text = view.current.state.doc.toString();
     setWritten(Math.max(words(text) - baseline.current, 0));
-    await invoke("notes_save", { id: p.id, text }).catch(fail);
+    saving.current++;
+    try {
+      await invoke("notes_save", { id: p.id, text });
+      failed.current.delete(p.id);
+    } catch (e) {
+      failed.current.add(p.id);
+      fail(e);
+    } finally {
+      saving.current--;
+      if (!pending.current && !saving.current && !failed.current.size) void invoke("update_dirty", { dirty: false });
+    }
   };
 
   /** Estado nuevo de CodeMirror: el deshacer es de cada nota. */
@@ -135,6 +147,7 @@ export function Notes() {
     const id = latest.current.note?.id;
     if (!id) return;
     if (pending.current) clearTimeout(pending.current.timer);
+    else void invoke("update_dirty", { dirty: true });
     pending.current = { id, timer: window.setTimeout(() => latest.current.flush(), 400) };
   };
 

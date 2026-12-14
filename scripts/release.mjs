@@ -6,6 +6,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
+import { checkRepo, updateConfig } from './update-config.mjs';
 
 const cli = resolve('app/ui/node_modules/.bin/tauri');
 const read = path => readFileSync(path, 'utf8');
@@ -14,7 +15,7 @@ const output = (cmd, ...args) => execFileSync(cmd, args, { encoding: 'utf8' }).t
 const files = ['Cargo.toml', 'Cargo.lock', 'app/ui/package.json'];
 
 export function validateRelease(current, version, repo) {
-  assert.match(repo ?? '', /^[a-zA-Z0-9-]+\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/, 'Indica REPO=propietario/repositorio');
+  checkRepo(repo);
   assert.match(version ?? '', /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/, 'Indica VERSION=X.Y.Z');
   const parts = current.split('.').map(BigInt);
   const next = version.split('.').map(BigInt);
@@ -60,9 +61,12 @@ function build(version, repo, key, dir, publish) {
   run('cargo', 'fmt', '--check');
   run('cargo', 'clippy', '--all-targets', '--', '-D', 'warnings');
   run('cargo', 'test');
+  run('/usr/bin/lockf', '-k', '/private/tmp/zapdos-e2e.lock', 'cargo', 'test', '-p', 'zapdos', '--test', 'updates', '--', '--ignored');
   run('pnpm', '--dir', 'app/ui', 'test');
   run('pnpm', '--dir', 'app/ui', 'build');
-  execFileSync(cli, ['build', '--bundles', 'app'], { cwd: 'app', stdio: 'inherit' });
+  const buildArgs = ['build', '--bundles', 'app'];
+  if (publish) buildArgs.push('--config', updateConfig(repo));
+  execFileSync(cli, buildArgs, { cwd: 'app', stdio: 'inherit' });
   const arch = { arm64: 'aarch64', x64: 'x86_64' }[process.arch];
   assert(arch, 'Arquitectura desconocida');
   const name = 'Zapdos_' + version + '_' + arch;
@@ -81,7 +85,7 @@ function build(version, repo, key, dir, publish) {
   run('ln', '-s', '/Applications', join(root, 'Applications'));
   run('hdiutil', 'create', '-volname', 'Zapdos', '-srcfolder', root, '-format', 'UDZO', dmg);
   run('hdiutil', 'verify', dmg);
-  run('tar', '-czf', archive, '-C', root, 'Zapdos.app');
+  run('tar', '--no-mac-metadata', '--no-xattrs', '-czf', archive, '-C', root, 'Zapdos.app');
   const args = [cli, 'signer', 'sign', '-f', key, '--app-version', version, archive];
   if (publish) {
     // La contraseña solo vive en el proceso de firma, nunca en argv ni en el log.

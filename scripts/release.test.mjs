@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { updateConfig } from './update-config.mjs';
 import { checkSignature, validateRelease } from './release.mjs';
 
 test('solo admite versiones estables posteriores y un repositorio explícito', () => {
@@ -30,6 +31,12 @@ test('Tauri autentica el paquete y la versión anunciada', t => {
   signer('sign', '-f', key, '--app-version', '1.0.0', file);
   const signature = readFileSync(file + '.sig', 'utf8');
   const pub = readFileSync(key + '.pub', 'utf8');
+  const { plugins } = JSON.parse(updateConfig('cuenta/binarios', pub));
+  assert.deepEqual(plugins.updater, {
+    pubkey: pub, requireSignedVersion: true,
+    endpoints: ['https://github.com/cuenta/binarios/releases/latest/download/latest.json'],
+  });
+  assert.throws(() => updateConfig('cuenta/binarios', 'clave inválida'));
   checkSignature(bytes, signature, pub, '1.0.0');
   assert.throws(() => checkSignature(Buffer.from('otro'), signature, pub, '1.0.0'));
   assert.throws(() => checkSignature(bytes, signature, pub, '1.0.1'));

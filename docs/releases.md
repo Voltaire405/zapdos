@@ -4,19 +4,24 @@ La distribución personal usa la identidad local «Zapdos Dev». Solo genera la 
 
 ## Ensayo local
 
-Ejecuta `make release-check` en la raíz. Corre la suite ligera y las pruebas del empaquetado, compila la versión actual y deja los artefactos en `target/releases/prueba-…/`. Usa una clave temporal y una URL de ejemplo. No instala, crea commits, etiqueta ni publica. No distribuyas esos archivos.
+Ejecuta `make release-check` en la raíz. Corre la suite ligera, las pruebas del empaquetado y una actualización firmada en una carpeta temporal con un servidor local, compila la versión actual y deja los artefactos en `target/releases/prueba-…/`. Usa una clave temporal y una URL de ejemplo. No instala, crea commits, etiqueta ni publica. No distribuyas esos archivos.
 
 ## Preparación de la primera publicación
 
 1. Instala la UI con `pnpm --dir app/ui install --frozen-lockfile`. Configura «Zapdos Dev» como indica el README.
 2. Crea una sola vez la clave de Tauri con los comandos siguientes. Usa una contraseña y conserva una copia de seguridad cifrada fuera del repositorio.
-3. El cliente que vaya a recibir actualizaciones debe incluir la clave pública de `zapdos.key.pub` y consultar `https://github.com/PROPIETARIO/REPOSITORIO/releases/latest/download/latest.json`. El cliente de actualización aún está pendiente.
-4. Prepara un repositorio público de binarios con un README y autentica GitHub CLI con permisos para publicar allí. Los archivos publicados serán accesibles sin autenticación. El código fuente se mantiene en su repositorio privado.
+3. Prepara un repositorio público de binarios con un README y autentica GitHub CLI con permisos para publicar allí. Los archivos publicados serán accesibles sin autenticación. El código fuente se mantiene en su repositorio privado.
 
 ```sh
 mkdir -p ~/.tauri
 (umask 077 && app/ui/node_modules/.bin/tauri signer generate -w ~/.tauri/zapdos.key)
 ```
+
+## Activar el canal en este Mac
+
+Una instalación anterior al actualizador necesita una última instalación manual. Ejecuta `make install REPO=PROPIETARIO/REPOSITORIO` desde el proyecto con la misma clave pública que utilizarás al publicar. También puedes instalar el DMG de la primera publicación. A partir de ahí, distribuye las nuevas versiones con el mismo repositorio y clave. Volver a ejecutar `make install` sin `REPO` genera una versión sin canal.
+
+Ambos comandos de distribución incorporan la clave de `~/.tauri/zapdos.key.pub` y consultan `https://github.com/PROPIETARIO/REPOSITORIO/releases/latest/download/latest.json`. Hasta que haya una primera publicación, la comprobación fallará y se reintentará más tarde. La clave privada solo se necesita al firmar. El actualizador comprueba el origen del archivo, la firma y la versión vinculada a ella antes de instalar. Nunca envía la key del proveedor a GitHub.
 
 ## Publicación real
 

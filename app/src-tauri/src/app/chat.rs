@@ -245,6 +245,12 @@ pub fn chat_state(app: AppHandle) -> State {
     })
 }
 
+/// Consultar la vigencia no altera el chat oculto.
+pub fn active(app: &AppHandle) -> bool {
+    let ttl = settings::get(app).chat_ttl();
+    with(app, |c| c.last.is_some_and(|last| last.elapsed() <= ttl))
+}
+
 pub fn resume(app: &AppHandle) -> Resume {
     let ttl = settings::get(app).chat_ttl();
     with(app, |c| {

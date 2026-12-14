@@ -29,6 +29,7 @@ mod app {
     mod settings;
     mod shortcut;
     mod status_icon;
+    mod updates;
 
     use crate::hotkey::{PressGate, Scope};
     use std::collections::HashMap;
@@ -80,6 +81,7 @@ mod app {
                 }
             }))
             .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+            .plugin(tauri_plugin_updater::Builder::new().build())
             .plugin(tauri_plugin_notification::init())
             .plugin(tauri_plugin_opener::init())
             .plugin(tauri_plugin_autostart::init(
@@ -88,6 +90,7 @@ mod app {
             ))
             .on_window_event(|window, e| {
                 if let WindowEvent::Focused(on) = e {
+                    updates::activity(window.app_handle());
                     rescope(window.app_handle(), |s| s.focus(window.label(), *on));
                 }
             })
@@ -121,6 +124,9 @@ mod app {
                 settings::delete_key,
                 settings::save_default_model,
                 settings::save_settings,
+                updates::update_state,
+                updates::update_action,
+                updates::update_dirty,
                 settings::open_config,
                 settings::open_accessibility,
                 settings::set_menu_bar_visible,
@@ -175,6 +181,7 @@ mod app {
                 });
                 status_icon::install(app.handle())?;
                 settings::load(app.handle());
+                updates::start(app.handle());
                 status_icon::listen_config(app.handle()); // antes de la carga inicial
                 watch_config(app.handle());
                 clipboard::watch(app.handle()); // tras `watch_config`: su carpeta va junto a commands.toml

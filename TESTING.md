@@ -1,5 +1,22 @@
 # Pruebas manuales y guiadas
 
+## Actualizaciones en macOS
+
+`make release-check` incluye una prueba aislada del actualizador. Para repetir solo la descarga, verificación e instalación en una carpeta temporal después de instalar la UI
+
+```sh
+/usr/bin/lockf -k /private/tmp/zapdos-e2e.lock cargo test -p zapdos --test updates -- --ignored
+```
+
+El servidor escucha en la interfaz local. La prueba usa el plugin real con una clave desechable. Rechaza versiones manipuladas, paquetes alterados y versiones anteriores. No abre la aplicación instalada ni usa el llavero.
+
+Para comprobar el reinicio con un canal real, instala una versión anterior que ya incluya el canal y publica una posterior como describe la [guía de distribución](docs/releases.md).
+
+1. Desactiva la instalación automática en Ajustes → Acerca de y busca una actualización desde el icono de estado. Debe ofrecer descargarla.
+2. Descárgala y deja un Resultado pendiente. Intenta reiniciar desde el menú y comprueba que puedes recuperar el resultado.
+3. Tras descartar el resultado y terminar el Chat, activa la instalación automática y oculta las ventanas. Pasados cinco minutos sin actividad, comprueba la nueva versión, la presencia de un único icono, los atajos y el acceso al llavero y a Accesibilidad.
+4. Comprueba que no se ofrecen versiones anteriores. Una compilación sin canal debe indicarlo en Ajustes sin hacer peticiones.
+
 ## Desarrollo con recarga en caliente
 
 Para iterar sobre la UI sin recompilar: cierra el Zapdos instalado (instancia única) y arranca

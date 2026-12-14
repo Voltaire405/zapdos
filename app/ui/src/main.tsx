@@ -6,10 +6,10 @@ import { Chat } from "./Chat";
 import { ClipboardHistory } from "./ClipboardHistory";
 import { Editor } from "./Editor";
 import { Launcher } from "./Launcher";
-import { Settings } from "./Settings";
 import "./style.css";
 
 // CodeMirror solo en la ventana de notas: el launcher arranca sin él (e2e-latencia).
+const Settings = lazy(() => import("./Settings").then((m) => ({ default: m.Settings })));
 const Notes = lazy(() => import("./Notes").then((m) => ({ default: m.Notes })));
 
 // La vista `result` es el chat: ahí se ve también el resultado de un comando.
@@ -91,7 +91,9 @@ else root.dataset.win = "main";
 createRoot(root).render(
   <StrictMode>
     {location.hash.startsWith("#settings") ? (
-      <Settings />
+      <Suspense>
+        <Settings />
+      </Suspense>
     ) : location.hash.startsWith("#notes") ? (
       <Suspense>
         <Notes />

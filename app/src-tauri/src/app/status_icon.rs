@@ -42,6 +42,7 @@ pub struct Model {
     /// `[tray] visible`.
     pub visible: bool,
     pub autostart: bool,
+    pub update_label: Option<&'static str>,
 }
 
 impl Model {
@@ -158,6 +159,10 @@ impl Model {
                 "autostart",
                 "Iniciar con la sesión",
                 Kind::Check(self.autostart),
+            ),
+            action(
+                "updates",
+                self.update_label.unwrap_or("Buscar actualizaciones"),
             ),
             item("about", "Acerca de Zapdos", Kind::About),
             sep(),
@@ -388,6 +393,7 @@ pub fn on_menu(app: &AppHandle, id: &str) {
             let on = app.autolaunch().is_enabled().unwrap_or(false);
             set_autostart(app, !on);
         }
+        "updates" => super::updates::menu(app),
         "quit" => quit(app),
         _ => {
             let recent = id.strip_prefix("recent:");
@@ -512,7 +518,7 @@ mod tests {
         assert_eq!(
             dump(&m.menu()),
             "Abrir launcher [Alt+Space] | Zapdos Notes | --- | [ ] Pausar atajos | Recargar configuración | \
-             Abrir commands.toml | --- | Ajustes… | [ ] Iniciar con la sesión | Acerca de Zapdos | \
+             Abrir commands.toml | --- | Ajustes… | [ ] Iniciar con la sesión | Buscar actualizaciones | Acerca de Zapdos | \
              --- | Salir"
         );
     }
@@ -533,7 +539,7 @@ mod tests {
             dump(&menu),
             "(Error en commands.toml (línea 3)) | --- | Abrir launcher | Zapdos Notes | Cancelar: Corregir | --- | \
              Corregir | Resumir | --- | [x] Pausar atajos | Recargar configuración | \
-             Abrir commands.toml | --- | Ajustes… | [x] Iniciar con la sesión | Acerca de Zapdos | \
+             Abrir commands.toml | --- | Ajustes… | [x] Iniciar con la sesión | Buscar actualizaciones | Acerca de Zapdos | \
              --- | Salir"
         );
         let ids: Vec<_> = menu
