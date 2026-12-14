@@ -16,7 +16,7 @@ use zapdos_core::in_flight::InFlight;
 use zapdos_core::invocation::Action;
 
 /// Texto legal de «Acerca de» (el panel nativo y la pestaña de Ajustes, `Settings.tsx`).
-const COPYRIGHT: &str = "© Micromegasoft 2026. All Rights Reserved.";
+const COPYRIGHT: &str = "© 2026 Micromegasoft · Licencia MIT";
 const ID: &str = "zapdos";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

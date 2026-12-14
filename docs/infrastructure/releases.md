@@ -10,7 +10,7 @@ Ejecuta `make release-check` en la raíz. Corre la suite ligera, las pruebas del
 
 1. Instala la UI con `pnpm --dir app/ui install --frozen-lockfile`. Configura «Zapdos Dev» como indica el README.
 2. Crea una sola vez la clave de Tauri con los comandos siguientes. Usa una contraseña y conserva una copia de seguridad cifrada fuera del repositorio.
-3. Prepara un repositorio público de binarios con un README y autentica GitHub CLI con permisos para publicar allí. Los archivos publicados serán accesibles sin autenticación. El código fuente se mantiene en su repositorio privado.
+3. Autentica GitHub CLI con permisos para publicar en el repositorio público de distribución. Tanto el código de [Zapdos](https://github.com/Voltaire405/zapdos) como los binarios publicados son de acceso público.
 
 ```sh
 mkdir -p ~/.tauri

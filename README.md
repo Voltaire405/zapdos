@@ -70,16 +70,17 @@ Diferencias con la build `--debug` (las de la tabla son solo de depuración y se
 
 ## Probar
 
-Lo mismo que corre el CI, más la UI:
+Comprobaciones de Rust y de la UI
 
 ```sh
+cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 pnpm --dir app/ui test
 pnpm --dir app/ui build   # tsc --noEmit + vite build
 ```
 
-Los E2E y las pruebas manuales están en [`TESTING.md`](TESTING.md).
+Para probar el actualizador en una carpeta temporal, ejecuta `make release-check`. Consulta la [guía de distribución](docs/infrastructure/releases.md).
 
 ## Ejecutar
 
@@ -99,3 +100,7 @@ Permisos, una sola vez:
 - **Solo macOS en esta entrega.** El código de Windows (área de notificación, UIA, SendInput) queda para una fase posterior; en otros sistemas el binario solo avisa y termina.
 - **El icono puede quedar oculto bajo el notch.** Con la barra de menús llena, macOS esconde sin avisar los iconos que no caben. Libera espacio o abre Zapdos con el atajo del launcher.
 - **Escribir en el launcher no se puede automatizar con System Events.** Las pruebas sin teclado usan los ganchos de depuración (`--icono=`, `--settings=`, `--hotkey=`).
+
+## Licencia
+
+Zapdos se distribuye bajo la [licencia MIT](LICENSE). © 2026 Micromegasoft.

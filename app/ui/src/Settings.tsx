@@ -199,7 +199,7 @@ function About({ view, onSaved }: { view: View; onSaved: (s: Preferences) => voi
         <img src={logo} alt="" />
         <h1>Zapdos</h1>
         <p>Versión {view.version}</p>
-        <p className="muted">© Micromegasoft 2026. All Rights Reserved.</p>
+        <p className="muted">© 2026 Micromegasoft · Licencia MIT</p>
       </div>
       {update && <>
         <div className="pref-divider" />
