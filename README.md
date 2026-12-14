@@ -28,6 +28,10 @@ El instalador prepara la UI, compila en modo de producción y verifica la firma 
 
 La versión de producción abierta desde otra carpeta redirige a la instalación oficial o, si falta, muestra instrucciones. Para actualizar por ahora hay que repetir `make install` con el código nuevo. La firma es local y el instalador no publica binarios.
 
+## Distribución
+
+Usa `make release-check` para ensayar el empaquetado en este Mac. Consulta [la guía de publicación](docs/releases.md) para configurar la firma de actualizaciones y publicar con `make release`.
+
 ## Desarrollo
 
 ```sh
