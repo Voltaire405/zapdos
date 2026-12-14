@@ -30,7 +30,7 @@ La versión de producción abierta desde otra carpeta redirige a la instalación
 
 ## Actualizaciones
 
-Las versiones publicadas con `make release` y las instaladas con `make install REPO=PROPIETARIO/REPOSITORIO` incorporan el canal de actualizaciones y la clave pública del proyecto. Consulta [la preparación del canal](docs/releases.md) antes de la primera instalación. Las compilaciones de depuración y `make install` sin repositorio no comprueban versiones.
+Las versiones publicadas con `make release` y las instaladas con `make install REPO=PROPIETARIO/REPOSITORIO` incorporan el canal de actualizaciones y la clave pública del proyecto. Consulta [la preparación del canal](docs/infrastructure/releases.md) antes de la primera instalación. Las compilaciones de depuración y `make install` sin repositorio no comprueban versiones.
 
 En **Ajustes → Acerca de** puedes buscar actualizaciones, desactivar la comprobación automática o elegir la descarga manual. El icono de estado ofrece la acción disponible. Por defecto, Zapdos comprueba la versión a los 30 segundos de abrirse y cada seis horas. Si hay un error, vuelve a intentarlo en 15 minutos.
 
@@ -38,7 +38,7 @@ La descarga se verifica en Rust y permanece en memoria hasta su instalación. Al
 
 ## Distribución
 
-Usa `make release-check` para ensayar el empaquetado en este Mac. Consulta [la guía de publicación](docs/releases.md) para configurar la firma de actualizaciones y publicar con `make release`.
+Usa `make release-check` para ensayar el empaquetado en este Mac. Consulta [la guía de publicación](docs/infrastructure/releases.md) para configurar la firma de actualizaciones y publicar con `make release`.
 
 ## Desarrollo
 
