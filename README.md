@@ -26,11 +26,11 @@ open /Applications/Zapdos.app
 
 El instalador prepara la UI, compila en modo de producción y verifica la firma «Zapdos Dev» antes de reemplazar la aplicación. Si falla el traslado de la nueva versión, intenta restaurar la anterior. Requiere acceso de escritura a `/Applications`. No borra otras copias ni toca los datos del usuario. Si el inicio automático ya estaba configurado con el LaunchAgent de Zapdos, actualiza su ruta.
 
-La versión de producción abierta desde otra carpeta redirige a la instalación oficial o, si falta, muestra instrucciones. Sin canal configurado, repite `make install` con el código nuevo para actualizar. La firma es local y el instalador no publica binarios.
+La versión de producción abierta desde otra carpeta redirige a la instalación oficial o, si falta, muestra instrucciones. La firma es local y el instalador no publica binarios.
 
 ## Actualizaciones
 
-Las versiones publicadas con `make release` y las instaladas con `make install REPO=PROPIETARIO/REPOSITORIO` incorporan el canal de actualizaciones y la clave pública del proyecto. Consulta [la preparación del canal](docs/infrastructure/releases.md) antes de la primera instalación. Las compilaciones de depuración y `make install` sin repositorio no comprueban versiones.
+Las versiones instaladas con `make install` y el DMG de [GitHub Releases](https://github.com/Voltaire405/zapdos/releases/latest) reciben las actualizaciones oficiales de Zapdos. Si vienes de una versión anterior a la 0.3.0, instala una vez la versión nueva. La comprobación de versiones no requiere cuenta de GitHub y está desactivada en depuración.
 
 En **Ajustes → Acerca de** puedes buscar actualizaciones, desactivar la comprobación automática o elegir la descarga manual. El icono de estado ofrece la acción disponible. Por defecto, Zapdos comprueba la versión a los 30 segundos de abrirse y cada seis horas. Si hay un error, vuelve a intentarlo en 15 minutos.
 
@@ -38,7 +38,7 @@ La descarga se verifica en Rust y permanece en memoria hasta su instalación. Al
 
 ## Distribución
 
-Usa `make release-check` para ensayar el empaquetado en este Mac. Consulta [la guía de publicación](docs/infrastructure/releases.md) para configurar la firma de actualizaciones y publicar con `make release`.
+Usa `make release-check` para ensayar el empaquetado en este Mac. Consulta [la guía de publicación](docs/infrastructure/releases.md) para publicar desde el Mac de distribución con `make release VERSION=X.Y.Z`.
 
 ## Desarrollo
 

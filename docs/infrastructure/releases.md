@@ -1,36 +1,36 @@
-# Publicar Zapdos desde el Mac de desarrollo
+# Publicación de Zapdos para macOS
 
-La distribución personal usa la identidad local «Zapdos Dev». Solo genera la arquitectura del Mac que compila. El DMG no está notarizado. La firma de Tauri protege las actualizaciones y es independiente del certificado de macOS.
+El código, los tags y los paquetes se publican en [Voltaire405/zapdos](https://github.com/Voltaire405/zapdos). La compilación usa la arquitectura del Mac de distribución y la identidad local «Zapdos Dev». El DMG no está notarizado por Apple. La firma de las actualizaciones es independiente de la firma de macOS.
+
+## Instalación y canal
+
+Instala el DMG desde [la última publicación](https://github.com/Voltaire405/zapdos/releases/latest) o ejecuta `make install` desde el proyecto. Las instalaciones anteriores a 0.3.0 necesitan esta instalación manual una vez.
+
+La clave pública y el [manifiesto del canal estable](https://github.com/Voltaire405/zapdos/releases/latest/download/latest.json) están configurados en `app/src-tauri/tauri.conf.json`. La app comprueba el origen del paquete, la firma y la versión incluida en ella. No necesita credenciales de GitHub.
+
+## Preparar el Mac de distribución
+
+1. Instala las dependencias con `pnpm --dir app/ui install --frozen-lockfile` y configura «Zapdos Dev» siguiendo el [README](../../README.md).
+2. Autentica GitHub CLI con permisos de escritura sobre el repositorio. Comprueba la cuenta con `gh auth status`.
+3. Para migrar de Mac, restaura `~/.tauri/zapdos.key` y `~/.tauri/zapdos.key.pub` desde una copia cifrada. La clave privada debe tener permisos `0600`. Restaura también la contraseña en el llavero de inicio de sesión con el servicio `com.voltaire405.zapdos.updater` y la cuenta `zapdos-release`. El script la lee únicamente para firmar.
+4. Conserva una copia de seguridad cifrada de ambas claves y la contraseña fuera del Mac. No regeneres el par para una actualización ordinaria. Las instalaciones existentes solo aceptan la clave pública incorporada en la aplicación.
 
 ## Ensayo local
 
-Ejecuta `make release-check` en la raíz. Corre la suite ligera, las pruebas del empaquetado y una actualización firmada en una carpeta temporal con un servidor local, compila la versión actual y deja los artefactos en `target/releases/prueba-…/`. Usa una clave temporal y una URL de ejemplo. No instala, crea commits, etiqueta ni publica. No distribuyas esos archivos.
+Ejecuta `make release-check` en la raíz. Corre la suite ligera, las pruebas de distribución y una actualización firmada sobre una aplicación temporal con un servidor local. Compila la versión actual y deja los artefactos en `target/releases/prueba-…/`. El ensayo usa una clave temporal y desactiva el canal de la aplicación empaquetada. No instala, crea commits, etiqueta ni publica. No distribuyas esos archivos.
 
-## Preparación de la primera publicación
+## Publicar
 
-1. Instala la UI con `pnpm --dir app/ui install --frozen-lockfile`. Configura «Zapdos Dev» como indica el README.
-2. Crea una sola vez la clave de Tauri con los comandos siguientes. Usa una contraseña y conserva una copia de seguridad cifrada fuera del repositorio.
-3. Autentica GitHub CLI con permisos para publicar en el repositorio público de distribución. Tanto el código de [Zapdos](https://github.com/Voltaire405/zapdos) como los binarios publicados son de acceso público.
+Con `main` limpia y sincronizada con GitHub, elige una versión estable superior a la actual. Por ejemplo, para la primera versión con actualizaciones
 
 ```sh
-mkdir -p ~/.tauri
-(umask 077 && app/ui/node_modules/.bin/tauri signer generate -w ~/.tauri/zapdos.key)
+make release VERSION=0.3.0
 ```
 
-## Activar el canal en este Mac
+El comando actualiza las versiones de Rust y de la UI, ejecuta las pruebas, compila y verifica los paquetes. Crea un commit de versión y un tag y envía ambas referencias a `origin` en una sola operación atómica. Comprueba que el tag remoto apunta al commit correcto antes de crear el borrador en GitHub. Adjunta el DMG, el paquete `.app.tar.gz`, la firma y `latest.json` y publica la versión como la más reciente.
 
-Una instalación anterior al actualizador necesita una última instalación manual. Ejecuta `make install REPO=PROPIETARIO/REPOSITORIO` desde el proyecto con la misma clave pública que utilizarás al publicar. También puedes instalar el DMG de la primera publicación. A partir de ahí, distribuye las nuevas versiones con el mismo repositorio y clave. Volver a ejecutar `make install` sin `REPO` genera una versión sin canal.
+## Recuperación ante errores
 
-Ambos comandos de distribución incorporan la clave de `~/.tauri/zapdos.key.pub` y consultan `https://github.com/PROPIETARIO/REPOSITORIO/releases/latest/download/latest.json`. Hasta que haya una primera publicación, la comprobación fallará y se reintentará más tarde. La clave privada solo se necesita al firmar. El actualizador comprueba el origen del archivo, la firma y la versión vinculada a ella antes de instalar. Nunca envía la key del proveedor a GitHub.
-
-## Publicación real
-
-Con el árbol limpio, elige una versión estable superior y el repositorio de binarios. Sustituye los valores del ejemplo antes de ejecutar el comando.
-
-```sh
-make release VERSION=0.3.0 REPO=PROPIETARIO/REPOSITORIO
-```
-
-El comando sincroniza las versiones de Rust y de la UI, prueba, compila y verifica las firmas. Pide la contraseña de la clave de Tauri justo al firmar, sin mostrarla en pantalla. Crea el commit y el tag local en el repositorio de código. No ejecuta `git push`. GitHub CLI crea la release en borrador en el repositorio de binarios, adjunta el DMG, el paquete `.app.tar.gz`, la firma y `latest.json`, y la publica como la más reciente. El tag de distribución se crea sobre la rama predeterminada del repositorio de binarios.
-
-Si la compilación falla antes del commit, el script restaura los tres archivos de versión. Si GitHub falla después del commit, conserva el tag local y los artefactos de `target/releases/v…/`. Comprueba el borrador con `gh release view vX.Y.Z --repo PROPIETARIO/REPOSITORIO`. Antes de publicarlo, confirma que estén los cuatro archivos de esa versión. Si falta alguno, súbelo con `gh release upload`. Si no existe borrador, créalo con `gh release create --draft` y los cuatro archivos. Termina con `gh release edit vX.Y.Z --repo PROPIETARIO/REPOSITORIO --draft=false --latest`.
+- Si falla la compilación, el script intenta restaurar los archivos de versión. Revisa `git status` antes de reintentar.
+- Si falla el envío después del commit, comprueba el tag local, la rama y el remoto. Resuelve cualquier divergencia antes de repetir `git push --atomic origin main refs/tags/vX.Y.Z`. No fuerces ni muevas un tag publicado.
+- Si el tag ya está en GitHub, conserva los artefactos de `target/releases/vX.Y.Z-…/`. Consulta `gh release view vX.Y.Z`. Si falta el borrador, utiliza `gh release create vX.Y.Z --verify-tag --draft` con los cuatro archivos. Para completar un borrador existente, utiliza `gh release upload vX.Y.Z` con los archivos que falten. Verifica el contenido antes de ejecutar `gh release edit vX.Y.Z --draft=false --latest`.

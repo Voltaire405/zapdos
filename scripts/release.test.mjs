@@ -4,17 +4,35 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { updateConfig } from './update-config.mjs';
+import { validateChannel, validateSource } from './update-config.mjs';
 import { checkSignature, validateRelease } from './release.mjs';
 
-test('solo admite versiones estables posteriores y un repositorio explícito', () => {
-  const validate = version => validateRelease('0.9.3', version, 'cuenta/binarios');
+test('solo admite versiones estables posteriores', () => {
+  const validate = version => validateRelease('0.9.3', version);
   validate('0.10.0');
   validate('1.0.0');
   for (const version of ['0.9.3', '0.8.10', 'v1.0.0', '1.0.0-beta', '01.0.0', undefined]) {
     assert.throws(() => validate(version));
   }
-  assert.throws(() => validateRelease('0.2.0', '0.3.0', ''));
+});
+
+test('la publicación exige el origen oficial y main sincronizada', () => {
+  const remote = 'https://github.com/Voltaire405/zapdos.git';
+  validateSource('main', remote, 'a', 'a');
+  validateSource('main', 'git@github.com:Voltaire405/zapdos.git', 'a', 'a');
+  assert.throws(() => validateSource('main', remote, 'a', 'b'));
+  assert.throws(() => validateSource('dev', remote, 'a', 'a'));
+  assert.throws(() => validateSource('main', remote + '.otro', 'a', 'a'));
+});
+
+test('la aplicación exige la firma de versión y el canal oficial', () => {
+  const config = JSON.parse(readFileSync('app/src-tauri/tauri.conf.json', 'utf8'));
+  const key = config.plugins.updater.pubkey;
+  assert.match(Buffer.from(key, 'base64').toString(), /^untrusted comment: minisign public key:/);
+  validateChannel(config, key);
+  assert.throws(() => validateChannel(config, 'otra'));
+  config.plugins.updater.requireSignedVersion = false;
+  assert.throws(() => validateChannel(config, key));
 });
 
 test('Tauri autentica el paquete y la versión anunciada', t => {
@@ -31,12 +49,6 @@ test('Tauri autentica el paquete y la versión anunciada', t => {
   signer('sign', '-f', key, '--app-version', '1.0.0', file);
   const signature = readFileSync(file + '.sig', 'utf8');
   const pub = readFileSync(key + '.pub', 'utf8');
-  const { plugins } = JSON.parse(updateConfig('cuenta/binarios', pub));
-  assert.deepEqual(plugins.updater, {
-    pubkey: pub, requireSignedVersion: true,
-    endpoints: ['https://github.com/cuenta/binarios/releases/latest/download/latest.json'],
-  });
-  assert.throws(() => updateConfig('cuenta/binarios', 'clave inválida'));
   checkSignature(bytes, signature, pub, '1.0.0');
   assert.throws(() => checkSignature(Buffer.from('otro'), signature, pub, '1.0.0'));
   assert.throws(() => checkSignature(bytes, signature, pub, '1.0.1'));

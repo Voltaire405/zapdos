@@ -24,11 +24,7 @@ check_destination
 security find-identity -v -p codesigning | grep -F '"Zapdos Dev"' >/dev/null ||
     fail "Falta la identidad de firma. Ejecuta ./scripts/setup-firma-macos.sh."
 pnpm --dir app/ui install --frozen-lockfile
-config='{}'
-if [[ -n "${REPO:-}" ]]; then
-    config=$(node scripts/update-config.mjs)
-fi
-(cd app && ui/node_modules/.bin/tauri build --bundles app --config "$config")
+(cd app && ui/node_modules/.bin/tauri build --bundles app)
 
 stage=$(mktemp -d /Applications/.zapdos.XXXXXXXX)
 cleanup() {

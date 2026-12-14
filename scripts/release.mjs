@@ -6,7 +6,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
-import { checkRepo, updateConfig } from './update-config.mjs';
+import { repository, validateChannel, validateSource } from './update-config.mjs';
 
 const cli = resolve('app/ui/node_modules/.bin/tauri');
 const read = path => readFileSync(path, 'utf8');
@@ -14,8 +14,7 @@ const run = (cmd, ...args) => execFileSync(cmd, args, { stdio: 'inherit' });
 const output = (cmd, ...args) => execFileSync(cmd, args, { encoding: 'utf8' }).trim();
 const files = ['Cargo.toml', 'Cargo.lock', 'app/ui/package.json'];
 
-export function validateRelease(current, version, repo) {
-  checkRepo(repo);
+export function validateRelease(current, version) {
   assert.match(version ?? '', /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/, 'Indica VERSION=X.Y.Z');
   const parts = current.split('.').map(BigInt);
   const next = version.split('.').map(BigInt);
@@ -65,7 +64,8 @@ function build(version, repo, key, dir, publish) {
   run('pnpm', '--dir', 'app/ui', 'test');
   run('pnpm', '--dir', 'app/ui', 'build');
   const buildArgs = ['build', '--bundles', 'app'];
-  if (publish) buildArgs.push('--config', updateConfig(repo));
+  // El ensayo nunca consulta ni instala versiones del canal estable.
+  if (!publish) buildArgs.push('--config', JSON.stringify({ plugins: { updater: { endpoints: [] } } }));
   execFileSync(cli, buildArgs, { cwd: 'app', stdio: 'inherit' });
   const arch = { arm64: 'aarch64', x64: 'x86_64' }[process.arch];
   assert(arch, 'Arquitectura desconocida');
@@ -86,18 +86,13 @@ function build(version, repo, key, dir, publish) {
   run('hdiutil', 'create', '-volname', 'Zapdos', '-srcfolder', root, '-format', 'UDZO', dmg);
   run('hdiutil', 'verify', dmg);
   run('tar', '--no-mac-metadata', '--no-xattrs', '-czf', archive, '-C', root, 'Zapdos.app');
-  const args = [cli, 'signer', 'sign', '-f', key, '--app-version', version, archive];
-  if (publish) {
-    // La contraseña solo vive en el proceso de firma, nunca en argv ni en el log.
-    run('/bin/bash', '-ec', `
-      IFS= read -rs -p 'Contraseña de la clave de actualizaciones: ' TAURI_SIGNING_PRIVATE_KEY_PASSWORD
-      echo >&2
-      export TAURI_SIGNING_PRIVATE_KEY_PASSWORD
-      exec "$@" >/dev/null
-    `, 'firma', ...args);
-  } else {
-    execFileSync(cli, args.slice(1), { stdio: ['ignore', 'ignore', 'inherit'] });
-  }
+  // El secreto no se incluye en argv, en el entorno de la compilación ni en los logs.
+  const password = publish ? output('/usr/bin/security', 'find-generic-password',
+    '-s', 'com.voltaire405.zapdos.updater', '-a', 'zapdos-release', '-w') : '';
+  execFileSync(cli, ['signer', 'sign', '-f', key, '--app-version', version, archive], {
+    env: { ...process.env, TAURI_SIGNING_PRIVATE_KEY_PASSWORD: password },
+    stdio: ['ignore', 'ignore', 'inherit'],
+  });
   const signature = read(archive + '.sig').trim();
   checkSignature(readFileSync(archive), signature, read(key + '.pub'), version);
   const url = 'https://github.com/' + repo + '/releases/download/v' + version + '/' + bundle;
@@ -117,18 +112,20 @@ function main(mode) {
   delete process.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD;
   const current = JSON.parse(read(files[2])).version;
   const version = publish ? process.env.VERSION : current;
-  const repo = publish ? process.env.REPO : 'example/zapdos-preview';
+  const repo = publish ? repository : 'example/zapdos-preview';
   const tag = 'v' + version;
   const keyPath = join(homedir(), '.tauri', 'zapdos.key');
   if (publish) {
-    validateRelease(current, version, repo);
+    validateRelease(current, version);
+    validateSource(output('git', 'branch', '--show-current'), output('git', 'remote', 'get-url', '--push', '--all', 'origin'),
+      output('git', 'rev-parse', 'HEAD'), output('gh', 'api', 'repos/' + repo + '/commits/main', '--jq', '.sha'));
     assert.equal(output('git', 'status', '--porcelain'), '', 'Hay cambios sin confirmar');
     assert.equal(output('git', 'tag', '--list', tag), '', 'El tag ya existe');
     assert(existsSync(keyPath) && existsSync(keyPath + '.pub'), 'Falta la clave de actualizaciones');
-    const info = JSON.parse(output('gh', 'repo', 'view', repo, '--json', 'isEmpty,visibility,nameWithOwner'));
+    validateChannel(JSON.parse(read('app/src-tauri/tauri.conf.json')), read(keyPath + '.pub'));
+    const info = JSON.parse(output('gh', 'repo', 'view', repo, '--json', 'visibility,nameWithOwner'));
     assert.equal(info.nameWithOwner.toLowerCase(), repo.toLowerCase(), 'El repositorio de destino ha cambiado');
     assert.equal(info.visibility, 'PUBLIC', 'El actualizador necesita acceso público a los binarios');
-    assert(!info.isEmpty, 'Inicializa el repositorio de binarios con un README');
     const tags = output('gh', 'api', 'repos/' + repo + '/git/matching-refs/tags/' + tag, '--jq', '.[].ref');
     assert(!tags.split('\n').includes('refs/tags/' + tag), 'El tag remoto ya existe');
   }
@@ -156,10 +153,22 @@ function main(mode) {
     assert.equal(output('git', 'rev-parse', 'HEAD'), head, 'La rama cambió durante la compilación');
     assert.deepEqual(files.map(read), prepared, 'Los archivos de versión cambiaron durante la compilación');
     run('git', 'diff', '--exit-code', '--quiet', 'HEAD', '--', '.', ...files.map(file => ':(exclude)' + file));
+    assert.equal(output('git', 'branch', '--show-current'), 'main', 'La rama cambió durante la compilación');
+    assert.equal(output('git', 'ls-files', '--others', '--exclude-standard'), '', 'Hay archivos nuevos sin confirmar');
     run('git', 'commit', '-m', 'chore(release): ' + tag, '--', ...files);
     restore = false;
     run('git', 'tag', tag);
-    run('gh', 'release', 'create', tag, '--repo', repo, '--draft', '--title', 'Zapdos ' + version, '--notes', 'Zapdos para macOS', ...assets);
+    const commit = output('git', 'rev-parse', 'HEAD');
+    validateSource(output('git', 'branch', '--show-current'), output('git', 'remote', 'get-url', '--push', '--all', 'origin'),
+      head, output('gh', 'api', 'repos/' + repo + '/commits/main', '--jq', '.sha'));
+    run('git', '-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential',
+      'push', '--atomic', 'origin', 'refs/heads/main', 'refs/tags/' + tag);
+    assert.equal(output('gh', 'api', 'repos/' + repo + '/git/ref/tags/' + tag, '--jq', '.object.sha'), commit,
+      'El tag publicado no apunta al commit de versión');
+    const notes = 'Zapdos para macOS (' + (process.arch === 'arm64' ? 'Apple Silicon' : 'Intel') +
+      '). Para instalarlo por primera vez, descarga el DMG y arrastra Zapdos a Aplicaciones. ' +
+      'Firma local «Zapdos Dev», sin notarización de Apple. Las siguientes actualizaciones se reciben desde Zapdos.';
+    run('gh', 'release', 'create', tag, '--repo', repo, '--verify-tag', '--draft', '--title', 'Zapdos ' + version, '--notes', notes, ...assets);
     run('gh', 'release', 'edit', tag, '--repo', repo, '--draft=false', '--latest');
   } finally {
     if (restore && output('git', 'rev-parse', 'HEAD') === head) {
@@ -171,4 +180,4 @@ function main(mode) {
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) main(process.argv[2]);
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main(process.argv[2]);

@@ -9,7 +9,7 @@ install:
 
 .PHONY: release release-check
 
-export VERSION REPO
+export VERSION
 release release-check:
 	mkdir -p target
 	/usr/bin/lockf -k target/install.lock node scripts/release.mjs $@

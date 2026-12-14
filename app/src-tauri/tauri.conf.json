@@ -28,7 +28,11 @@
     }
   },
   "plugins": {
-    "updater": { "pubkey": "", "endpoints": [], "requireSignedVersion": true }
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDY1RDM2NDMyODIwQUI5RkIKUldUN3VRcUNNbVRUWlUwaHMyaWwzcU5Nc3hWQ0hGc0c2RWwveDdOb3VnZjFZaWFDSE4zTFNUUFAK",
+      "endpoints": ["https://github.com/Voltaire405/zapdos/releases/latest/download/latest.json"],
+      "requireSignedVersion": true
+    }
   },
   "bundle": {
     "active": true,
