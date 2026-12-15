@@ -5,7 +5,7 @@ import comandos from "./assets/badges/comandos.png";
 import ajustes from "./assets/badges/ajustes.png";
 import notas from "./assets/badges/notas.png";
 import portapapeles from "./assets/badges/portapapeles.png";
-import { glyphsUrl } from "./Glyph";
+import { Glyph, glyphsUrl } from "./Glyph";
 import { Popup } from "./Popup";
 import ElectricLogo from "./ElectricLogo";
 import emblem from "./assets/emblem.png";
@@ -21,6 +21,42 @@ const usesStyle = (uses: string[]) => {
   const icons = uses.flatMap((u) => USES[u].icons);
   return icons.length ? ({ "--uses": glyphsUrl(icons), "--n": icons.length } as CSSProperties) : undefined;
 };
+
+// Solo pedir iconos al entrar en la zona visible. La fila conserva el PNG mientras siga en la lista.
+function ApplicationIcon({ id }: { id: string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [src, setSrc] = useState<string | null>();
+  useEffect(() => {
+    let disposed = false;
+    let url: string | undefined;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting || disposed) return;
+      observer.disconnect();
+      invoke<ArrayBuffer>("application_icon", { id })
+        .then((bytes) => {
+          if (disposed) return;
+          url = URL.createObjectURL(new Blob([bytes], { type: "image/png" }));
+          setSrc(url);
+        })
+        .catch(() => {
+          if (!disposed) setSrc(null);
+        });
+    });
+    observer.observe(ref.current!);
+    return () => {
+      disposed = true;
+      observer.disconnect();
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [id]);
+
+  if (src) return <img className="icon" src={src} alt="" />;
+  return (
+    <span className="icon" ref={ref}>
+      {src === null && <Glyph name="application" />}
+    </span>
+  );
+}
 
 export function Launcher({
   active,
@@ -159,6 +195,8 @@ export function Launcher({
     } else if (fx?.type === "clipboard") {
       // Sin Rust: el launcher sigue eligiendo y el historial pega con `launch`.
       onClipboard();
+    } else if (fx?.type === "application") {
+      choose(fx);
     } else if (fx?.type === "notes") {
       // Como importar: Rust cierra el launcher y muestra la ventana de notas.
       choose({ type: "notes" });
@@ -225,7 +263,7 @@ export function Launcher({
           className="search"
           autoFocus
           spellCheck={false}
-          placeholder="Buscar comandos…"
+          placeholder="Buscar comandos y aplicaciones…"
           value={state.query}
           onChange={(e) => change(typed({ ...state, field: null }, e.target.value))}
           onFocus={() => (state.field !== null || state.radio) && setState({ ...state, field: null, radio: false })}
@@ -297,7 +335,11 @@ export function Launcher({
               setTimeout(() => key("Enter"));
             }}
           >
-            <img className="icon" src={BADGES[r.kind] ?? comandos} alt="" />
+            {r.kind === "application" ? (
+              <ApplicationIcon id={r.id} />
+            ) : (
+              <img className="icon" src={BADGES[r.kind] ?? comandos} alt="" />
+            )}
             <span
               className="title"
               data-uses={r.uses.length ? r.uses.join(" ") : undefined}
@@ -306,6 +348,7 @@ export function Launcher({
               {r.title}
             </span>
             {r.hotkey && <kbd>{r.hotkey}</kbd>}
+            {r.kind === "application" && <span className="meta">Aplicación</span>}
             {r.kind === "draft" && <span className="meta">Borrador</span>}
             {r.model && (
               <span className="meta">

@@ -1,12 +1,13 @@
 // Sin React: lo prueba `keys.test.ts`.
 
 /** Espejo de `zapdos_core::launcher::RowKind`. */
-export type RowKind = "command" | "draft" | "notes" | "clipboard" | "create" | "import" | "export" | "settings";
+export type RowKind = "command" | "draft" | "application" | "notes" | "clipboard" | "create" | "import" | "export" | "settings";
 
 /** Lo que `launch` envía a Rust (`zapdos_core::launcher::Choice`, escrito a mano como espejo). */
 export type Choice =
   | { type: "run"; id: string; arguments: Record<string, string>; source: string | null }
   | { type: "chat" }
+  | { type: "application"; id: string }
   | { type: "notes" }
   | { type: "paste"; entry: string; action: "paste" | "plain" | "copy" }
   | { type: "import" }
@@ -146,6 +147,7 @@ export type Effect =
   /** Ya confirmado. */
   | { type: "delete"; id: string }
   | { type: "import" }
+  | { type: "application"; id: string }
   | { type: "notes" }
   /** Una vista dentro del launcher, no una ventana como Notes. */
   | { type: "clipboard" }
@@ -281,6 +283,7 @@ export function onKey(s: State, rows: Row[], k: Key): Result {
     create: { type: "edit", id: null },
     settings: { type: "settings" },
     import: { type: "import" },
+    application: row ? { type: "application", id: row.id } : null,
     notes: { type: "notes" },
     clipboard: { type: "clipboard" },
     export: { type: "export", id: null },

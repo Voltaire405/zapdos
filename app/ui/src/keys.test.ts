@@ -396,3 +396,11 @@ test("Enter se decide por la clase de la fila, no por su id, y el pie usa la eti
   assert.equal(hints(initial, as("create", "Etiqueta de Rust"))[0].label, "Etiqueta de Rust");
   assert.equal(onKey(initial, [row("fix")], key("Enter")).effect?.type, "launch");
 });
+
+test("Enter abre la aplicación resaltada y Tab conserva Quick AI", () => {
+  const results = [row("fix"), fixedRow("app:7", "application", "Abrir aplicación")];
+  const state = onKey(typed(initial, "fi"), results, key("ArrowDown")).state;
+  assert.deepEqual(onKey(state, results, key("Enter")).effect, { type: "application", id: "app:7" });
+  assert.deepEqual(hints(state, results).map(h => h.label), ["Abrir aplicación"]);
+  assert.deepEqual(onKey(state, results, key("Tab")).effect, { type: "chat", text: "fi" });
+});

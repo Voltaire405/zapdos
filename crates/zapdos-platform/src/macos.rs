@@ -233,15 +233,18 @@ pub fn image_size(bytes: &[u8]) -> Option<(u32, u32)> {
 /// La imagen en PNG. Advertencia: desde TIFF recodifica la imagen entera (lo más caro de una
 /// copia); el historial solo la llama para las entradas nuevas.
 pub fn png(bytes: &[u8]) -> Option<Vec<u8>> {
-    use objc2_app_kit::NSBitmapImageFileType;
-    use objc2_foundation::NSDictionary;
     if bytes.starts_with(b"\x89PNG") {
         return Some(bytes.to_vec());
     }
+    bitmap_png(&*image_rep(bytes)?)
+}
+
+pub(crate) fn bitmap_png(image: &objc2_app_kit::NSBitmapImageRep) -> Option<Vec<u8>> {
+    use objc2_app_kit::NSBitmapImageFileType;
+    use objc2_foundation::NSDictionary;
     let props = NSDictionary::new();
-    let png = unsafe {
-        image_rep(bytes)?.representationUsingType_properties(NSBitmapImageFileType::PNG, &props)
-    }?;
+    let png =
+        unsafe { image.representationUsingType_properties(NSBitmapImageFileType::PNG, &props) }?;
     Some(png.to_vec())
 }
 

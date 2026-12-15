@@ -107,6 +107,7 @@ mod app {
                 chat_configure,
                 chat::chat_state,
                 launcher::search,
+                launcher::application_icon,
                 launcher::launch,
                 launcher::close_launcher,
                 launcher::leave_launcher,
@@ -155,6 +156,7 @@ mod app {
             ])
             .setup(|app| {
                 app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+                launcher::index_applications();
                 if let Ok(dir) = app.path().app_log_dir() {
                     let _ = LOG.set(RotatingLog::new(dir.join("zapdos.log"), MAX_LOG_BYTES));
                 }

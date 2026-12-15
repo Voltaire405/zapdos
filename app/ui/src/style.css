@@ -400,6 +400,10 @@ pre {
   height: 22px;
   object-fit: contain;
 }
+.rows span.icon {
+  display: grid;
+  place-items: center;
+}
 .rows .title {
   flex: 1;
 }

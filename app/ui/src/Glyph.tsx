@@ -1,5 +1,6 @@
 /** Trazos 24×24 estilo Lucide. */
 const GLYPHS: Record<string, string> = {
+  application: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
   paste: "M9 2h6v4H9zM9 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-3",
   copy: "M9 9h11v11H9zM5 15H4V4h11v1",
   retry: "M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5",

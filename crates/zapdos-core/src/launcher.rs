@@ -41,6 +41,9 @@ pub enum Choice {
     },
     /// Tab: abrir el chat.
     Chat,
+    Application {
+        id: String,
+    },
     Notes,
     /// `entry`: el id de una entrada del Historial del portapapeles.
     Paste {
@@ -68,6 +71,7 @@ pub enum PasteAction {
 pub enum RowKind {
     Command,
     Draft,
+    Application,
     Notes,
     Clipboard,
     Create,
@@ -81,6 +85,7 @@ impl RowKind {
         match self {
             RowKind::Command => "Ejecutar",
             RowKind::Draft => "Abrir borrador",
+            RowKind::Application => "Abrir aplicación",
             RowKind::Notes => "Abrir Notes",
             RowKind::Clipboard => "Abrir historial",
             RowKind::Create => "Crear comando",
@@ -91,12 +96,20 @@ impl RowKind {
     }
 }
 
-/// Índice en `commands`, en `fixed` o en `drafts`, según la variante.
+/// El nombre de Finder puede estar traducido. También se busca por el nombre del paquete.
+pub struct Application {
+    pub title: String,
+    pub alias: String,
+    pub path: std::path::PathBuf,
+}
+
+/// Índice en la lista correspondiente de esta apertura del launcher.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Hit {
     Command(usize),
     Fixed(usize),
     Draft(usize),
+    Application(usize),
 }
 
 /// El atajo va con la sintaxis de `commands.toml` (`Cmd+,`); el orden de entrada es el de la
@@ -180,11 +193,12 @@ impl Row {
 /// Las filas finales del launcher para `query`, sin E/S. Con la búsqueda vacía: los Borradores
 /// primero (sección «Borradores»), luego, si ya se usó algún comando, «Sugerencias» (los 5 más
 /// recientes) y «Comandos», y al final las filas fijas en su orden. Al buscar no hay secciones y
-/// Borradores, comandos y filas fijas se rankean juntos por coincidencia y recencia.
+/// Borradores, comandos, aplicaciones y filas fijas se ordenan por coincidencia y recencia.
 pub fn rows(
     commands: &[Command],
     fixed: &[Fixed],
     drafts: &[drafts::Entry],
+    applications: &[Application],
     recents: &Recents,
     query: &str,
 ) -> Vec<Row> {
@@ -192,7 +206,8 @@ pub fn rows(
     let ranked: &[drafts::Entry] = if searching { drafts } else { &[] };
     let fixed_ids: Vec<(&str, &str)> = fixed.iter().map(|f| (f.id, f.title)).collect();
     let draft_titles: Vec<&str> = ranked.iter().map(|d| d.title.as_str()).collect();
-    let hits = rank(commands, &fixed_ids, &draft_titles, query, recents);
+    let apps = if searching { applications } else { &[] };
+    let hits = rank(commands, &fixed_ids, &draft_titles, apps, query, recents);
     let suggested = if searching {
         0
     } else {
@@ -217,6 +232,12 @@ pub fn rows(
                 row.hotkey = f.hotkey.as_deref().map(symbols);
                 row
             }
+            Hit::Application(i) => Row::plain(
+                format!("app:{i}"),
+                applications[i].title.clone(),
+                RowKind::Application,
+                None,
+            ),
             Hit::Draft(i) => Row::of_draft(&ranked[i], section),
         }
     }));
@@ -249,6 +270,7 @@ fn rank(
     commands: &[Command],
     fixed: &[(&str, &str)],
     drafts: &[&str],
+    applications: &[Application],
     query: &str,
     recents: &Recents,
 ) -> Vec<Hit> {
@@ -275,6 +297,10 @@ fn rank(
             .chain((drafts.iter().enumerate()).filter_map(|(i, title)| {
                 Some((best(&mut std::iter::once(*title))?, 0, Hit::Draft(i)))
             }))
+            .chain(applications.iter().enumerate().filter_map(|(i, app)| {
+                let score = best(&mut [app.title.as_str(), app.alias.as_str()].into_iter())?;
+                Some((score, 0, Hit::Application(i)))
+            }))
             .collect();
     // Estable: a igual puntuación y recencia, el orden de entrada (comandos, fijas, Borradores).
     scored.sort_by_key(|&(s, last, _)| Reverse((s, last)));
@@ -292,7 +318,7 @@ fn suggestions(
     let used = |h: &Hit| match *h {
         Hit::Command(i) => recents.last(commands[i].id.get_ref()) > 0,
         Hit::Fixed(i) => recents.last(fixed[i].0) > 0,
-        Hit::Draft(_) => false,
+        Hit::Draft(_) | Hit::Application(_) => false,
     };
     hits.iter().take(5).take_while(|h| used(h)).count()
 }
@@ -331,6 +357,9 @@ pub(crate) fn fold(s: &str) -> String {
 /// `text` y `query` ya plegados. La subsecuencia debe empezar en una palabra: «cre» no es
 /// «tradu(c)i(r) al ingl(e)s».
 fn score(text: &str, query: &str) -> Option<u8> {
+    if text == query && !query.is_empty() {
+        return Some(5);
+    }
     if text.starts_with(query) {
         return Some(4);
     }
@@ -373,12 +402,33 @@ mod tests {
         Config::parse(&src).unwrap()
     }
 
+    #[test]
+    fn aplicaciones_solo_al_buscar_por_nombre_localizado_o_de_paquete() {
+        let apps = [Application {
+            title: "Música".into(),
+            alias: "Audio".into(),
+            path: "/Applications/Audio.app".into(),
+        }];
+        let c = config(&[("buscar", "Música para estudiar", "")]);
+        let search = |q| rows(&c.commands, &[], &[], &apps, &Recents::default(), q);
+        assert_eq!(ids_of(&search("  ")), ["buscar"]);
+        assert_eq!(ids_of(&search("aud")), ["app:0"]);
+        let found = search("MUSICA");
+        assert_eq!(ids_of(&found), ["app:0", "buscar"]);
+        assert_eq!(found[0].enter, "Abrir aplicación");
+        assert_eq!(found[0].kind, RowKind::Application);
+        assert!(found[0].uses.is_empty());
+        assert!(search("xyz").is_empty());
+    }
+
     fn ids<'a>(config: &'a Config, query: &str, recents: &Recents) -> Vec<&'a str> {
-        rank(&config.commands, &[], &[], query, recents)
+        rank(&config.commands, &[], &[], &[], query, recents)
             .into_iter()
             .map(|hit| match hit {
                 Hit::Command(i) => config.commands[i].id.get_ref().as_str(),
-                Hit::Fixed(_) | Hit::Draft(_) => unreachable!("sin filas fijas ni Borradores"),
+                Hit::Fixed(_) | Hit::Draft(_) | Hit::Application(_) => {
+                    unreachable!("sin filas fijas ni Borradores")
+                }
             })
             .collect()
     }
@@ -408,7 +458,7 @@ mod tests {
             ("c", "Crear comando"),
             ("a", "Ajustes"),
         ];
-        let rank = |q| rank(&c.commands, &fixed, &[], q, &Recents::default());
+        let rank = |q| rank(&c.commands, &fixed, &[], &[], q, &Recents::default());
         // «cre»: el prefijo de «Crear comando» antes que la subcadena de «Recrear»; las
         // letras sueltas de «Traducir…» y «Explicar…» no cuentan.
         assert_eq!(rank("cre"), [Hit::Fixed(1), Hit::Command(2)]);
@@ -458,7 +508,14 @@ mod tests {
             ("f", "F", ""),
             ("g", "G", ""),
         ]);
-        let n = |r: &Recents| suggestions(&c.commands, &[], &rank(&c.commands, &[], &[], "", r), r);
+        let n = |r: &Recents| {
+            suggestions(
+                &c.commands,
+                &[],
+                &rank(&c.commands, &[], &[], &[], "", r),
+                r,
+            )
+        };
         assert_eq!(n(&Recents::default()), 0);
         let mut r = Recents::default();
         r.record("c", 10);
@@ -537,7 +594,7 @@ mod tests {
             ("fix", "Corregir", Some("Ctrl+Alt+U")),
             ("tone", "Tono", None),
         ]);
-        let rows = rows(&c.commands, &fixed(), &[], &Recents::default(), "");
+        let rows = rows(&c.commands, &fixed(), &[], &[], &Recents::default(), "");
         assert_eq!(
             ids_of(&rows),
             [
@@ -571,12 +628,13 @@ mod tests {
             ("translate", "Traducir al inglés", ""),
             ("recrear", "Recrear imagen", ""),
         ]);
-        let rows = rows(&c.commands, &fixed(), &[], &Recents::default(), "cre");
+        let rows = rows(&c.commands, &fixed(), &[], &[], &Recents::default(), "cre");
         assert_eq!(ids_of(&rows), ["zapdos:crear", "recrear"]);
         assert_eq!(
             ids_of(&super::rows(
                 &c.commands,
                 &fixed(),
+                &[],
                 &[],
                 &Recents::default(),
                 "ajs"
@@ -592,7 +650,7 @@ mod tests {
             draft(command("fix"), "Corregir v2"),
             draft(drafts::Key::New, "Comando sin nombre"),
         ];
-        let rows = rows(&c.commands, &fixed(), &drafts, &Recents::default(), "");
+        let rows = rows(&c.commands, &fixed(), &drafts, &[], &Recents::default(), "");
         assert_eq!(
             ids_of(&rows)[..4],
             ["borrador:fix", "borrador::nuevo", "fix", "tone"]
@@ -612,7 +670,14 @@ mod tests {
             draft(command("tone"), "Corregir tono"),
             draft(drafts::Key::New, "Otro"),
         ];
-        let rows = rows(&c.commands, &fixed(), &drafts, &Recents::default(), "corr");
+        let rows = rows(
+            &c.commands,
+            &fixed(),
+            &drafts,
+            &[],
+            &Recents::default(),
+            "corr",
+        );
         // Prefijo en «Corregir» y en «Corregir tono»: el comando va antes por orden de entrada.
         assert_eq!(ids_of(&rows), ["fix", "borrador:tone"]);
         assert!(sections(&rows).is_empty());
@@ -623,7 +688,7 @@ mod tests {
         let c = config(&[("a", "A", ""), ("b", "B", ""), ("c", "C", "")]);
         let mut recents = Recents::default();
         recents.record("b", 10);
-        let rows_for = |q, d: &[drafts::Entry]| rows(&c.commands, &fixed(), d, &recents, q);
+        let rows_for = |q, d: &[drafts::Entry]| rows(&c.commands, &fixed(), d, &[], &recents, q);
         assert_eq!(
             sections(&rows_for("", &[])),
             [("Sugerencias", "b"), ("Comandos", "a")]
@@ -646,7 +711,7 @@ mod tests {
         let mut recents = Recents::default();
         recents.record("b", 10);
         recents.record("zapdos:notas", 20);
-        let rows = rows(&c.commands, &fixed(), &[], &recents, "");
+        let rows = rows(&c.commands, &fixed(), &[], &[], &recents, "");
         assert_eq!(
             sections(&rows),
             [("Sugerencias", "zapdos:notas"), ("Comandos", "a")]
@@ -659,7 +724,7 @@ mod tests {
         let mut config = config(&[("a", "A", ""), ("b", "B", "")]);
         let mut recents = Recents::default();
         recents.record("b", 10);
-        let rows = |c: &Config| rows(&c.commands, &fixed(), &[], &recents, "");
+        let rows = |c: &Config| rows(&c.commands, &fixed(), &[], &[], &recents, "");
         assert_eq!(ids_of(&rows(&config))[..2], ["b", "a"]);
         // `b` era el único usado: sin él no queda ninguna sección, aunque el reciente siga.
         config.commands.retain(|c| c.id.get_ref() != "b");
@@ -676,6 +741,7 @@ mod tests {
             &c.commands,
             &[],
             &[draft(drafts::Key::New, "Comando sin nombre")],
+            &[],
             &Recents::default(),
             "",
         );
@@ -737,6 +803,10 @@ mod tests {
         let export: Choice = serde_json::from_str(r#"{"type":"export","command":null}"#).unwrap();
         assert_eq!(export, Choice::Export { command: None });
         for (json, choice) in [
+            (
+                r#"{"type":"application","id":"app:0"}"#,
+                Choice::Application { id: "app:0".into() },
+            ),
             (r#"{"type":"notes"}"#, Choice::Notes),
             (r#"{"type":"chat"}"#, Choice::Chat),
             (r#"{"type":"import"}"#, Choice::Import),
@@ -765,6 +835,7 @@ mod tests {
         let labels: Vec<_> = [
             RowKind::Command,
             RowKind::Draft,
+            RowKind::Application,
             RowKind::Notes,
             RowKind::Clipboard,
             RowKind::Create,
@@ -779,6 +850,7 @@ mod tests {
             [
                 "Ejecutar",
                 "Abrir borrador",
+                "Abrir aplicación",
                 "Abrir Notes",
                 "Abrir historial",
                 "Crear comando",

@@ -13,7 +13,8 @@ use zapdos_core::drafts;
 use zapdos_core::in_flight::Ticket;
 use zapdos_core::invocation::{FOCUS_POLL, FOCUS_TIMEOUT};
 use zapdos_core::invocation::{Launch, Outcome};
-use zapdos_core::launcher::{Choice, Fixed, Recents, Row, RowKind, rows};
+use zapdos_core::launcher::{Application, Choice, Fixed, Recents, Row, RowKind, rows};
+use zapdos_platform::applications;
 use zapdos_platform::macos::ports;
 
 const SETTINGS_ROW: &str = "zapdos:ajustes";
@@ -33,7 +34,22 @@ const EXPORT_TITLE: &str = "Exportar comandos";
 #[derive(Default)]
 pub struct Picking(Mutex<Option<Picker>>);
 
+// Cada apertura conserva su lista: una actualización nunca cambia el destino de un id.
+static APPLICATIONS: std::sync::LazyLock<Mutex<Arc<[Application]>>> =
+    std::sync::LazyLock::new(Mutex::default);
+
+pub fn index_applications() {
+    std::thread::spawn(|| {
+        loop {
+            let apps = applications::installed();
+            *APPLICATIONS.lock().unwrap() = apps.into();
+            std::thread::sleep(std::time::Duration::from_secs(60));
+        }
+    });
+}
+
 struct Picker {
+    applications: Arc<[Application]>,
     config: Arc<Config>,
     recents: Recents,
     /// Los Borradores al abrir el launcher, del último guardado al primero.
@@ -128,7 +144,9 @@ fn pick_and_run(
         .and_then(|p| std::fs::read_to_string(p).ok())
         .map_or_else(Recents::default, |s| Recents::parse(&s));
     let (choice_tx, choice) = mpsc::channel();
+    let applications = APPLICATIONS.lock().unwrap().clone();
     let picker = Picker {
+        applications: applications.clone(),
         config: config.clone(),
         recents: recents.clone(),
         drafts: super::editor::with_drafts(app, |s| s.list()).unwrap_or_default(),
@@ -170,6 +188,14 @@ fn pick_and_run(
         record_recent(app, recents.clone(), id);
     }
     let (id, arguments, source) = match choice {
+        Choice::Application { id } => {
+            hide(app);
+            let selected = application(&applications, &id);
+            if !selected.is_some_and(applications::open) {
+                notify(app, "No se pudo abrir la aplicación.");
+            }
+            return;
+        }
         Choice::Chat => {
             super::BACK_TO_LAUNCHER.store(true, Ordering::Relaxed);
             match super::run_chat(app, &window, launch, ticket) {
@@ -304,6 +330,7 @@ impl Picker {
             &self.config.commands,
             &fixed,
             &self.drafts,
+            &self.applications,
             &self.recents,
             query,
         )
@@ -324,6 +351,30 @@ pub fn leave_launcher(state: tauri::State<Picking>) {
 #[tauri::command]
 pub fn open_launcher(app: AppHandle) {
     open(&app);
+}
+
+fn application<'a>(apps: &'a [Application], id: &str) -> Option<&'a Application> {
+    apps.get(id.strip_prefix("app:")?.parse::<usize>().ok()?)
+}
+
+/// La vista solo puede solicitar iconos por id de esta apertura del launcher.
+#[tauri::command]
+pub async fn application_icon(
+    state: tauri::State<'_, Picking>,
+    id: String,
+) -> Result<tauri::ipc::Response, ()> {
+    let apps = state
+        .0
+        .lock()
+        .unwrap()
+        .as_ref()
+        .ok_or(())?
+        .applications
+        .clone();
+    let app = application(&apps, &id).ok_or(())?;
+    applications::icon(&app.path)
+        .map(tauri::ipc::Response::new)
+        .ok_or(())
 }
 
 #[tauri::command]

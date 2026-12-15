@@ -91,7 +91,7 @@ _Avoid_: reemplazar, inyectar, replace
 ### Superficies
 
 **Launcher**:
-Vista de búsqueda de la ventana de Zapdos para elegir un comando y escribir sus argumentos. Desde él también se crean, editan, importan y exportan comandos.
+Vista de búsqueda de la ventana de Zapdos para abrir una aplicación por nombre o elegir un comando y escribir sus argumentos. Desde él también se crean, editan, importan y exportan comandos.
 _Avoid_: paleta de comandos, spotlight, buscador
 
 **Editor de comandos**:
