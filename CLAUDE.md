@@ -24,3 +24,7 @@ Solo si la complejidad del cambio lo amerita, y acotados a lo que ese cambio agr
 
 - `tauri dev` no aplica el CSP de `app/src-tauri/tauri.conf.json`: un tipo de recurso nuevo (`data:`, `blob:`, fuentes) se comprueba en el bundle con `SKIP_BUILD=1 ./scripts/capturas.sh`.
 - El llavero vuelve a pedir permiso tras cada recompilación de Rust (cambia el cdhash); elige «Always Allow».
+
+# User stories
+
+Las historias de usuario (HU) de `docs/historias/` son la fuente de la verdad de cómo debe comportarse el sistema: specs, tickets, código y tests responden a ellas, las citan y nunca las repiten. Solo cambian mediante la skill `elicitar-historias`, donde el usuario aprueba cada cambio; las demás skills la llaman cuando falta una HU o hay un HU gap. Ver `docs/agents/user-stories.md`.
