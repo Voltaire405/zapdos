@@ -2,3 +2,4 @@ target/
 .DS_Store
 # Clave privada de firma del actualizador
 zapdos.key
+.env.local
