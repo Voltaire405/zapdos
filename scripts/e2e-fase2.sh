@@ -417,7 +417,7 @@ fi
 close_doc
 
 else
-  row "Launcher: escribir y pegar" "⏭️ manual" "TESTING.md → Fase 2: launcher con el teclado real"
+  row "Launcher: escribir y pegar" "⏭️ manual" "docs/infrastructure/pruebas-manuales.md → Launcher con el teclado real"
 fi
 keys_sent() { count "evento de teclado simulado"; } # hook de depuración en `post_cmd`
 
@@ -484,7 +484,7 @@ launch_and_paste TextEdit ax doc_text
 close_doc
 # Chrome, manual: con las teclas simuladas su página no recupera el foco al ocultarse el
 # panel y descarta el ⌘V (Zapdos informa `Pasted`); con el teclado real pega.
-row "Launcher pega (Chrome)" "⏭️ manual" "TESTING.md → Fase 2: launcher con el teclado real"
+row "Launcher pega (Chrome)" "⏭️ manual" "docs/infrastructure/pruebas-manuales.md → Launcher con el teclado real"
 # VS Code ejerce la copia simulada: ocultar la ventana, ⌘C en el destino y restaurar el clipboard.
 say "Launcher → «mayus» en VS Code (copia simulada)"
 vscode_running=$(osa "application id \"$VSCODE\" is running")
