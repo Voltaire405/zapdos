@@ -6,7 +6,7 @@
 # p95 5,7/5,2/5,8 ms con TextEdit/Chrome/VS Code). Sin key ni red; las teclas van por System
 # Events (Accesibilidad para la terminal).
 #
-# Córrelo al tocar la apertura del launcher o el panel (ver TESTING.md).
+# Córrelo al tocar la apertura del launcher o el panel.
 # Uso: ./scripts/e2e-latencia.sh        (SKIP_BUILD=1 reutiliza el .app ya compilado)
 set -euo pipefail
 

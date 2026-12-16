@@ -11,7 +11,7 @@ Comentarios, docs, textos de la UI y logs van en español; los identificadores d
 
 # E2E
 
-Solo si la complejidad del cambio lo amerita, y acotados a lo que ese cambio agrega (casos en `TESTING.md`); el caso escrito para comprobar el cambio puede borrarse después. Siempre bajo `/usr/bin/lockf -k /private/tmp/zapdos-e2e.lock <script>`, porque comparten app, bundle id y teclado. Verde = el script sale con 0 y `target/<e2e>/resultado.md` no tiene ❌.
+Solo si la complejidad del cambio lo amerita, y acotados a lo que ese cambio agrega; el caso escrito para comprobar el cambio puede borrarse después. Siempre bajo `/usr/bin/lockf -k /private/tmp/zapdos-e2e.lock <script>`, porque comparten app, bundle id y teclado. Verde = el script sale con 0 y `target/<e2e>/resultado.md` no tiene ❌.
 
 # Convenciones
 
