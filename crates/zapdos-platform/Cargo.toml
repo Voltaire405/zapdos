@@ -8,11 +8,12 @@ license.workspace = true
 zapdos-core = { path = "../zapdos-core" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "WKWebView", "WKWebViewConfiguration", "WKNavigation", "WKWebpagePreferences", "WKWebsiteDataStore", "objc2-app-kit"] }
 objc2-application-services = { version = "0.3.2", default-features = false, features = ["std", "HIServices", "AXUIElement", "AXError", "libc"] }
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFString", "CFDictionary", "CFNumber", "CFBase"] }
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGEvent", "CGEventTypes", "CGEventSource", "CGRemoteOperation"] }
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSWorkspace", "NSImage", "NSGraphicsContext", "objc2-core-graphics", "NSRunningApplication", "NSPasteboard", "NSPasteboardItem", "NSBitmapImageRep", "NSImageRep", "NSApplication", "NSResponder", "NSWindow", "NSPanel", "NSAlert", "NSOpenPanel", "NSSavePanel", "NSButton", "NSControl", "NSCell", "NSView", "libc"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSArray", "NSData", "NSEnumerator", "NSURL", "NSDictionary", "NSFileManager"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "NSPrintInfo", "NSPrintOperation", "NSGraphics", "NSWorkspace", "NSImage", "NSGraphicsContext", "objc2-core-graphics", "NSRunningApplication", "NSPasteboard", "NSPasteboardItem", "NSBitmapImageRep", "NSImageRep", "NSApplication", "NSResponder", "NSWindow", "NSPanel", "NSAlert", "NSOpenPanel", "NSSavePanel", "NSButton", "NSControl", "NSCell", "NSView", "libc"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSRunLoop", "NSDate", "NSString", "NSArray", "NSData", "NSEnumerator", "NSURL", "NSDictionary", "NSFileManager"] }
 objc2 = { version = "0.6.5", default-features = false, features = ["std"] }
 keyring = "4.2.0"
 # `Entry::search`: saber si hay key sin leerla (keyring 4 no la reexporta).

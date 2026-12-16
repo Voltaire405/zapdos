@@ -8,3 +8,5 @@ pub mod dialogs;
 pub mod keychain;
 #[cfg(target_os = "macos")]
 pub mod macos;
+#[cfg(target_os = "macos")]
+pub mod pdf;

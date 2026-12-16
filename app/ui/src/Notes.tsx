@@ -9,6 +9,7 @@ import { openSearchPanel, searchPanelOpen } from "@codemirror/search";
 import "@fontsource/jetbrains-mono/latin-400.css";
 import "@fontsource/jetbrains-mono/latin-400-italic.css";
 import { Glyph } from "./Glyph";
+import { Toast, useToast } from "./Toast";
 import { Popup } from "./Popup";
 import { extensions, languages, moveItem, remeasure } from "./noteEditor";
 import {
@@ -18,6 +19,7 @@ import {
   browseOptions,
   chars,
   detectLanguage,
+  exportNotePdf,
   forget,
   go,
   languageTag,
@@ -72,7 +74,7 @@ const store = (key: string, value: number) => {
 
 export function Notes() {
   const [note, setNote] = useState<Note | null>(null);
-  // `Text` y no string: título y contador sin copiar el documento.
+  // `Text` y no string: título y contador sin copiar la Nota.
   const [doc, setDoc] = useState<Text>(Text.empty);
   const [list, setList] = useState<NoteSummary[]>([]);
   const [trash, setTrash] = useState<NoteSummary[]>([]);
@@ -82,7 +84,7 @@ export function Notes() {
   const [effects, setEffects] = useState(() => stored("notes.effects", 1) === 1);
   // Palabras escritas desde que se abrió la nota; se cuentan al guardar, no en cada tecla.
   const [written, setWritten] = useState(0);
-  const [toast, setToast] = useState("");
+  const { toast, show: notify } = useToast();
   const [error, setError] = useState("");
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
@@ -91,10 +93,6 @@ export function Notes() {
   const saving = useRef(0);
   const failed = useRef(new Set<string>());
 
-  const flash = (msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast((t) => (t === msg ? "" : t)), 1600);
-  };
   const fail = (e: unknown) => setError(String(e));
   const refresh = () => invoke<NoteSummary[]>("notes_list").then(setList, fail);
 
@@ -157,7 +155,7 @@ export function Notes() {
       {
         onChange: (d) => latest.current.onChange(d),
         onLanguage: (from, to, code) => setMenu({ ...MENU, kind: "language", range: [from, to], code }),
-        onCopy: (code) => invoke("notes_copy", { text: code }).then(() => flash("Código copiado"), fail),
+        onCopy: (code) => invoke("notes_copy", { text: code }).then(() => notify(true, "Código copiado"), fail),
       },
       () => latest.current.effects,
     ),
@@ -177,8 +175,9 @@ export function Notes() {
   };
 
   const pin = async (id: string, pinned: boolean) => {
-    await invoke("notes_pin", { id, pinned }).catch(fail);
+    if (!(await invoke("notes_pin", { id, pinned }).then(() => true, fail))) return false;
     if (id === note?.id) setNote({ id, pinned });
+    return true;
   };
 
   const run = async (id: string) => {
@@ -192,8 +191,8 @@ export function Notes() {
       }
       case "pin":
         if (!note) return;
-        await pin(note.id, !note.pinned);
-        return flash(note.pinned ? "Nota desfijada" : "Nota fijada");
+        if (!(await pin(note.id, !note.pinned))) return;
+        return notify(true, note.pinned ? "Nota desfijada" : "Nota fijada");
       case "browse":
       case "trash":
       case "copy":
@@ -204,6 +203,16 @@ export function Notes() {
         if (!to) return;
         setHistory(to.history);
         return open(to.id, false);
+      }
+      case "pdf": {
+        if (!v) return;
+        const message = await exportNotePdf(v.state.doc, async (text, title) => {
+          const { noteHtml } = await import("./notePdf");
+          const html = noteHtml(text);
+          return html ? invoke<boolean>("notes_export_pdf", { title, html }) : null;
+        });
+        if (message) notify(message.ok, message.title, message.detail);
+        return;
       }
       case "find":
         return v && (v.focus(), openSearchPanel(v));
@@ -234,11 +243,11 @@ export function Notes() {
   /** Si era la abierta y no queda historial, Rust elige cuál abrir. */
   const remove = async (id: string) => {
     if (id === note?.id) await flush();
-    await invoke("notes_delete", { id }).catch(fail);
+    if (!(await invoke("notes_delete", { id }).then(() => true, fail))) return;
     const h = forget(history, id);
     setHistory(h);
     if (id !== note?.id) return refresh();
-    flash("Nota borrada · recupérala en Notas borradas");
+    notify(true, "Nota borrada · recupérala en Notas borradas");
     await open(h.stack[h.at] ?? null, false);
     refresh();
   };
@@ -250,16 +259,16 @@ export function Notes() {
     if (m.kind === "browse") return open(o.id);
     if (m.kind === "trash") {
       const r = await invoke<Opened>("notes_restore", { id: o.id }).catch(fail);
-      return r && (show(r), flash("Nota restaurada"));
+      return r && (show(r), notify(true, "Nota restaurada"));
     }
     if (m.kind === "copy" && v) {
       const text = v.state.doc.toString();
       const out = o.id === "plain" ? plainText(text) : text;
-      return invoke("notes_copy", { text: out }).then(() => flash(`Copiada como ${o.label.toLowerCase()}`), fail);
+      return invoke("notes_copy", { text: out }).then(() => notify(true, `Copiada como ${o.label.toLowerCase()}`), fail);
     }
     if (m.kind === "language" && m.range && v) {
       const tag = o.id === "auto" ? detectLanguage(m.code ?? "") : o.id;
-      if (tag === null) return flash("No se reconoció el lenguaje");
+      if (tag === null) return notify(false, "No se reconoció el lenguaje");
       v.dispatch({ changes: { from: m.range[0], to: m.range[1], insert: tag } });
       v.focus();
     }
@@ -267,9 +276,9 @@ export function Notes() {
 
   const deleteAll = async () => {
     await flush();
-    await invoke("notes_delete_all").catch(fail);
+    if (!(await invoke("notes_delete_all").then(() => true, fail))) return;
     setHistory(EMPTY_HISTORY);
-    flash("Notas borradas · recupéralas en Notas borradas");
+    notify(true, "Notas borradas · recupéralas en Notas borradas");
     open(null);
   };
 
@@ -381,12 +390,10 @@ export function Notes() {
         </div>
       </header>
       <div className="notes-editor" ref={host} />
-      <footer className="notes-foot">
-        {error ? (
-          <span className="error">{error}</span>
-        ) : toast ? (
-          <span className="toast">{toast}</span>
-        ) : (
+      {error && <div className="notes-error error" role="alert">{error}</div>}
+      <footer className="notes-foot actions">
+        <Toast toast={toast} />
+        {!toast && !error && (
           <>
             <span key={effects ? count : 0} className={effects ? "tick" : ""}>
               {chars(count)}

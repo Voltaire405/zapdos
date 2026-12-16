@@ -14,7 +14,7 @@ const TRASH_DAYS: u64 = 30;
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 const INDEX: &str = "notes.json";
 const TRASH: &str = ".trash";
-const UNTITLED: &str = "Sin título";
+pub const UNTITLED: &str = "Sin título";
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Index {

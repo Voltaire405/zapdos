@@ -146,6 +146,7 @@ mod app {
                 notes::notes_delete_all,
                 notes::notes_restore,
                 notes::notes_copy,
+                notes::notes_export_pdf,
                 notes::notes_settings,
                 clipboard::clipboard_list,
                 clipboard::clipboard_image,

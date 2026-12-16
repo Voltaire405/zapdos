@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { EMPTY_HISTORY, actionOptions, ago, browseOptions, detectLanguage, forget, go, languageTag, noteTitle, plainText, visit, words, zoom } from "./notesState.ts";
 
 test("el título es la primera línea con texto, sin almohadillas", () => {
+  assert.equal(noteTitle(["a".repeat(119) + "😀b"]), "a".repeat(119) + "😀");
   assert.equal(noteTitle("\n## Glosario\ntexto".split("\n")), "Glosario");
   assert.equal(noteTitle("  \n#\n".split("\n")), "Sin título");
 });

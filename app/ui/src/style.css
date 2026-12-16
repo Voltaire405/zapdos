@@ -1356,7 +1356,8 @@ main.chat {
   flex: 1;
   min-height: 0;
 }
-.notes-foot {
+footer.actions.notes-foot {
+  padding: 0 8px 4px;
   flex: none;
   display: flex;
   justify-content: center;
@@ -1365,8 +1366,28 @@ main.chat {
   font-size: 12px;
   color: var(--muted);
 }
-.notes-foot .toast {
-  color: var(--fg);
+.notes-error {
+  padding: 0 12px 4px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+footer.actions.notes-foot .toast.fail {
+  height: auto;
+  min-height: 28px;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+}
+footer.actions.notes-foot:has(.toast.fail) {
+  height: auto;
+}
+footer.actions.notes-foot .toast.fail .detail {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+footer.actions.notes-foot .toast .title {
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .notes-foot .streak {
   color: var(--accent);

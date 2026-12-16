@@ -10,9 +10,31 @@ import type { PopupItem } from "./Popup";
 export function noteTitle(lines: Iterable<string>): string {
   for (const line of lines) {
     const t = line.trim();
-    if (t) return t.replace(/^#+/, "").trim().slice(0, 120) || "Sin título";
+    if (!t) continue;
+    // Contar puntos de código como Rust, sin partir un emoji entre dos unidades UTF-16.
+    const title = t.replace(/^#+/, "").trim().match(/^.{1,120}/su);
+    if (title) return title[0];
+    break;
   }
   return "Sin título";
+}
+
+/** Zapdos Notes, HU-01 (2, 4–7). Captura la Nota antes de esperar al exportador. */
+export async function exportNotePdf(
+  doc: { toString(): string; iterLines(): Iterable<string> },
+  save: (text: string, title: string) => Promise<boolean | null>,
+): Promise<{ ok: boolean; title: string; detail?: string } | null> {
+  const text = doc.toString();
+  const empty = { ok: false, title: "La nota no tiene contenido para exportar" };
+  if (!text.trim()) return empty;
+  try {
+    const saved = await save(text, noteTitle(doc.iterLines()));
+    if (saved === null) return empty;
+    return saved ? { ok: true, title: "PDF guardado" } : null;
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : typeof error === "string" ? error : "No se pudo preparar la nota";
+    return { ok: false, title: "No se pudo exportar el PDF", detail };
+  }
 }
 
 /** `pinned` lo usan los botones de explorar. */
@@ -31,6 +53,7 @@ export function actionOptions(c: { pinned: boolean; back: boolean; forward: bool
     ...(c.forward ? [o("forward", "Adelante", "forward", 0, ["⌘", "]"])] : []),
     o("find", "Buscar en la nota", "search", 1, ["⌘", "F"]),
     o("copy", "Copiar nota como…", "copy", 1, ["⇧", "⌘", "C"]),
+    o("pdf", "Exportar a PDF…", "export", 1),
     o("up", "Subir ítem de lista", "up", 1, ["⌃", "⌘", "↑"]),
     o("down", "Bajar ítem de lista", "down", 1, ["⌃", "⌘", "↓"]),
     o("zoom_reset", "Tamaño real", "zoom", 2, ["⌘", "0"]),

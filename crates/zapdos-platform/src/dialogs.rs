@@ -33,13 +33,21 @@ pub fn choose_json(message: &str) -> Option<PathBuf> {
 }
 
 pub fn save_json(name: &str) -> Option<PathBuf> {
+    save_file(name, "json")
+}
+
+pub fn save_pdf(name: &str) -> Option<PathBuf> {
+    save_file(name, "pdf")
+}
+
+fn save_file(name: &str, extension: &str) -> Option<PathBuf> {
     let mtm = MainThreadMarker::new()?;
     activate(mtm);
     let panel = NSSavePanel::savePanel(mtm);
     panel.setNameFieldStringValue(&NSString::from_str(name));
     #[allow(deprecated)] // `allowedContentTypes` pide UniformTypeIdentifiers.
     panel.setAllowedFileTypes(Some(&NSArray::from_retained_slice(&[NSString::from_str(
-        "json",
+        extension,
     )])));
     if panel.runModal() != NSModalResponseOK {
         return None;

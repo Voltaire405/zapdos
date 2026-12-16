@@ -1,5 +1,7 @@
 use super::{config_path, present};
 use serde::Serialize;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -112,6 +114,78 @@ pub async fn notes_restore(app: AppHandle, id: String) -> Result<Opened, String>
     with_store(&app, |s| {
         Ok(Opened::new(s, id.clone(), s.restore(&id, now())?))
     })
+}
+
+/// Zapdos Notes, HU-01 (1, 6). Solo el panel nativo decide dónde escribir.
+#[tauri::command]
+pub async fn notes_export_pdf(app: AppHandle, title: String, html: String) -> Result<bool, String> {
+    use zapdos_platform::{dialogs, pdf};
+    static EXPORT: Mutex<()> = Mutex::new(());
+    let _guard = EXPORT
+        .try_lock()
+        .map_err(|_| "Ya hay una exportación en curso")?;
+    let name = pdf_name(&title);
+    let path = super::on_main(&app, move || dialogs::save_pdf(&name))
+        .ok_or("No se pudo abrir el diálogo de guardado")?;
+    write_pdf(path, |temp| {
+        super::on_main(&app, move || pdf::print_note(&html, &temp))
+            .ok_or("No se pudo iniciar la impresión")?
+    })
+}
+
+fn pdf_name(title: &str) -> String {
+    let mut name = title.replace(['/', ':', '\0'], "-");
+    name.truncate(name.floor_char_boundary(240));
+    let stem = name.trim_start_matches('.').trim_end_matches(".pdf");
+    format!(
+        "{}.pdf",
+        if stem.is_empty() {
+            zapdos_core::notes::UNTITLED
+        } else {
+            stem
+        }
+    )
+}
+
+fn write_pdf(
+    path: Option<PathBuf>,
+    print: impl FnOnce(PathBuf) -> Result<(), &'static str>,
+) -> Result<bool, String> {
+    let Some(path) = path else { return Ok(false) };
+    if !path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+    {
+        return Err("Se esperaba un archivo PDF".into());
+    }
+    // El archivo se imprime en una carpeta privada del mismo volumen. Solo se sustituye
+    // el anterior al terminar, conservando sus permisos de lectura y escritura.
+    let dir = tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir_in(path.parent().ok_or("Ubicación inválida")?)
+        .map_err(|_| "No se pudo crear la carpeta temporal en el destino")?;
+    let temp = dir.path().join("nota.pdf");
+    print(temp.clone())?;
+    replace_pdf(&temp, &path).map_err(|e| format!("No se pudo guardar el PDF: {e}"))?;
+    Ok(true)
+}
+
+fn replace_pdf(temp: &Path, path: &Path) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind, Read};
+    let mut header = [0; 5];
+    std::fs::File::open(temp)?.read_exact(&mut header)?;
+    if &header != b"%PDF-" {
+        return Err(Error::new(ErrorKind::InvalidData, "PDF inválido"));
+    }
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() => {
+            let mode = meta.permissions().mode() & 0o666;
+            std::fs::set_permissions(temp, std::fs::Permissions::from_mode(mode))?;
+        }
+        Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    std::fs::rename(temp, path)
 }
 
 /// Sin marca transitoria: es una copia del usuario y el historial la guarda.
@@ -241,5 +315,35 @@ fn unpark(app: &AppHandle) {
         // SAFETY: hilo principal y ventana viva.
         unsafe { order_front(ns) };
         eprintln!("zapdos: notas de vuelta");
+    }
+}
+
+#[cfg(test)]
+mod pdf_tests {
+    use super::*;
+
+    #[test]
+    fn suggested_name() {
+        assert_eq!(pdf_name("Plan: 1/2.pdf"), "Plan- 1-2.pdf");
+        assert_eq!(pdf_name("..."), "Sin título.pdf");
+        assert!(pdf_name(&"🌎".repeat(120)).len() <= 255);
+    }
+
+    #[test]
+    fn save_or_cancel() {
+        // Zapdos Notes, HU-01 (6, 7).
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Nota.pdf");
+        let print = |p| std::fs::write(p, b"%PDF-1.3").map_err(|_| "Error de prueba");
+        std::fs::write(&path, b"anterior").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+        assert!(!write_pdf(None, |_| panic!("No debe imprimir")).unwrap());
+        assert!(write_pdf(Some(path.clone()), |_| Err("Fallo de impresión")).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"anterior");
+        assert!(write_pdf(Some(path.clone()), print).unwrap());
+        assert_eq!(std::fs::read(&path).unwrap(), b"%PDF-1.3");
+        assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o640);
+        assert!(write_pdf(Some(dir.path().join("Nota.md")), print).is_err());
+        assert!(write_pdf(Some(dir.path().join("falta/Nota.pdf")), print).is_err());
     }
 }
