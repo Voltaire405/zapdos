@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { argumentMarker, insert, missing, withModel, type Draft, type ModelInfo } from "./draft.ts";
+import { argumentMarker, effortsOf, insert, missing, type Draft, type ModelInfo } from "./draft.ts";
 
 const draft: Draft = { title: "T", prompt: "x", model: null, effort: null, output: "paste", hotkey: null };
 
@@ -20,16 +20,11 @@ test("no se puede guardar sin nombre o sin prompt", () => {
   assert.deepEqual(missing({ ...draft, title: " ", prompt: "\n" }), ["title", "prompt"]);
 });
 
-test("cambiar a un modelo que no admite el esfuerzo vuelve a Predeterminado", () => {
+test("los esfuerzos son los del modelo elegido o, sin él, los del predeterminado", () => {
   const models: ModelInfo[] = [
     { id: "a", name: "A", efforts: ["low", "medium", "high"] },
-    { id: "b", name: "B", efforts: ["low"] },
+    { id: "b", name: "B", efforts: [] },
   ];
-  assert.deepEqual(withModel({ ...draft, effort: "low" }, "b", models, "a"), { ...draft, model: "b", effort: "low" });
-  assert.deepEqual(withModel({ ...draft, effort: "high" }, "b", models, "a"), { ...draft, model: "b", effort: null });
-  // Predeterminado (`null`) usa los esfuerzos del modelo predeterminado.
-  assert.deepEqual(withModel({ ...draft, model: "b", effort: "high" }, null, models, "a"), {
-    ...draft,
-    effort: "high",
-  });
+  assert.deepEqual(effortsOf(null, models, "a"), ["low", "medium", "high"]);
+  assert.deepEqual(effortsOf("b", models, "a"), []);
 });

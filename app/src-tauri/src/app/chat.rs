@@ -7,9 +7,9 @@ use serde::Serialize;
 use std::sync::Mutex;
 use std::time::Instant;
 use tauri::{AppHandle, Emitter, Manager};
-use zapdos_core::config::{Command, Output};
+use zapdos_core::config::{Command, Config, Output};
 use zapdos_core::llm::{Message, NO_KEY, Role};
-use zapdos_core::models::{self, Model};
+use zapdos_core::models::{self, DEFAULT_EFFORT, Model};
 
 const NEW_CHAT: &str = "Nuevo chat";
 
@@ -20,9 +20,8 @@ pub struct Store(Mutex<Chat>);
 struct Chat {
     /// Vacío: un chat nuevo.
     title: String,
-    /// Id del modelo; vacío: el predeterminado.
-    model: String,
-    effort: Option<String>,
+    /// Id del modelo y esfuerzo elegidos. `None`: sin tocar, sigue los predeterminados.
+    choice: Option<(String, String)>,
     copy: bool,
     /// La app donde pega Enter («Pegar en Notas»); `None`: sin nombre.
     target: Option<String>,
@@ -54,7 +53,7 @@ struct Msg {
 #[derive(Clone, Serialize)]
 pub struct State {
     title: String,
-    /// El modelo vigente y su esfuerzo (`None`: el que trae el modelo).
+    /// El modelo vigente y su esfuerzo (`None`: no admite ninguno).
     model: String,
     model_id: String,
     effort: Option<String>,
@@ -82,17 +81,32 @@ struct ModelOpt {
 
 pub struct Resume {
     pub model: &'static Model,
-    pub effort: Option<String>,
+    pub effort: String,
     pub output: Output,
     pub history: Vec<Message>,
     pub input: Option<String>,
 }
 
 impl Chat {
-    fn model(&self, app: &AppHandle) -> &'static Model {
-        models::find(&self.model)
-            .or_else(|| current_config(app).map(|c| c.registry_default()))
+    fn model(&self, config: Option<&Config>) -> &'static Model {
+        (self.choice.as_ref())
+            .and_then(|(model, _)| models::find(model))
+            .or_else(|| config.map(|c| c.registry_default()))
             .unwrap_or_else(|| models::current().default_model())
+    }
+
+    /// El elegido o el predeterminado; se muestra y se envía el más cercano que admite el modelo.
+    fn effort<'a>(&'a self, config: Option<&'a Config>) -> &'a str {
+        match &self.choice {
+            Some((_, effort)) => effort,
+            None => config.map_or(DEFAULT_EFFORT, |c| c.default_effort()),
+        }
+    }
+
+    /// Lo que muestra pasa a ser lo elegido: los predeterminados ya no lo cambian.
+    fn pin(&mut self, config: Option<&Config>) -> (String, String) {
+        let choice = (self.model(config).id.into(), self.effort(config).into());
+        self.choice.insert(choice).clone()
     }
 
     fn expire(&mut self, ttl: std::time::Duration) {
@@ -101,7 +115,7 @@ impl Chat {
         }
     }
 
-    fn state(&self, app: &AppHandle) -> State {
+    fn state(&self, config: Option<&Config>) -> State {
         let messages = (self.messages.iter().enumerate())
             .map(|(i, m)| Msg {
                 role: m.role.as_str(),
@@ -112,7 +126,7 @@ impl Chat {
                     .filter(|_| i == 0 && m.role == Role::User),
             })
             .collect();
-        let model = self.model(app);
+        let model = self.model(config);
         State {
             title: match self.title.is_empty() {
                 true => NEW_CHAT.into(),
@@ -120,7 +134,7 @@ impl Chat {
             },
             model: model.name.into(),
             model_id: model.id.into(),
-            effort: model.effort(self.effort.as_deref()).map(String::from),
+            effort: model.effort(self.effort(config)).map(String::from),
             models: (models::current().choices(Some(model)).into_iter())
                 .map(|m| ModelOpt {
                     id: m.id,
@@ -148,7 +162,8 @@ fn with<T>(app: &AppHandle, f: impl FnOnce(&mut Chat) -> T) -> T {
 }
 
 pub fn emit(app: &AppHandle) {
-    let state = with(app, |c| c.state(app));
+    let config = current_config(app);
+    let state = with(app, |c| c.state(config.as_deref()));
     let _ = app.emit_to("main", "chat://state", state);
 }
 
@@ -156,8 +171,10 @@ pub fn start(app: &AppHandle, command: &Command) {
     with(app, |c| {
         *c = Chat {
             title: command.title.clone(),
-            model: command.registry_model().id.into(),
-            effort: command.effort().map(String::from),
+            choice: Some((
+                command.registry_model().id.into(),
+                command.chosen_effort().into(),
+            )),
             copy: command.output == Output::Copy,
             label: Some(command.title.clone()),
             last: Some(Instant::now()),
@@ -185,8 +202,7 @@ pub fn set_messages(app: &AppHandle, messages: &[Message]) {
         // «Nuevo chat» conserva el modelo y el esfuerzo elegidos.
         if messages.is_empty() {
             *c = Chat {
-                model: c.model.clone(),
-                effort: c.effort.clone(),
+                choice: c.choice.clone(),
                 target: c.target.clone(),
                 ..Chat::default()
             };
@@ -223,26 +239,31 @@ pub fn error(app: &AppHandle, message: &str) {
     emit(app);
 }
 
-/// `effort`: `None` deja el del modelo.
-pub fn configure(app: &AppHandle, model: &str, effort: Option<&str>) -> Result<(), String> {
+/// `effort`: `None` conserva el del chat (el modelo anterior no mostraba ninguno).
+pub fn configure(app: &AppHandle, model: &str, effort: Option<String>) -> Result<(), String> {
     let found = models::find(model).ok_or_else(|| format!("modelo desconocido: {model}"))?;
-    if effort.is_some_and(|e| !found.efforts.contains(&e)) {
-        return Err(format!("{} no admite ese esfuerzo", found.name));
-    }
+    let config = current_config(app);
     with(app, |c| {
-        c.model = found.id.into();
-        c.effort = effort.map(String::from);
+        let effort = effort.unwrap_or_else(|| c.effort(config.as_deref()).into());
+        c.choice = Some((found.id.into(), effort));
     });
     emit(app);
     Ok(())
 }
 
+/// El modelo y el esfuerzo que muestra la vista, para la Invocación que la atiende.
+pub fn pin(app: &AppHandle) -> (String, String) {
+    let config = current_config(app);
+    with(app, |c| c.pin(config.as_deref()))
+}
+
 #[tauri::command]
 pub fn chat_state(app: AppHandle) -> State {
     let ttl = settings::get(&app).chat_ttl();
+    let config = current_config(&app);
     with(&app, |c| {
         c.expire(ttl);
-        c.state(&app)
+        c.state(config.as_deref())
     })
 }
 
@@ -254,6 +275,7 @@ pub fn active(app: &AppHandle) -> bool {
 
 pub fn resume(app: &AppHandle) -> Resume {
     let ttl = settings::get(app).chat_ttl();
+    let config = current_config(app);
     with(app, |c| {
         c.expire(ttl);
         let mut history = c.messages.clone();
@@ -261,11 +283,37 @@ pub fn resume(app: &AppHandle) -> Resume {
             history.pop();
         }
         Resume {
-            model: c.model(app),
-            effort: c.effort.clone(),
+            model: c.model(config.as_deref()),
+            effort: c.effort(config.as_deref()).into(),
             output: if c.copy { Output::Copy } else { Output::Paste },
             history,
             input: c.input.clone(),
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shown(c: &Chat, config: &Config) -> (String, Option<String>) {
+        let s = c.state(Some(config));
+        (s.model_id, s.effort)
+    }
+
+    #[test]
+    fn un_chat_sin_tocar_sigue_los_predeterminados_hasta_su_primer_mensaje() {
+        let parse = |src| Config::parse(src).unwrap();
+        let low = parse("default_effort = \"low\"");
+        let high = parse("default_model = \"claude-opus-5-6\"\ndefault_effort = \"high\"");
+        let is = |model: &str, effort: &str| (model.to_string(), Some(effort.to_string()));
+        let mut chat = Chat::default();
+        assert_eq!(shown(&chat, &parse("")), is("claude-haiku-5-5", "medium"));
+        assert_eq!(shown(&chat, &low), is("claude-haiku-5-5", "low"));
+        assert_eq!(shown(&chat, &high), is("claude-opus-5-6", "high"));
+        // Lo que recibe la Invocación es lo que muestra, y ya no cambia con Ajustes.
+        let sent = chat.pin(Some(&high));
+        assert_eq!(sent, ("claude-opus-5-6".into(), "high".into()));
+        assert_eq!(shown(&chat, &low), is("claude-opus-5-6", "high"));
+    }
 }

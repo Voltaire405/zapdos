@@ -6,7 +6,7 @@ export type Draft = {
   prompt: string;
   /** `null`: el modelo predeterminado. */
   model: string | null;
-  /** `null`: Predeterminado, no se envía. */
+  /** `null`: el modelo no admite ninguno. */
   effort: string | null;
   output: "paste" | "copy";
   hotkey: string | null;
@@ -40,9 +40,4 @@ export function missing(d: Draft): ("title" | "prompt")[] {
 
 export function effortsOf(model: string | null, models: ModelInfo[], defaultModel: string): string[] {
   return models.find((m) => m.id === (model ?? defaultModel))?.efforts ?? [];
-}
-
-export function withModel(d: Draft, model: string | null, models: ModelInfo[], defaultModel: string): Draft {
-  const keep = d.effort !== null && effortsOf(model, models, defaultModel).includes(d.effort);
-  return { ...d, model, effort: keep ? d.effort : null };
 }

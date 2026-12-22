@@ -10,7 +10,7 @@ export type ChatState = {
   /** Nombre visible del modelo vigente. */
   model: string;
   model_id: string;
-  /** `null`: el que trae el modelo. */
+  /** `null`: el modelo no admite ninguno. */
   effort: string | null;
   models: ModelOpt[];
   messages: Msg[];
@@ -79,34 +79,29 @@ export function actionOptions(c: ChatState, review: boolean): Option[] {
   ];
 }
 
-/** El esfuerzo `""` es el predeterminado del modelo. */
 export function options(kind: PopupKind, c: ChatState, query: string, review = false): Option[] {
   const all: Option[] =
     kind === "actions"
       ? actionOptions(c, review)
       : kind === "model"
         ? c.models.map((m) => ({ id: m.id, label: m.name, hint: providerName(m.provider), current: m.id === c.model_id, icon: "cube" }))
-        : [
-            { id: "", label: "Predeterminado", hint: "", current: c.effort === null, icon: "cube" },
-            ...(c.models.find((m) => m.id === c.model_id)?.efforts ?? []).map((e) => ({
-              id: e,
-              label: EFFORT_LABEL[e] ?? e,
-              hint: "",
-              current: c.effort === e,
-              icon: "cube",
-            })),
-          ];
+        : (c.models.find((m) => m.id === c.model_id)?.efforts ?? []).map((e) => ({
+            id: e,
+            label: EFFORT_LABEL[e] ?? e,
+            hint: "",
+            current: c.effort === e,
+            icon: "cube",
+          }));
   const q = query.trim().toLowerCase();
   return all.filter((o) => o.label.toLowerCase().includes(q) || o.hint.toLowerCase().includes(q));
 }
 
-/** Los argumentos de `chat_configure` al elegir `id` en un selector. */
+/** Los argumentos de `chat_configure` al elegir `id` en un selector. Con otro modelo, Rust pasa el
+ * esfuerzo al nivel más cercano que admita. */
 export function configure(kind: "model" | "effort", c: ChatState, id: string): { model: string; effort: string | null } {
-  if (kind === "effort") return { model: c.model_id, effort: id || null };
-  const efforts = c.models.find((m) => m.id === id)?.efforts ?? [];
-  return { model: id, effort: c.effort && efforts.includes(c.effort) ? c.effort : null };
+  return kind === "effort" ? { model: c.model_id, effort: id } : { model: id, effort: c.effort };
 }
 
 export function effortLabel(c: ChatState): string | null {
-  return supportsEffort(c) ? (c.effort ? (EFFORT_LABEL[c.effort] ?? c.effort) : "Predeterminado") : null;
+  return c.effort && (EFFORT_LABEL[c.effort] ?? c.effort);
 }

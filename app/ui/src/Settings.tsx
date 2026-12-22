@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Dropdown } from "./Dropdown";
+import { EFFORTS } from "./draft";
 import { Glyph } from "./Glyph";
 import { Pref } from "./Pref";
 import { Shortcuts } from "./Shortcuts";
@@ -18,6 +19,9 @@ type View = {
   has_key: boolean;
   models: Model[];
   default_model: string;
+  /** Los que admite el Modelo predeterminado; sin ninguno, `default_effort` es `null`. */
+  efforts: string[];
+  default_effort: string | null;
   config_path: string;
   settings: Preferences;
   trusted: boolean;
@@ -90,8 +94,8 @@ function Ai({ view, reload }: { view: View; reload: () => void }) {
     )
   );
   const remove = () => invoke("delete_key").then(() => (setMsg("Key borrada"), reload()), (e) => setMsg(String(e)));
-  const setModel = (model: string) =>
-    invoke("save_default_model", { model }).then(() => (setMsg(""), reload()), (e) => setMsg(String(e)));
+  const setDefault = (command: string, args: Record<string, string>) =>
+    invoke(command, args).then(() => (setMsg(""), reload()), (e) => setMsg(String(e)));
   return (
     <>
       <Pref label="Key de Anthropic" note={msg || `Se guarda en el llavero del sistema (service «zapdos», account «${view.account}»).`}>
@@ -119,16 +123,28 @@ function Ai({ view, reload }: { view: View; reload: () => void }) {
           Guardar
         </button>
       </Pref>
-      <Pref label="Modelo predeterminado" note="Lo usan el chat y los comandos que no eligen uno.">
+      <Pref label="Modelo predeterminado" note="Con él y su esfuerzo empiezan los chats y los comandos nuevos, y los usan los comandos que no tienen los suyos.">
         <div className="grow">
           <Dropdown
             label="Modelo predeterminado"
             options={view.models.map((m) => ({ value: m.id, label: m.name, icon: "cube" }))}
             value={view.default_model}
-            onChange={setModel}
+            onChange={(model) => setDefault("save_default_model", { model })}
           />
         </div>
       </Pref>
+      {view.efforts.length > 0 && (
+        <Pref label="Esfuerzo de razonamiento">
+          <div className="grow">
+            <Dropdown
+              label="Esfuerzo de razonamiento predeterminado"
+              options={view.efforts.map((e) => ({ value: e as string | null, label: EFFORTS[e] ?? e, icon: "cube" }))}
+              value={view.default_effort}
+              onChange={(effort) => effort && setDefault("save_default_effort", { effort })}
+            />
+          </div>
+        </Pref>
+      )}
     </>
   );
 }

@@ -125,6 +125,7 @@ mod app {
                 settings::save_key,
                 settings::delete_key,
                 settings::save_default_model,
+                settings::save_default_effort,
                 settings::save_settings,
                 updates::update_state,
                 updates::update_action,
@@ -370,6 +371,7 @@ mod app {
     pub fn applied(app: &AppHandle, config: &Arc<Config>) {
         status_icon::loaded(app, config);
         rearm_shortcuts(app);
+        chat::emit(app); // un chat sin tocar muestra los predeterminados
         eprintln!("zapdos: configuración cargada");
         let _ = app.emit(CONFIG_RELOADED, ());
     }
@@ -775,7 +777,7 @@ mod app {
         );
         let session = Session {
             model: model.id,
-            effort: resume.effort.as_deref(),
+            effort: &resume.effort,
             strip_code_fence: false,
             output: resume.output,
             registry: zapdos_core::models::current,
@@ -948,7 +950,14 @@ mod app {
     }
 
     #[tauri::command]
-    fn chat_send(in_flight: tauri::State<InFlight>, text: String) -> Result<(), String> {
+    fn chat_send(
+        app: AppHandle,
+        in_flight: tauri::State<InFlight>,
+        text: String,
+    ) -> Result<(), String> {
+        // Los predeterminados pudieron cambiar con el chat ya abierto y sin mensajes.
+        let (model, effort) = chat::pin(&app);
+        in_flight.send(Action::Configure { model, effort });
         match in_flight.send(Action::Send(text)) {
             true => Ok(()),
             false => Err("Ya no hay un chat activo: Esc y Tab para retomarlo".into()),
@@ -962,7 +971,8 @@ mod app {
         model: String,
         effort: Option<String>,
     ) -> Result<(), String> {
-        chat::configure(&app, &model, effort.as_deref())?;
+        chat::configure(&app, &model, effort)?;
+        let (model, effort) = chat::pin(&app);
         in_flight.send(Action::Configure { model, effort });
         Ok(())
     }

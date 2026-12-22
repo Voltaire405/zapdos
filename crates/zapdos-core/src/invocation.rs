@@ -96,10 +96,10 @@ pub enum Action {
     Retarget(Destination),
     Send(String),
     NewChat,
-    /// Ya validados contra el registro.
+    /// `model`, ya validado contra el registro.
     Configure {
         model: String,
-        effort: Option<String>,
+        effort: String,
     },
 }
 
@@ -486,7 +486,7 @@ impl<'a> Launch<'a> {
         };
         let session = Session {
             model: command.registry_model().id,
-            effort: command.effort(),
+            effort: command.chosen_effort(),
             strip_code_fence: command.strip_code_fence,
             output: command.output,
             registry: models::current,
@@ -539,7 +539,8 @@ impl<'a> Launch<'a> {
 
 pub struct Session<'a> {
     pub model: &'a str,
-    pub effort: Option<&'a str>,
+    /// El elegido; cada turno usa el más cercano que admite el modelo (`Model::effort`).
+    pub effort: &'a str,
     pub strip_code_fence: bool,
     pub output: Output,
     /// Se consulta en cada turno: el Registro de modelos cambia con el chat abierto.
@@ -551,7 +552,7 @@ struct Conversation<'a, 'p> {
     session: &'a Session<'a>,
     /// El modelo y el esfuerzo vigentes: los de `session` hasta que el usuario los cambia.
     model: String,
-    effort: Option<String>,
+    effort: String,
     report: Report,
     destination: Destination,
     restore_delay: Duration,
@@ -577,7 +578,7 @@ impl<'a, 'p> Conversation<'a, 'p> {
             p,
             session,
             model: session.model.into(),
-            effort: session.effort.map(String::from),
+            effort: session.effort.into(),
             report,
             destination,
             restore_delay,
@@ -604,13 +605,13 @@ impl<'a, 'p> Conversation<'a, 'p> {
         let mut shown = self.history.clone();
         shown.push(Message::user(prompt));
         ui.messages(&shown);
-        let (mut model, mut effort) = (self.model.as_str(), self.effort.as_deref());
+        let (mut model, mut effort) = (self.model.as_str(), Some(self.effort.as_str()));
         if let Some(m) = (self.session.registry)().find(model) {
             if !m.available {
                 ui.show();
                 return Err(Outcome::LlmFailed(m.unavailable_message()));
             }
-            (model, effort) = (m.id, m.effort(effort));
+            (model, effort) = (m.id, m.effort(&self.effort));
         }
         let request = ChatRequest {
             model,
@@ -1267,7 +1268,8 @@ pub(crate) mod tests {
 
     #[test]
     fn de_extremo_a_extremo_contra_un_servidor_anthropic_falso_con_el_esfuerzo_del_comando() {
-        for (extra, effort) in [("effort = \"low\"", Some("low")), ("", None)] {
+        // Sin esfuerzo propio se envía el predeterminado.
+        for (extra, effort) in [("effort = \"low\"", "low"), ("", "medium")] {
             let (base_url, server) = crate::llm::fake_server::serve_once(
                 "200 OK",
                 include_str!("../fixtures/anthropic.sse"),
@@ -1285,8 +1287,31 @@ pub(crate) mod tests {
                 serde_json::from_str(&server.join().unwrap().body).unwrap();
             assert_eq!(body["model"], "claude-opus-5-6");
             assert_eq!(body["messages"][0]["content"], "Corrige: hola nandu");
-            assert_eq!(body["output_config"]["effort"].as_str(), effort);
+            assert_eq!(body["output_config"]["effort"], effort);
             assert!(body.get("temperature").is_none(), "{body}");
+        }
+    }
+
+    #[test]
+    fn el_primer_mensaje_de_un_chat_envia_el_modelo_y_el_esfuerzo_predeterminados() {
+        for (src, effort) in [("", "medium"), ("default_effort = \"high\"", "high")] {
+            let config = crate::config::Config::parse(src).unwrap();
+            let (base_url, server) = crate::llm::fake_server::serve_once(
+                "200 OK",
+                include_str!("../fixtures/anthropic.sse"),
+            );
+            let llm = crate::llm::connect(&base_url, Some("k".into()), Default::default()).unwrap();
+            let mut ui = ChatUi {
+                actions: vec![Action::Send("hola".into())],
+                ..ChatUi::default()
+            };
+            let defaults = (config.registry_default().id, config.default_effort());
+            let f = Fakes::with_selection(None);
+            chat_session(&f, &*llm, vec![], &mut ui, defaults, models::current);
+            let body: serde_json::Value =
+                serde_json::from_str(&server.join().unwrap().body).unwrap();
+            assert_eq!(body["model"], "claude-haiku-5-5");
+            assert_eq!(body["output_config"]["effort"], effort);
         }
     }
 
@@ -2042,7 +2067,7 @@ pub(crate) mod tests {
     }
 
     fn chat_on(f: &Fakes, llm: &dyn LlmProvider, history: Vec<Message>, ui: &mut ChatUi) -> Report {
-        let haiku = ("claude-haiku-5-5", None);
+        let haiku = ("claude-haiku-5-5", "medium");
         chat_session(f, llm, history, ui, haiku, models::current)
     }
 
@@ -2051,7 +2076,7 @@ pub(crate) mod tests {
         llm: &dyn LlmProvider,
         history: Vec<Message>,
         ui: &mut ChatUi,
-        (model, effort): (&str, Option<&str>),
+        (model, effort): (&str, &str),
         registry: fn() -> &'static Registry,
     ) -> Report {
         let p = ports(f);
@@ -2249,9 +2274,9 @@ pub(crate) mod tests {
     fn cambiar_el_modelo_y_el_esfuerzo_vale_para_los_siguientes_turnos() {
         let f = Fakes::with_selection(None);
         let llm = FakeLlm::replying(Ok("Hola"));
-        let configure = |m: &str, e: Option<&str>| Action::Configure {
+        let configure = |m: &str, e: &str| Action::Configure {
             model: m.into(),
-            effort: e.map(String::from),
+            effort: e.into(),
         };
         chat_with(
             &f,
@@ -2259,9 +2284,9 @@ pub(crate) mod tests {
             vec![],
             vec![
                 Action::Send("uno".into()),
-                configure("claude-opus-5-5", Some("high")),
+                configure("claude-opus-5-5", "high"),
                 Action::Send("dos".into()),
-                configure("claude-opus-5-5", None),
+                configure("claude-opus-5-5", "low"),
                 Action::Send("tres".into()),
             ],
         );
@@ -2273,9 +2298,9 @@ pub(crate) mod tests {
         assert_eq!(
             sent,
             [
-                ("claude-haiku-5-5", None),
+                ("claude-haiku-5-5", Some("medium")),
                 ("claude-opus-5-6", Some("high")),
-                ("claude-opus-5-6", None)
+                ("claude-opus-5-6", Some("low"))
             ]
         );
     }
@@ -2306,7 +2331,7 @@ pub(crate) mod tests {
                 Action::Send("tres".into()),
                 Action::Configure {
                     model: "haiku-1".into(),
-                    effort: None,
+                    effort: "low".into(),
                 },
                 Action::Retry,
             ],
@@ -2317,7 +2342,7 @@ pub(crate) mod tests {
             &llm,
             vec![],
             &mut ui,
-            ("opus-1", Some("high")),
+            ("opus-1", "high"),
             changing_registry,
         );
         assert_eq!(
@@ -2325,7 +2350,7 @@ pub(crate) mod tests {
             [
                 ("opus-1".to_string(), Some("high".to_string())),
                 ("opus-2".to_string(), None),
-                ("haiku-1".to_string(), None),
+                ("haiku-1".to_string(), Some("low".to_string())),
             ]
         );
         assert_eq!(

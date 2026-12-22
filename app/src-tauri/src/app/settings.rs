@@ -8,10 +8,10 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow, WindowEvent};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_opener::OpenerExt;
-use zapdos_core::config::{set_default_model, set_status_icon_visible};
+use zapdos_core::config::{set_default_effort, set_default_model, set_status_icon_visible};
 use zapdos_core::debug_env;
 use zapdos_core::llm::{KeyCheck, anthropic, check_key};
-use zapdos_core::models;
+use zapdos_core::models::{self, DEFAULT_EFFORT};
 use zapdos_core::ports::Permissions;
 use zapdos_core::settings::Settings;
 use zapdos_platform::keychain::{account, has_key};
@@ -52,6 +52,9 @@ pub struct View {
     has_key: bool,
     models: Vec<ModelRow>,
     default_model: &'static str,
+    /// Los que admite el Modelo predeterminado y el que usa; vacío y `None` si ninguno.
+    efforts: &'static [&'static str],
+    default_effort: Option<&'static str>,
     config_path: String,
     settings: Settings,
     trusted: bool,
@@ -85,6 +88,7 @@ pub fn settings_state(app: AppHandle) -> View {
         || models::current().default_model(),
         |c| c.registry_default(),
     );
+    let default_effort = (config.as_ref()).map_or(DEFAULT_EFFORT, |c| c.default_effort());
     let view = View {
         account: account(PROVIDER),
         has_key: has_key(PROVIDER),
@@ -95,6 +99,8 @@ pub fn settings_state(app: AppHandle) -> View {
             })
             .collect(),
         default_model: default_model.id,
+        efforts: default_model.efforts,
+        default_effort: default_model.effort(default_effort),
         config_path: config_path(&app).map_or_else(String::new, |p| p.display().to_string()),
         settings: get(&app),
         trusted: trusted(),
@@ -172,6 +178,15 @@ pub async fn save_default_model(app: AppHandle, model: String) -> Result<(), Str
     edit_config(&app, |src| set_default_model(src, &model))
         .map_err(|e| format!("No se pudo guardar commands.toml: {e}"))?;
     eprintln!("zapdos: modelo predeterminado {model}");
+    Ok(())
+}
+
+/// `async`: rearmar los atajos necesita el hilo principal libre.
+#[tauri::command]
+pub async fn save_default_effort(app: AppHandle, effort: String) -> Result<(), String> {
+    edit_config(&app, |src| set_default_effort(src, &effort))
+        .map_err(|e| format!("No se pudo guardar commands.toml: {e}"))?;
+    eprintln!("zapdos: esfuerzo predeterminado {effort}");
     Ok(())
 }
 
@@ -325,8 +340,9 @@ fn permission_changed(app: &AppHandle, last: Option<bool>) -> bool {
 
 /// Solo en depuración (`zapdos --settings=<orden>`, reenviado por single-instance): el e2e
 /// conduce Ajustes sin teclado. Órdenes: `open[:sección]`, `save_key:<key>`, `delete_key`,
-/// `default_model:<id>`, `timings:<ms>:<connect_s>:<idle_s>`, `open_accessibility`, `close`
-/// (como Esc o ⌘W), `visible:<0|1>` y `autostart:<0|1>` (los interruptores de General).
+/// `default_model:<id>`, `default_effort:<nivel>`, `timings:<ms>:<connect_s>:<idle_s>`,
+/// `open_accessibility`, `close` (como Esc o ⌘W), `visible:<0|1>` y `autostart:<0|1>` (los
+/// interruptores de General).
 pub fn debug(app: &AppHandle, order: &str) {
     let mut parts = order.splitn(3, ':');
     let (cmd, a, b) = (parts.next(), parts.next(), parts.next());
@@ -347,6 +363,14 @@ pub fn debug(app: &AppHandle, order: &str) {
             tauri::async_runtime::spawn(async move {
                 if let Err(e) = save_default_model(app, model).await {
                     eprintln!("zapdos: modelo predeterminado: {e}");
+                }
+            });
+        }
+        (Some("default_effort"), Some(effort), _) => {
+            let effort = effort.to_string();
+            tauri::async_runtime::spawn(async move {
+                if let Err(e) = save_default_effort(app, effort).await {
+                    eprintln!("zapdos: esfuerzo predeterminado: {e}");
                 }
             });
         }

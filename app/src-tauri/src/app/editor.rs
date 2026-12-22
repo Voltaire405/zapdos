@@ -64,8 +64,8 @@ impl From<&'static models::Model> for ModelInfo {
 }
 
 /// El comando `id` para editarlo, una copia de `from` sin atajo (Duplicar, sin guardar aún)
-/// o uno vacío (los dos `None`: «Crear comando»). `open`: el formulario ya abierto, para
-/// ponerlo al día con otro Registro de modelos.
+/// o uno con los predeterminados (los dos `None`: «Crear comando»). `open`: el formulario ya
+/// abierto, para ponerlo al día con otro modelo o con otro Registro de modelos.
 #[tauri::command]
 pub fn editor_state(
     app: AppHandle,
@@ -90,8 +90,7 @@ pub fn editor_state(
         .or_else(|| with_drafts(&app, |s| shown(s, &key, &saved)))
         .unwrap_or(saved);
     let registry = models::current();
-    let default = config.registry_default();
-    let draft = draft.resolved(registry, default);
+    let draft = draft.resolved(registry, &config);
     let selected = draft.model.as_deref().and_then(models::find);
     Ok(View {
         hotkey_label: draft.hotkey.as_deref().map(crate::hotkey::symbols),
@@ -99,22 +98,24 @@ pub fn editor_state(
         models: (registry.choices(selected).into_iter())
             .map(ModelInfo::from)
             .collect(),
-        default_model: default.into(),
+        default_model: config.registry_default().into(),
     })
 }
 
-/// Si el comando se borró, su Borrador sigue como el de un comando nuevo: parte del formulario
-/// vacío.
+/// Si el comando se borró, su Borrador sigue como el de un comando nuevo: parte de su formulario.
 fn baseline(config: &Config, key: &Key) -> Draft {
     let saved = |id: &str| config.command(id).map(|c| c.draft());
     match key {
-        Key::Command { id } => saved(id).unwrap_or_default(),
-        Key::Copy { from } => saved(from).map_or_else(Draft::default, |original| Draft {
-            title: format!("{} (copia)", original.title),
-            hotkey: None,
-            ..original
-        }),
-        Key::New => Draft::default(),
+        Key::Command { id } => saved(id).unwrap_or_else(|| config.new_draft()),
+        Key::Copy { from } => saved(from).map_or_else(
+            || config.new_draft(),
+            |original| Draft {
+                title: format!("{} (copia)", original.title),
+                hotkey: None,
+                ..original
+            },
+        ),
+        Key::New => config.new_draft(),
     }
 }
 
@@ -169,7 +170,7 @@ fn keep_form(app: &AppHandle, key: &Key, draft: &Draft) -> Result<(), String> {
     let config = current_config(app).ok_or("No hay una configuración válida")?;
     let saved = baseline(&config, key);
     // Que el modelo avance con el editor abierto no es un cambio del usuario.
-    let draft = (draft.clone()).resolved(models::current(), config.registry_default());
+    let draft = (draft.clone()).resolved(models::current(), &config);
     try_drafts(app, "guardar", |s| s.keep(key, &saved, &draft))
 }
 
@@ -265,7 +266,7 @@ mod tests {
     }
 
     #[test]
-    fn el_editor_de_un_comando_que_ya_no_existe_parte_del_formulario_vacio() {
+    fn el_editor_de_un_comando_que_ya_no_existe_parte_del_formulario_de_uno_nuevo() {
         let config = Config::parse("").unwrap();
         let saved = baseline(
             &config,
@@ -273,11 +274,11 @@ mod tests {
                 id: "borrado".into(),
             },
         );
-        assert_eq!(saved, Draft::default());
+        assert_eq!(saved, config.new_draft());
     }
 
     #[test]
-    fn la_copia_de_un_comando_borrado_parte_del_formulario_vacio() {
+    fn la_copia_de_un_comando_borrado_parte_del_formulario_de_uno_nuevo() {
         let config = Config::parse("").unwrap();
         let saved = baseline(
             &config,
@@ -285,7 +286,20 @@ mod tests {
                 from: "borrado".into(),
             },
         );
-        assert_eq!(saved, Draft::default());
+        assert_eq!(saved, config.new_draft());
+    }
+
+    #[test]
+    fn un_comando_nuevo_empieza_con_los_predeterminados_y_sin_tocar_no_deja_borrador() {
+        let config = Config::parse("default_effort = \"high\"").unwrap();
+        let new = baseline(&config, &Key::New);
+        assert_eq!(new.model.as_deref(), Some("claude-haiku-5-5"));
+        assert_eq!(new.effort.as_deref(), Some("high"));
+        // Como `keep_form` al volver del editor.
+        let back = (new.clone()).resolved(models::current(), &config);
+        let s = store("nuevo");
+        s.keep(&Key::New, &new, &back).unwrap();
+        assert!(s.list().is_empty());
     }
 
     #[test]

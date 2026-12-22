@@ -12,8 +12,8 @@ Además, quien configura Zapdos no sabe para qué sirve la key, cuándo la neces
 |---|---|---|---|---|
 | HU-01 | Disponibilidad de modelos nuevos sin actualizar Zapdos | Usuario de Zapdos | Entrada | 5/7 |
 | HU-03 | Ayuda sobre la key del Proveedor | Usuario de Zapdos | Entrada | 0/7 |
-| HU-04 | Esfuerzo de razonamiento predeterminado | Usuario de Zapdos | Entrada | 0/8 |
-| HU-02 | Continuidad del Chat y los Comandos cuando un modelo cambia o se retira | Usuario de Zapdos | Proceso | 5/8 |
+| HU-04 | Esfuerzo de razonamiento predeterminado | Usuario de Zapdos | Entrada | 5/8 |
+| HU-02 | Continuidad del Chat y los Comandos cuando un modelo cambia o se retira | Usuario de Zapdos | Proceso | 6/8 |
 
 ## Entrada
 
@@ -66,12 +66,12 @@ Además, quien configura Zapdos no sabe para qué sirve la key, cuándo la neces
 **Criterios de aceptación:**
 
 1. [ ] Dado el Modelo predeterminado, cuando elijo su esfuerzo, entonces puedo elegir solo entre los niveles que admite.
-2. [ ] Mientras no elija un esfuerzo predeterminado, es Medio.
+2. [x] Mientras no elija un esfuerzo predeterminado, es Medio.
 3. [ ] En Ajustes, el Chat y el Editor de comandos el esfuerzo es siempre un nivel concreto: no existe la opción «Predeterminado».
-4. [ ] Dado un Chat que empieza sin un Comando, cuando lo abro, entonces muestra y usa el Modelo predeterminado y el esfuerzo predeterminado.
-5. [ ] Dado un Comando nuevo, cuando abro el Editor de comandos, entonces el modelo y el esfuerzo predeterminados vienen ya elegidos y se guardan con el Comando.
-6. [ ] Cambiar los predeterminados no altera el modelo ni el esfuerzo de los Comandos que ya tienen los suyos.
-7. [ ] Un Comando sin esfuerzo propio usa el predeterminado, y el Editor de comandos lo muestra.
+4. [x] Dado un Chat que empieza sin un Comando, cuando lo abro, entonces muestra y usa el Modelo predeterminado y el esfuerzo predeterminado.
+5. [x] Dado un Comando nuevo, cuando abro el Editor de comandos, entonces el modelo y el esfuerzo predeterminados vienen ya elegidos y se guardan con el Comando.
+6. [x] Cambiar los predeterminados no altera el modelo ni el esfuerzo de los Comandos que ya tienen los suyos.
+7. [x] Un Comando sin esfuerzo propio usa el predeterminado, y el Editor de comandos lo muestra.
 8. [ ] Con un modelo que no admite niveles de esfuerzo no se ofrece ni se muestra ninguno.
 
 ## Proceso
@@ -92,7 +92,7 @@ Además, quien configura Zapdos no sabe para qué sirve la key, cuándo la neces
 2. [x] El Modelo predeterminado pasa igual al más reciente de su línea.
 3. [x] Un Chat abierto usa el modelo más reciente de su línea desde el siguiente turno y conserva la conversación.
 4. [ ] El Chat, el Editor de comandos, el launcher y Ajustes muestran el modelo que se usa de verdad.
-5. [ ] Si el modelo que se usa no admite el Esfuerzo de razonamiento elegido, se usa el nivel admitido más cercano y, entre dos iguales, el menor.
+5. [x] Si el modelo que se usa no admite el Esfuerzo de razonamiento elegido, se usa el nivel admitido más cercano y, entre dos iguales, el menor.
 6. [ ] Dado un Comando cuyo modelo se retiró y cuya línea no tiene otro que ofrecer, cuando lo ejecuto, entonces no se envía y recibo un aviso con el nombre del modelo retirado que me pide elegir otro.
 7. [x] Un modelo retirado no impide usar los demás Comandos ni el launcher.
 8. [x] Un Comando con un modelo que el Proveedor nunca ha publicado se sigue señalando como error de configuración.

@@ -152,7 +152,7 @@ pub fn export(config: &Config, id: Option<&str>) -> Result<(String, String), Str
             },
             creativity: "none",
             output: c.output,
-            effort: c.effort(),
+            effort: c.effort.as_ref().and_then(|_| c.effort()),
             hotkey: c.hotkey.as_deref(),
         })
         .collect();

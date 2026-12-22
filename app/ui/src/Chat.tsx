@@ -146,7 +146,7 @@ export function Chat({ active, review, draft }: { active: boolean; review: boole
       if (e.metaKey && e.shiftKey && (k === "m" || k === "u")) {
         e.preventDefault();
         const kind = k === "m" ? "model" : "effort";
-        if (options(kind, chat, "").length > 1) open(kind);
+        if (options(kind, chat, "").length) open(kind);
         return;
       }
       if (e.metaKey && !e.shiftKey && k === "n") {

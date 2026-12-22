@@ -8,7 +8,7 @@ Decidimos que el Registro de modelos se construya con ese catálogo y ofrezca, d
 - El catálogo se guarda en `models.json`, junto a `settings.json`, y sobrevive a un fallo de red y a un reinicio. Se piden también los retirados, para saber la línea de los ids antiguos.
 - La app trae un registro de respaldo. Con un catálogo del Proveedor deja de ofrecerse y solo sirve para conocer la línea de un id.
 - Un modelo cuya línea ya no ofrece ninguno no invalida la configuración: el comando no se envía y avisa. Un id que nadie conoce sigue siendo un error con su línea. Los ids que desaparecen del catálogo (por ejemplo, con la key de otra organización) cuentan como retirados.
-- Un esfuerzo válido que el modelo resuelto no admite se ignora.
+- Un esfuerzo válido que el modelo resuelto no admite pasa al nivel admitido más cercano y, entre dos iguales, al menor.
 
 ## Considered Options
 

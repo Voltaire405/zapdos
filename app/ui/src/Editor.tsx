@@ -12,7 +12,6 @@ import {
   effortsOf,
   insert,
   missing,
-  withModel,
   type Draft,
   type ModelInfo,
 } from "./draft";
@@ -42,17 +41,16 @@ export function Editor({ id, from, onBack }: { id: string | null; from?: string;
       .catch((e) => setError(String(e)));
   }, [id, from]);
   useEffect(() => title.current?.focus(), [!view]);
-  // Otro Registro de modelos con el editor abierto: solo cambian el modelo y su esfuerzo.
+  // Con otro modelo u otro Registro de modelos, Rust dice el modelo y el esfuerzo que se usan.
+  const resolve = (open: Draft) =>
+    invoke<View>("editor_state", { id, from, open }).then(
+      (v) => (setView(v), setDraft((d) => d && { ...d, model: v.draft.model, effort: v.draft.effort })),
+      (e) => setError(String(e)),
+    );
   const open = useRef(draft);
   open.current = draft;
   useEffect(() => {
-    const unlisten = listen("models://changed", () => {
-      if (!open.current) return;
-      invoke<View>("editor_state", { id, from, open: open.current }).then(
-        (v) => (setView(v), setDraft((d) => d && { ...d, model: v.draft.model, effort: v.draft.effort })),
-        (e) => setError(String(e)),
-      );
-    });
+    const unlisten = listen("models://changed", () => void (open.current && resolve(open.current)));
     return () => void unlisten.then((f) => f());
   }, [id, from]);
   // Rust guarda el formulario en cada cambio: un atajo lo deja como Borrador sin pasar por aquí.
@@ -248,21 +246,20 @@ export function Editor({ id, from, onBack }: { id: string | null; from?: string;
                 ...view.models.map((m) => ({ value: m.id as string | null, label: m.name, icon: "cube" })),
               ]}
               value={draft.model}
-              onChange={(model) => setDraft(withModel(draft, model, view.models, view.default_model.id))}
+              onChange={(model) => (set({ model }), void resolve({ ...draft, model }))}
             />
           </div>
-          <div className="field">
-            Esfuerzo de razonamiento
-            <Dropdown
-              label="Esfuerzo de razonamiento"
-              options={[
-                { value: null as string | null, label: "Predeterminado", icon: "cube" },
-                ...efforts.map((e) => ({ value: e as string | null, label: EFFORTS[e] ?? e, icon: "cube" })),
-              ]}
-              value={draft.effort}
-              onChange={(effort) => set({ effort })}
-            />
-          </div>
+          {efforts.length > 0 && (
+            <div className="field">
+              Esfuerzo de razonamiento
+              <Dropdown
+                label="Esfuerzo de razonamiento"
+                options={efforts.map((e) => ({ value: e as string | null, label: EFFORTS[e] ?? e, icon: "cube" }))}
+                value={draft.effort}
+                onChange={(effort) => set({ effort })}
+              />
+            </div>
+          )}
           <div className="field">
             Acción primaria
             <Dropdown

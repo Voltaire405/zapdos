@@ -1,6 +1,6 @@
 pub mod raycast;
 
-use crate::models::{self, EFFORTS, Model, Registry};
+use crate::models::{self, DEFAULT_EFFORT, EFFORTS, Model, Registry};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -13,6 +13,8 @@ use toml::Spanned;
 pub struct Config {
     /// Sin él, `models::DEFAULT_MODEL`.
     pub default_model: Option<Spanned<String>>,
+    /// Sin él, `models::DEFAULT_EFFORT`.
+    default_effort: Option<Spanned<String>>,
     /// Lo fija `parse`.
     #[serde(skip, default = "default_model")]
     registry_default: &'static Model,
@@ -85,7 +87,7 @@ pub struct Command {
     #[serde(default)]
     pub output: Output,
     pub model: Option<Spanned<String>>,
-    /// Sin él no se envía y el modelo usa el suyo.
+    /// Sin él, el predeterminado.
     pub effort: Option<Spanned<String>>,
     pub prompt: Spanned<String>,
     #[serde(default)]
@@ -95,6 +97,9 @@ pub struct Command {
     /// Lo fija `parse`: `model` o el predeterminado.
     #[serde(skip, default = "default_model")]
     registry_model: &'static Model,
+    /// Lo fija `parse`: `effort` o el predeterminado.
+    #[serde(skip)]
+    chosen_effort: &'static str,
 }
 
 fn default_model() -> &'static Model {
@@ -312,15 +317,15 @@ fn model_ids(registry: &'static Registry) -> String {
     ids.join(", ")
 }
 
-/// Si el modelo que se use no admite uno válido, no es un error: se ignora (`Model::effort`).
-pub(crate) fn check_effort(effort: &str) -> Result<(), String> {
-    match EFFORTS.contains(&effort) {
-        true => Ok(()),
-        false => Err(format!(
+/// Si el modelo que se use no admite uno válido, no es un error: usa el más cercano
+/// (`Model::effort`).
+pub(crate) fn check_effort(effort: &str) -> Result<&'static str, String> {
+    (EFFORTS.iter().copied().find(|e| *e == effort)).ok_or_else(|| {
+        format!(
             "el esfuerzo `{effort}` no existe: usa {}",
             EFFORTS.join(", ")
-        )),
-    }
+        )
+    })
 }
 
 impl Config {
@@ -360,6 +365,10 @@ impl Config {
             None => registry.default_model(),
         };
         config.registry_default = default;
+        let default_effort = match &config.default_effort {
+            Some(e) => check_effort(e.get_ref()).map_err(|m| err(e, m))?,
+            None => DEFAULT_EFFORT,
+        };
         let mut commands = HashSet::new();
         let mut hotkeys = vec![("Launcher".to_string(), config.launcher.effective_hotkey())];
         if let Some(h) = &config.notes.hotkey {
@@ -400,9 +409,10 @@ impl Config {
                 Some(m) => registry.find(m.get_ref()).ok_or_else(|| unknown(m))?,
                 None => default,
             };
-            if let Some(effort) = &c.effort {
-                check_effort(effort.get_ref()).map_err(|m| err(effort, m))?;
-            }
+            c.chosen_effort = match &c.effort {
+                Some(e) => check_effort(e.get_ref()).map_err(|m| err(e, m))?,
+                None => default_effort,
+            };
             if let Some(name) = legacy_variable(c.prompt.get_ref()) {
                 let new = match name {
                     "selection" | "clipboard" | "argument" => format!("`{{{name}}}`"),
@@ -426,6 +436,21 @@ impl Config {
 
     pub fn registry_default(&self) -> &'static Model {
         self.registry_default
+    }
+
+    /// El elegido; cada modelo usa el más cercano que admite (`Model::effort`).
+    pub fn default_effort(&self) -> &str {
+        (self.default_effort.as_ref()).map_or(DEFAULT_EFFORT, |e| e.get_ref())
+    }
+
+    /// El formulario de «Crear comando», con los predeterminados ya elegidos.
+    pub fn new_draft(&self) -> Draft {
+        let model = self.registry_default;
+        Draft {
+            model: Some(model.id.into()),
+            effort: model.effort(self.default_effort()).map(String::from),
+            ..Draft::default()
+        }
     }
 
     pub fn command(&self, id: &str) -> Option<&Command> {
@@ -711,19 +736,20 @@ pub struct Draft {
 }
 
 impl Draft {
-    /// Con el modelo que se usa de verdad y sin el esfuerzo que no admite. `default`: el de un
-    /// comando sin modelo propio. Un id desconocido se queda: guardar lo señala.
-    pub fn resolved(self, registry: &'static Registry, default: &'static Model) -> Draft {
+    /// Con el modelo y el esfuerzo que se usan de verdad; sin los suyos, los predeterminados de
+    /// `config`. Un id desconocido se queda: guardar lo señala.
+    pub fn resolved(self, registry: &'static Registry, config: &Config) -> Draft {
         let used = match self.model.as_deref().filter(|m| !m.is_empty()) {
-            None => default,
+            None => config.registry_default(),
             Some(id) => match registry.find(id) {
                 Some(m) => m,
                 None => return self,
             },
         };
+        let chosen = self.effort.as_deref().unwrap_or(config.default_effort());
         Draft {
             model: self.model.map(|_| used.id.into()),
-            effort: used.effort(self.effort.as_deref()).map(String::from),
+            effort: used.effort(chosen).map(String::from),
             ..self
         }
     }
@@ -882,6 +908,14 @@ pub fn set_default_model(src: &str, model: &str) -> Result<String, String> {
     Ok(doc.to_string())
 }
 
+/// Sin tocar comentarios ni formato.
+pub fn set_default_effort(src: &str, effort: &str) -> Result<String, String> {
+    check_effort(effort)?;
+    let mut doc: toml_edit::DocumentMut = src.parse().map_err(|e| format!("{e}"))?;
+    set_value(doc.as_table_mut(), "default_effort", effort.into());
+    Ok(doc.to_string())
+}
+
 /// Cambia el valor de `key` conservando su comentario de línea, o lo añade al final.
 fn set_value(table: &mut dyn toml_edit::TableLike, key: &str, new: toml_edit::Value) {
     match table.get_mut(key).and_then(toml_edit::Item::as_value_mut) {
@@ -1033,10 +1067,14 @@ impl Command {
         }
     }
 
-    /// `None` también si el modelo no admite el elegido.
-    pub fn effort(&self) -> Option<&str> {
-        let chosen = self.effort.as_ref().map(|e| e.get_ref().as_str());
-        self.registry_model.effort(chosen)
+    /// El suyo o el predeterminado, aunque su modelo no lo admita.
+    pub fn chosen_effort(&self) -> &'static str {
+        self.chosen_effort
+    }
+
+    /// El que se usa de verdad. `None`: su modelo no admite ninguno.
+    pub fn effort(&self) -> Option<&'static str> {
+        self.registry_model.effort(self.chosen_effort)
     }
 }
 
@@ -1251,6 +1289,8 @@ mod tests {
                 "keywords = [\"ortografía\"]\nstrip_code_fence = true\nhotkey = \"Ctrl+Alt+F\"\n",
             );
         assert_eq!(out, expected);
+        // Sin esfuerzo propio muestra el predeterminado.
+        d.effort = Some("medium".into());
         assert_eq!(
             Config::parse(&out).unwrap().command("fix").unwrap().draft(),
             d
@@ -1264,9 +1304,14 @@ mod tests {
             .draft();
         d.title = "Explicar".into();
         let out = update_command(SEED, "explicar", &d).unwrap();
+        // Guardar fija el esfuerzo que mostraba.
         assert_eq!(
             out,
             SEED.replace("\"Explicar de forma simple\"", "\"Explicar\"")
+                .replace(
+                    "en pocas frases.\n\n{selection}\"\"\"\n",
+                    "en pocas frases.\n\n{selection}\"\"\"\neffort = \"medium\"\n"
+                )
         );
     }
 
@@ -1356,6 +1401,7 @@ mod tests {
         Draft {
             title: title.into(),
             prompt: prompt.into(),
+            effort: Some("medium".into()),
             ..Draft::default()
         }
     }
@@ -1449,6 +1495,18 @@ mod tests {
             added,
             format!("default_model = \"claude-sonnet-5-5\"\n{COMMENTED}")
         );
+    }
+
+    #[test]
+    fn elegir_el_esfuerzo_predeterminado_solo_cambia_su_valor_y_conserva_comentarios() {
+        let src = format!("default_effort = \"low\"  # barato\n{COMMENTED}");
+        let out = set_default_effort(&src, "high").unwrap();
+        assert_eq!(out, src.replace("\"low\"", "\"high\""));
+        assert_eq!(
+            set_default_effort(COMMENTED, "high").unwrap(),
+            format!("default_effort = \"high\"\n{COMMENTED}")
+        );
+        assert!(set_default_effort(COMMENTED, "max").is_err());
     }
 
     #[test]
@@ -1566,11 +1624,14 @@ prompt = "{clipboard}"
         assert_eq!(cmd.registry_model().id, "claude-opus-5-6");
         assert_eq!(cmd.effort(), Some("high"));
         assert!(cmd.strip_code_fence);
-        // Sin `model`, el predeterminado del archivo; sin `effort`, ninguno.
+        // Sin `model`, el predeterminado del archivo; sin `effort` ni `default_effort`, Medio.
         let eco = c.command("eco").unwrap();
         assert_eq!(eco.registry_model().id, "claude-sonnet-5-6");
         assert_eq!(c.registry_default().id, "claude-sonnet-5-6");
-        assert_eq!(eco.effort(), None);
+        assert_eq!(
+            (c.default_effort(), eco.effort()),
+            ("medium", Some("medium"))
+        );
         assert_eq!(eco.output, Output::Paste);
     }
 
@@ -1597,6 +1658,43 @@ prompt = "{clipboard}"
         assert_eq!(e.line, Some(14));
         assert!(e.message.contains("`max`"), "{e}");
         assert!(e.message.contains("low, medium, high"), "{e}");
+        let e = error(&format!("\ndefault_effort = \"alto\"\n{VALID}"));
+        assert_eq!(e.line, Some(2));
+        assert!(e.message.contains("`alto`"), "{e}");
+    }
+
+    #[test]
+    fn un_comando_sin_esfuerzo_usa_y_muestra_el_predeterminado_y_uno_propio_no_cambia() {
+        let used = |level: &str| {
+            let c = Config::parse(&set_default_effort(VALID, level).unwrap()).unwrap();
+            let [fix, eco] = ["fix", "eco"].map(|id| c.command(id).unwrap().draft());
+            assert_eq!(c.command("eco").unwrap().effort(), eco.effort.as_deref());
+            (fix, eco.effort.unwrap())
+        };
+        let ((fix, eco), (same, other)) = (used("low"), used("high"));
+        assert_eq!((eco.as_str(), other.as_str()), ("low", "high"));
+        assert_eq!(fix.effort.as_deref(), Some("high"));
+        assert_eq!(fix, same);
+        let moved = set_default_model(VALID, "claude-haiku-5-5").unwrap();
+        let moved = Config::parse(&moved).unwrap();
+        assert_eq!(moved.command("fix").unwrap().draft(), fix);
+    }
+
+    #[test]
+    fn un_comando_nuevo_guarda_los_predeterminados_con_los_que_empezo() {
+        let src = set_default_effort(VALID, "low").unwrap();
+        let new = Draft {
+            title: "Nuevo".into(),
+            prompt: "x".into(),
+            ..Config::parse(&src).unwrap().new_draft()
+        };
+        assert_eq!(new.model.as_deref(), Some("claude-sonnet-5-6"));
+        assert_eq!(new.effort.as_deref(), Some("low"));
+        let (out, id) = create_command(&src, &new).unwrap();
+        let out = set_default_model(&out, "claude-haiku-5-5").unwrap();
+        let out = set_default_effort(&out, "high").unwrap();
+        let saved = Config::parse(&out).unwrap();
+        assert_eq!(saved.command(&id).unwrap().draft(), new);
     }
 
     fn future() -> &'static Registry {
@@ -1619,34 +1717,37 @@ prompt = "{clipboard}"
         );
         let fix = c.command("fix").unwrap();
         assert_eq!(fix.registry_model().id, "claude-opus-9");
-        // `high` es válido, pero el nuevo no lo admite: ni se envía ni se muestra.
-        assert_eq!(fix.effort(), None);
+        // `high` es válido, pero el nuevo no lo admite: usa y muestra el más cercano.
+        assert_eq!(fix.effort(), Some("medium"));
         let shown = fix.draft();
         assert_eq!(shown.model.as_deref(), Some("claude-opus-9"));
-        assert_eq!(shown.effort, None);
+        assert_eq!(shown.effort.as_deref(), Some("medium"));
     }
 
     #[test]
-    fn un_borrador_antiguo_muestra_el_modelo_que_se_usa() {
+    fn un_borrador_antiguo_muestra_el_modelo_y_el_esfuerzo_que_se_usan() {
         let r = future();
-        let default = r.find("claude-sonnet-5-5").unwrap();
-        let shown = |model: Option<&str>| {
+        let src = set_default_effort(VALID, "low").unwrap();
+        let config = Config::parse_with(&src, r).unwrap();
+        let shown = |model: Option<&str>, effort: Option<&str>| {
             let d = Draft {
                 model: model.map(String::from),
-                effort: Some("high".into()),
+                effort: effort.map(String::from),
                 ..Draft::default()
             };
-            let d = d.resolved(r, default);
+            let d = d.resolved(r, &config);
             (d.model, d.effort)
         };
-        let high = || Some("high".to_string());
-        assert_eq!(
-            shown(Some("claude-opus-5-5")),
-            (Some("claude-opus-9".into()), None)
-        );
-        assert_eq!(shown(None), (None, high()));
-        for kept in ["claude-fable-5", "gpt-4o-mini"] {
-            assert_eq!(shown(Some(kept)), (Some(kept.into()), high()));
+        let is =
+            |model: Option<&str>, effort: &str| (model.map(String::from), Some(effort.to_string()));
+        let opus = Some("claude-opus-5-5");
+        let new_opus = Some("claude-opus-9");
+        assert_eq!(shown(opus, Some("high")), is(new_opus, "medium"));
+        // Sin esfuerzo (Borradores de antes), el predeterminado.
+        assert_eq!(shown(opus, None), is(new_opus, "low"));
+        assert_eq!(shown(None, None), is(None, "low"));
+        for kept in [None, Some("claude-fable-5"), Some("gpt-4o-mini")] {
+            assert_eq!(shown(kept, Some("high")), is(kept, "high"));
         }
     }
 

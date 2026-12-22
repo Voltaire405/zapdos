@@ -45,6 +45,7 @@ Las teclas simuladas por System Events no llegan al campo de búsqueda del panel
 ## Ajustes y atajos
 
 - IA: pega la key real con ⌘V y guárdala: «Key válida».
+- IA: el esfuerzo ofrece solo los niveles del modelo predeterminado. Al cambiarlo, un chat vacío y un comando nuevo empiezan con él.
 - Avanzado: un retardo de restauración editado se nota en la siguiente Invocación.
 - Atajos: clic en un atajo y pulsa la combinación: se ve con ⌃⌥⇧⌘ y funciona sin reiniciar.
 - Con Spotlight activo, «Usar ⌘Space» muestra la guía y «Abrir ajustes de Teclado» abre System Settings. Tras desactivar Spotlight, ⌘Space se guarda y abre el launcher.

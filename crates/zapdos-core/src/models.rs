@@ -25,9 +25,11 @@ pub struct Model {
 }
 
 impl Model {
-    /// Sin el esfuerzo que este modelo no admite: usa el suyo.
-    pub fn effort<'a>(&self, effort: Option<&'a str>) -> Option<&'a str> {
-        effort.filter(|e| self.efforts.contains(e))
+    /// El nivel que se usa de verdad con `chosen`, uno de `EFFORTS`: el admitido más cercano y,
+    /// entre dos iguales, el menor. `None`: este modelo no admite ninguno.
+    pub fn effort(&self, chosen: &str) -> Option<&'static str> {
+        let rank = |level: &str| EFFORTS.iter().position(|e| *e == level).unwrap_or_default();
+        (self.efforts.iter().copied()).min_by_key(|e| rank(e).abs_diff(rank(chosen)))
     }
 
     pub fn unavailable_message(&self) -> String {
@@ -35,8 +37,10 @@ impl Model {
     }
 }
 
-/// Los únicos que ofrece Zapdos, aunque el Proveedor declare más.
+/// Los únicos que ofrece Zapdos, aunque el Proveedor declare más, de menor a mayor.
 pub const EFFORTS: &[&str] = &["low", "medium", "high"];
+
+pub const DEFAULT_EFFORT: &str = "medium";
 
 const PROVIDER: &str = "anthropic";
 
@@ -421,9 +425,29 @@ pub(crate) mod tests {
         let r = registry(vec![partial, none]);
         assert_eq!(r.find("parcial").unwrap().efforts, ["low"]);
         assert!(r.find("sin").unwrap().efforts.is_empty());
-        let m = r.find("parcial").unwrap();
-        assert_eq!(m.effort(Some("low")), Some("low"));
-        assert_eq!(m.effort(Some("high")), None);
+    }
+
+    #[test]
+    fn un_esfuerzo_no_admitido_pasa_al_mas_cercano_y_entre_dos_iguales_al_menor() {
+        for (admits, low, medium, high) in [
+            (&["low", "medium", "high"][..], "low", "medium", "high"),
+            (&["low", "high"], "low", "low", "high"),
+            (&["medium", "high"], "medium", "medium", "high"),
+            (&["low", "medium"], "low", "medium", "medium"),
+            (&["high"], "high", "high", "high"),
+        ] {
+            let mut m = entry("m", "opus", "active", "2026-01-01");
+            for level in EFFORTS {
+                m["capabilities"]["effort"][level]["supported"] = admits.contains(level).into();
+            }
+            let m = registry(vec![m]).find("m").unwrap();
+            let used = ["low", "medium", "high"].map(|e| m.effort(e).unwrap());
+            assert_eq!(used, [low, medium, high], "{admits:?}");
+        }
+        let mut none = entry("sin", "opus", "active", "2026-01-01");
+        none["capabilities"] = Value::Null;
+        let none = registry(vec![none]).find("sin").unwrap();
+        assert_eq!(none.effort("medium"), None);
     }
 
     #[test]

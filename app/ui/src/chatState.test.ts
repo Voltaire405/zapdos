@@ -19,22 +19,19 @@ test("el selector de modelos lista el registro y marca el vigente; filtra por no
   assert.equal(options("model", chat, "zzz").length, 0);
 });
 
-test("el selector de esfuerzo ofrece el predeterminado y los del modelo vigente", () => {
+test("el selector de esfuerzo ofrece solo los niveles del modelo vigente", () => {
   assert.deepEqual(options("effort", chat, "").map((o) => [o.id, o.current]), [
-    ["", false],
     ["low", false],
     ["medium", false],
     ["high", true],
   ]);
-  assert.equal(options("effort", { ...chat, effort: null }, "")[0].current, true);
-  assert.deepEqual(options("effort", { ...chat, model_id: "haiku" }, "").map((o) => o.id), ["", "low"]);
+  assert.deepEqual(options("effort", { ...chat, model_id: "haiku" }, "").map((o) => o.id), ["low"]);
+  assert.deepEqual(options("effort", { ...chat, models: [{ ...models[0], efforts: [] }], effort: null }, ""), []);
 });
 
-test("un modelo nuevo conserva el esfuerzo solo si lo admite", () => {
-  assert.deepEqual(configure("model", chat, "haiku"), { model: "haiku", effort: null });
-  assert.deepEqual(configure("model", { ...chat, effort: "low" }, "haiku"), { model: "haiku", effort: "low" });
+test("un modelo nuevo se pide con el esfuerzo vigente, que resuelve Rust", () => {
+  assert.deepEqual(configure("model", chat, "haiku"), { model: "haiku", effort: "high" });
   assert.deepEqual(configure("effort", chat, "medium"), { model: "opus", effort: "medium" });
-  assert.deepEqual(configure("effort", chat, ""), { model: "opus", effort: null });
 });
 
 test("el menú ⌘K siempre ofrece cambiar de modelo; lo demás, solo con algo sobre lo que actuar", () => {
@@ -53,8 +50,7 @@ test("el menú ⌘K siempre ofrece cambiar de modelo; lo demás, solo con algo s
 
 test("la cabecera muestra el esfuerzo solo si el modelo lo admite", () => {
   assert.equal(effortLabel(chat), "Alto");
-  assert.equal(effortLabel({ ...chat, effort: null }), "Predeterminado");
-  assert.equal(effortLabel({ ...chat, models: [{ ...models[0], efforts: [] }] }), null);
+  assert.equal(effortLabel({ ...chat, effort: null }), null);
 });
 
 test("pegar nombra la app que tenía el foco, si se conoce", () => {
