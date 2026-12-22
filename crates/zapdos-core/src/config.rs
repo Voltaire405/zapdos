@@ -1,6 +1,6 @@
 pub mod raycast;
 
-use crate::models::{self, MODELS, Model};
+use crate::models::{self, EFFORTS, Model, Registry};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -13,6 +13,9 @@ use toml::Spanned;
 pub struct Config {
     /// Sin él, `models::DEFAULT_MODEL`.
     pub default_model: Option<Spanned<String>>,
+    /// Lo fija `parse`.
+    #[serde(skip, default = "default_model")]
+    registry_default: &'static Model,
     #[serde(default)]
     pub launcher: Launcher,
     #[serde(default)]
@@ -95,7 +98,7 @@ pub struct Command {
 }
 
 fn default_model() -> &'static Model {
-    models::find(models::DEFAULT_MODEL).expect("el predeterminado está en el registro")
+    models::current().default_model()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -304,12 +307,31 @@ const LEGACY: [(&str, &str); 4] = [
     ),
 ];
 
-fn model_ids() -> String {
-    MODELS.map(|m| m.id).join(", ")
+fn model_ids(registry: &'static Registry) -> String {
+    let ids: Vec<_> = registry.offered().map(|m| m.id).collect();
+    ids.join(", ")
+}
+
+/// Si el modelo que se use no admite uno válido, no es un error: se ignora (`Model::effort`).
+pub(crate) fn check_effort(effort: &str) -> Result<(), String> {
+    match EFFORTS.contains(&effort) {
+        true => Ok(()),
+        false => Err(format!(
+            "el esfuerzo `{effort}` no existe: usa {}",
+            EFFORTS.join(", ")
+        )),
+    }
 }
 
 impl Config {
     pub fn parse(src: &str) -> Result<Config, ConfigError> {
+        Config::parse_with(src, models::current())
+    }
+
+    pub(crate) fn parse_with(
+        src: &str,
+        registry: &'static Registry,
+    ) -> Result<Config, ConfigError> {
         let mut config: Config = toml::from_str(src).map_err(|e| {
             let legacy = LEGACY
                 .iter()
@@ -329,14 +351,15 @@ impl Config {
                 format!(
                     "el modelo `{}` no está en el registro: usa {}",
                     at.get_ref(),
-                    model_ids()
+                    model_ids(registry)
                 ),
             )
         };
         let default = match &config.default_model {
-            Some(m) => models::find(m.get_ref()).ok_or_else(|| unknown(m))?,
-            None => default_model(),
+            Some(m) => registry.find(m.get_ref()).ok_or_else(|| unknown(m))?,
+            None => registry.default_model(),
         };
+        config.registry_default = default;
         let mut commands = HashSet::new();
         let mut hotkeys = vec![("Launcher".to_string(), config.launcher.effective_hotkey())];
         if let Some(h) = &config.notes.hotkey {
@@ -374,22 +397,11 @@ impl Config {
                 hotkeys.push((c.title.clone(), h));
             }
             c.registry_model = match &c.model {
-                Some(m) => models::find(m.get_ref()).ok_or_else(|| unknown(m))?,
+                Some(m) => registry.find(m.get_ref()).ok_or_else(|| unknown(m))?,
                 None => default,
             };
             if let Some(effort) = &c.effort {
-                let model = c.registry_model;
-                if !model.efforts.contains(&effort.get_ref().as_str()) {
-                    return Err(err(
-                        effort,
-                        format!(
-                            "{} no admite el esfuerzo `{}`: usa {}",
-                            model.name,
-                            effort.get_ref(),
-                            model.efforts.join(", ")
-                        ),
-                    ));
-                }
+                check_effort(effort.get_ref()).map_err(|m| err(effort, m))?;
             }
             if let Some(name) = legacy_variable(c.prompt.get_ref()) {
                 let new = match name {
@@ -413,9 +425,7 @@ impl Config {
     }
 
     pub fn registry_default(&self) -> &'static Model {
-        (self.default_model.as_ref())
-            .and_then(|m| models::find(m.get_ref()))
-            .unwrap_or_else(default_model)
+        self.registry_default
     }
 
     pub fn command(&self, id: &str) -> Option<&Command> {
@@ -580,6 +590,13 @@ impl ConfigHandle {
         self.poll(&mut seen)
     }
 
+    /// Vuelve a validarlo aunque no haya cambiado: el Registro de modelos es otro.
+    pub fn revalidate(&self) -> Result<Option<Arc<Config>>, ConfigError> {
+        let mut seen = self.file.lock().unwrap_or_else(|e| e.into_inner());
+        *seen = Seen::default();
+        self.poll(&mut seen)
+    }
+
     /// Lo recarga sin que otra recarga lo vea a medias.
     pub fn edit(
         &self,
@@ -691,6 +708,25 @@ pub struct Draft {
     pub effort: Option<String>,
     pub output: Output,
     pub hotkey: Option<String>,
+}
+
+impl Draft {
+    /// Con el modelo que se usa de verdad y sin el esfuerzo que no admite. `default`: el de un
+    /// comando sin modelo propio. Un id desconocido se queda: guardar lo señala.
+    pub fn resolved(self, registry: &'static Registry, default: &'static Model) -> Draft {
+        let used = match self.model.as_deref().filter(|m| !m.is_empty()) {
+            None => default,
+            Some(id) => match registry.find(id) {
+                Some(m) => m,
+                None => return self,
+            },
+        };
+        Draft {
+            model: self.model.map(|_| used.id.into()),
+            effort: used.effort(self.effort.as_deref()).map(String::from),
+            ..self
+        }
+    }
 }
 
 /// Devuelve el texto y el id.
@@ -990,21 +1026,24 @@ impl Command {
         Draft {
             title: self.title.clone(),
             prompt: self.prompt.get_ref().clone(),
-            model: self.model.as_ref().map(|m| m.get_ref().clone()),
+            model: self.model.as_ref().map(|_| self.registry_model.id.into()),
             effort: self.effort().map(str::to_string),
             output: self.output,
             hotkey: self.hotkey.clone(),
         }
     }
 
+    /// `None` también si el modelo no admite el elegido.
     pub fn effort(&self) -> Option<&str> {
-        self.effort.as_ref().map(|e| e.get_ref().as_str())
+        let chosen = self.effort.as_ref().map(|e| e.get_ref().as_str());
+        self.registry_model.effort(chosen)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::tests::{entry, registry};
 
     #[test]
     fn selection_o_clipboard_es_un_hueco_con_dos_fuentes_en_orden() {
@@ -1050,6 +1089,10 @@ mod tests {
         assert!(
             live.reload().unwrap().is_none(),
             "sin cambios no se recarga"
+        );
+        assert!(
+            live.revalidate().unwrap().is_some(),
+            "salvo con otro Registro de modelos"
         );
         let commands = |live: &ConfigHandle| live.current().unwrap().commands.len();
         let before = commands(&live);
@@ -1119,7 +1162,7 @@ mod tests {
         let src = VALID.replace("[tray]\nvisible = false\n", "")
             + "\n[tray]  # al final\nvisible = true\n";
         let mut d = draft("Mejorar redacción", "Mejora:\n\n{selection}");
-        d.model = Some("claude-opus-5-5".into());
+        d.model = Some("claude-opus-5-6".into());
         d.effort = Some("high".into());
         d.output = Output::Copy;
         d.hotkey = Some("Ctrl+Alt+M".into());
@@ -1519,12 +1562,14 @@ prompt = "{clipboard}"
         assert!(!c.status_icon.visible);
         let cmd = c.command("fix").unwrap();
         assert_eq!(cmd.output, Output::Copy);
-        assert_eq!(cmd.registry_model().id, "claude-opus-5-5");
+        // El toml trae ids antiguos: valen como el más reciente de su línea.
+        assert_eq!(cmd.registry_model().id, "claude-opus-5-6");
         assert_eq!(cmd.effort(), Some("high"));
         assert!(cmd.strip_code_fence);
         // Sin `model`, el predeterminado del archivo; sin `effort`, ninguno.
         let eco = c.command("eco").unwrap();
-        assert_eq!(eco.registry_model().id, "claude-sonnet-5-5");
+        assert_eq!(eco.registry_model().id, "claude-sonnet-5-6");
+        assert_eq!(c.registry_default().id, "claude-sonnet-5-6");
         assert_eq!(eco.effort(), None);
         assert_eq!(eco.output, Output::Paste);
     }
@@ -1547,11 +1592,78 @@ prompt = "{clipboard}"
     }
 
     #[test]
-    fn un_esfuerzo_que_el_modelo_no_admite_es_un_error_con_su_linea() {
+    fn un_esfuerzo_que_no_existe_es_un_error_con_su_linea() {
         let e = error(&VALID.replace("\"high\"", "\"max\""));
         assert_eq!(e.line, Some(14));
         assert!(e.message.contains("`max`"), "{e}");
         assert!(e.message.contains("low, medium, high"), "{e}");
+    }
+
+    fn future() -> &'static Registry {
+        let mut opus = entry("claude-opus-9", "opus", "active", "2028-01-01");
+        opus["capabilities"]["effort"]["high"]["supported"] = false.into();
+        registry(vec![
+            opus,
+            entry("claude-sonnet-9", "sonnet", "active", "2028-01-01"),
+            entry("claude-fable-5", "fable", "retired", "2026-01-01"),
+        ])
+    }
+
+    #[test]
+    fn comandos_y_predeterminado_pasan_al_modelo_mas_reciente_de_su_linea() {
+        let c = Config::parse_with(VALID, future()).unwrap();
+        assert_eq!(c.registry_default().id, "claude-sonnet-9");
+        assert_eq!(
+            c.command("eco").unwrap().registry_model().id,
+            "claude-sonnet-9"
+        );
+        let fix = c.command("fix").unwrap();
+        assert_eq!(fix.registry_model().id, "claude-opus-9");
+        // `high` es válido, pero el nuevo no lo admite: ni se envía ni se muestra.
+        assert_eq!(fix.effort(), None);
+        let shown = fix.draft();
+        assert_eq!(shown.model.as_deref(), Some("claude-opus-9"));
+        assert_eq!(shown.effort, None);
+    }
+
+    #[test]
+    fn un_borrador_antiguo_muestra_el_modelo_que_se_usa() {
+        let r = future();
+        let default = r.find("claude-sonnet-5-5").unwrap();
+        let shown = |model: Option<&str>| {
+            let d = Draft {
+                model: model.map(String::from),
+                effort: Some("high".into()),
+                ..Draft::default()
+            };
+            let d = d.resolved(r, default);
+            (d.model, d.effort)
+        };
+        let high = || Some("high".to_string());
+        assert_eq!(
+            shown(Some("claude-opus-5-5")),
+            (Some("claude-opus-9".into()), None)
+        );
+        assert_eq!(shown(None), (None, high()));
+        for kept in ["claude-fable-5", "gpt-4o-mini"] {
+            assert_eq!(shown(Some(kept)), (Some(kept.into()), high()));
+        }
+    }
+
+    #[test]
+    fn un_modelo_retirado_sin_sucesor_no_invalida_la_configuracion_y_uno_nunca_publicado_si() {
+        let src = VALID.replace("claude-opus-5-5", "claude-fable-5");
+        let c = Config::parse_with(&src, future()).unwrap();
+        let fix = c.command("fix").unwrap().registry_model();
+        assert_eq!((fix.id, fix.available), ("claude-fable-5", false));
+        assert!(c.command("eco").unwrap().registry_model().available);
+        let src = VALID.replace("claude-opus-5-5", "claude-fable-99");
+        let e = Config::parse_with(&src, future()).unwrap_err();
+        assert_eq!(e.line, Some(13));
+        assert!(
+            e.message.contains("usa claude-opus-9, claude-sonnet-9"),
+            "{e}"
+        );
     }
 
     #[test]

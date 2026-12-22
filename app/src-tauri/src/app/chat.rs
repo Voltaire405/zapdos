@@ -92,7 +92,7 @@ impl Chat {
     fn model(&self, app: &AppHandle) -> &'static Model {
         models::find(&self.model)
             .or_else(|| current_config(app).map(|c| c.registry_default()))
-            .unwrap_or(&models::MODELS[0])
+            .unwrap_or_else(|| models::current().default_model())
     }
 
     fn expire(&mut self, ttl: std::time::Duration) {
@@ -112,15 +112,16 @@ impl Chat {
                     .filter(|_| i == 0 && m.role == Role::User),
             })
             .collect();
+        let model = self.model(app);
         State {
             title: match self.title.is_empty() {
                 true => NEW_CHAT.into(),
                 false => self.title.clone(),
             },
-            model: self.model(app).name.into(),
-            model_id: self.model(app).id.into(),
-            effort: self.effort.clone(),
-            models: (models::MODELS.iter())
+            model: model.name.into(),
+            model_id: model.id.into(),
+            effort: model.effort(self.effort.as_deref()).map(String::from),
+            models: (models::current().choices(Some(model)).into_iter())
                 .map(|m| ModelOpt {
                     id: m.id,
                     name: m.name,
@@ -146,7 +147,7 @@ fn with<T>(app: &AppHandle, f: impl FnOnce(&mut Chat) -> T) -> T {
     f(&mut chat)
 }
 
-fn emit(app: &AppHandle) {
+pub fn emit(app: &AppHandle) {
     let state = with(app, |c| c.state(app));
     let _ = app.emit_to("main", "chat://state", state);
 }

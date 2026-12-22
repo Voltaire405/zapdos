@@ -41,7 +41,20 @@ export function Editor({ id, from, onBack }: { id: string | null; from?: string;
       .then((v) => (setView(v), setDraft(v.draft), setLabel(v.hotkey_label)))
       .catch((e) => setError(String(e)));
   }, [id, from]);
-  useEffect(() => title.current?.focus(), [view]);
+  useEffect(() => title.current?.focus(), [!view]);
+  // Otro Registro de modelos con el editor abierto: solo cambian el modelo y su esfuerzo.
+  const open = useRef(draft);
+  open.current = draft;
+  useEffect(() => {
+    const unlisten = listen("models://changed", () => {
+      if (!open.current) return;
+      invoke<View>("editor_state", { id, from, open: open.current }).then(
+        (v) => (setView(v), setDraft((d) => d && { ...d, model: v.draft.model, effort: v.draft.effort })),
+        (e) => setError(String(e)),
+      );
+    });
+    return () => void unlisten.then((f) => f());
+  }, [id, from]);
   // Rust guarda el formulario en cada cambio: un atajo lo deja como Borrador sin pasar por aquí.
   useEffect(() => {
     if (draft) void invoke("editor_form", { id, from, draft });

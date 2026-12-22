@@ -1,3 +1,4 @@
+use crate::models;
 use serde_json::{Value, json};
 use std::io::{self, BufRead};
 use std::sync::Mutex;
@@ -37,14 +38,37 @@ impl KeyCheck {
     }
 }
 
-/// Listar los modelos no gasta tokens.
+/// Listar los modelos no gasta tokens. `query`, con su `?`.
+fn get_models(
+    base_url: &str,
+    query: &str,
+    key: &str,
+    timeouts: Timeouts,
+) -> Result<reqwest::blocking::Response, String> {
+    let url = format!("{}/models{query}", base_url.trim_end_matches('/'));
+    send(
+        http_client(timeouts)
+            .get(url)
+            .header("x-api-key", key)
+            .header("anthropic-version", anthropic::VERSION),
+    )
+}
+
+/// Con los retirados, para saber la línea de sus ids.
+const CATALOG: &str = "?limit=1000&lifecycle[]=active&lifecycle[]=deprecated&lifecycle[]=retired";
+
+/// El catálogo de modelos del Proveedor.
+pub fn fetch_models(
+    base_url: &str,
+    key: &str,
+    timeouts: Timeouts,
+) -> Result<Vec<models::Info>, String> {
+    let body = get_models(base_url, CATALOG, key, timeouts)?.text();
+    models::parse_catalog(&body.map_err(|_| "respuesta interrumpida")?)
+}
+
 pub fn check_key(base_url: &str, key: &str, timeouts: Timeouts) -> KeyCheck {
-    let url = format!("{}/models", base_url.trim_end_matches('/'));
-    let http = http_client(timeouts)
-        .get(url)
-        .header("x-api-key", key)
-        .header("anthropic-version", anthropic::VERSION);
-    match send(http) {
+    match get_models(base_url, "", key, timeouts) {
         Ok(_) => KeyCheck::Valid,
         Err(e) if e.starts_with("key inválida") => KeyCheck::Invalid,
         Err(e) if e == "sin conexión" => KeyCheck::Unchecked("sin red".into()),
@@ -746,6 +770,30 @@ mod tests {
             .unwrap_err();
         assert_eq!(err, CANCELLED);
         assert_eq!(deltas, ["Hola"]);
+    }
+
+    #[test]
+    fn el_catalogo_se_pide_con_los_retirados_y_la_key_y_un_fallo_no_da_catalogo() {
+        let body = r#"{"data": [{"type": "model", "id": "claude-opus-6", "line": "opus",
+            "display_name": "Claude Opus 6", "lifecycle": "active",
+            "created_at": "2027-01-01T00:00:00Z", "capabilities": null}], "has_more": false}"#;
+        let (base_url, server) = fake_server::serve_once("200 OK", body);
+        let catalog = fetch_models(&base_url, "sk-prueba", Timeouts::default()).unwrap();
+        assert_eq!(catalog, models::parse_catalog(body).unwrap());
+        let got = server.join().unwrap();
+        assert_eq!(
+            got.request_line,
+            "GET /v1/models?limit=1000&lifecycle[]=active&lifecycle[]=deprecated&lifecycle[]=retired HTTP/1.1"
+        );
+        assert!(got.headers.contains(&"x-api-key: sk-prueba".to_string()));
+        assert!(
+            got.headers
+                .contains(&"anthropic-version: 2023-06-01".to_string())
+        );
+        for (status, body) in [("503 Service Unavailable", body), ("200 OK", "{}")] {
+            let (base_url, _server) = fake_server::serve_once(status, body);
+            assert!(fetch_models(&base_url, "k", Timeouts::default()).is_err());
+        }
     }
 
     #[test]

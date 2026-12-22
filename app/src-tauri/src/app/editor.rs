@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Manager};
 use zapdos_core::config::{Config, Draft, save_command as save_in_toml};
 use zapdos_core::drafts::{Key, Store};
-use zapdos_core::models::{self, MODELS};
+use zapdos_core::models;
 
 /// Serializa las lecturas y escrituras de `drafts.json` (cada una lee y reescribe el archivo).
 static DRAFTS: Mutex<()> = Mutex::new(());
@@ -64,12 +64,14 @@ impl From<&'static models::Model> for ModelInfo {
 }
 
 /// El comando `id` para editarlo, una copia de `from` sin atajo (Duplicar, sin guardar aún)
-/// o uno vacío (los dos `None`: «Crear comando»).
+/// o uno vacío (los dos `None`: «Crear comando»). `open`: el formulario ya abierto, para
+/// ponerlo al día con otro Registro de modelos.
 #[tauri::command]
 pub fn editor_state(
     app: AppHandle,
     id: Option<String>,
     from: Option<String>,
+    open: Option<Draft>,
 ) -> Result<View, String> {
     let config = current_config(&app).ok_or("No hay una configuración válida")?;
     if cfg!(debug_assertions) {
@@ -84,15 +86,19 @@ pub fn editor_state(
     let key = Key::of(id.as_deref(), from.as_deref());
     let saved = baseline(&config, &key);
     // «Editar», «Crear comando» y Duplicar retoman su Borrador (el de la copia, por comando).
-    let draft = with_drafts(&app, |s| shown(s, &key, &saved)).unwrap_or(saved);
-    let default = (config.default_model.as_ref())
-        .and_then(|m| models::find(m.get_ref()))
-        .or_else(|| models::find(models::DEFAULT_MODEL))
-        .expect("el predeterminado está en el registro");
+    let draft = open
+        .or_else(|| with_drafts(&app, |s| shown(s, &key, &saved)))
+        .unwrap_or(saved);
+    let registry = models::current();
+    let default = config.registry_default();
+    let draft = draft.resolved(registry, default);
+    let selected = draft.model.as_deref().and_then(models::find);
     Ok(View {
         hotkey_label: draft.hotkey.as_deref().map(crate::hotkey::symbols),
         draft,
-        models: MODELS.iter().map(ModelInfo::from).collect(),
+        models: (registry.choices(selected).into_iter())
+            .map(ModelInfo::from)
+            .collect(),
         default_model: default.into(),
     })
 }
@@ -162,7 +168,9 @@ pub fn leave_editor(
 fn keep_form(app: &AppHandle, key: &Key, draft: &Draft) -> Result<(), String> {
     let config = current_config(app).ok_or("No hay una configuración válida")?;
     let saved = baseline(&config, key);
-    try_drafts(app, "guardar", |s| s.keep(key, &saved, draft))
+    // Que el modelo avance con el editor abierto no es un cambio del usuario.
+    let draft = (draft.clone()).resolved(models::current(), config.registry_default());
+    try_drafts(app, "guardar", |s| s.keep(key, &saved, &draft))
 }
 
 /// `id` vacío crea (copia de `from` si duplica). Con el toml inválido en disco no escribe nada

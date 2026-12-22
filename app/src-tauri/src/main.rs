@@ -24,6 +24,7 @@ mod app {
     mod import;
     mod installation;
     mod launcher;
+    mod models;
     mod notes;
     mod recorder;
     mod settings;
@@ -41,7 +42,7 @@ mod app {
     use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewWindow, WindowEvent};
     use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
     use tauri_plugin_notification::NotificationExt;
-    use zapdos_core::config::{Command, Config, ConfigHandle};
+    use zapdos_core::config::{Command, Config, ConfigError, ConfigHandle};
     use zapdos_core::in_flight::{InFlight, Ticket};
     use zapdos_core::invocation::{
         Action, FOCUS_POLL, FOCUS_TIMEOUT, Launch, Outcome, Report, Session, Ui,
@@ -186,7 +187,9 @@ mod app {
                 settings::load(app.handle());
                 updates::start(app.handle());
                 status_icon::listen_config(app.handle()); // antes de la carga inicial
+                models::load(app.handle()); // antes de la carga inicial
                 watch_config(app.handle());
+                models::start(app.handle());
                 clipboard::watch(app.handle()); // tras `watch_config`: su carpeta va junto a commands.toml
                 settings::watch_permission(app.handle()); // sin permiso: onboarding
                 eprintln!("zapdos: residente");
@@ -333,7 +336,22 @@ mod app {
 
     fn reload(app: &AppHandle) {
         let config = app.state::<ConfigHandle>();
-        match config.reload() {
+        reloaded(app, &config, config.reload());
+    }
+
+    /// El Registro de modelos cambió: commands.toml vale otra cosa sin haber cambiado.
+    fn revalidate_config(app: &AppHandle) {
+        if let Some(config) = app.try_state::<ConfigHandle>() {
+            reloaded(app, &config, config.revalidate());
+        }
+    }
+
+    fn reloaded(
+        app: &AppHandle,
+        config: &ConfigHandle,
+        read: Result<Option<Arc<Config>>, ConfigError>,
+    ) {
+        match read {
             Ok(None) => {}
             Ok(Some(c)) => applied(app, &c),
             Err(e) => {
@@ -562,7 +580,7 @@ mod app {
         // Se captura antes de leer la key: el diálogo del llavero nunca es el destino. Solo
         // se lee lo que piden los marcadores del comando.
         let ports = ports();
-        let launch = match Launch::begin(&ports, &command.reads(None)) {
+        let launch = match Launch::begin_command(&ports, command) {
             Ok(launch) => launch,
             Err(r) => return report(app, &command.title, &r),
         };
@@ -597,16 +615,18 @@ mod app {
         Ok(launch.run(command, arguments, &*llm, &ticket.cancel, delay, &mut ui))
     }
 
+    /// No llegó a ser una conversación: la píldora del launcher, que se reabre cuando termina
+    /// la Invocación (`spawn_invocation`).
+    fn not_run(title: &str, why: String) {
+        launcher::notice(false, format!("No se pudo ejecutar {title}"), Some(why));
+        REOPEN_LAUNCHER.store(true, Ordering::Relaxed);
+    }
+
     fn report(app: &AppHandle, title: &str, report: &Report) {
         eprintln!("zapdos: {report}");
         match &report.outcome {
-            // Un marcador vacío no es una conversación: la píldora del launcher, que se
-            // reabre cuando termina la Invocación (`spawn_invocation`).
-            Outcome::Empty(marker) => {
-                let title = format!("No se pudo ejecutar {title}");
-                launcher::notice(false, title, Some(marker.empty_message()));
-                REOPEN_LAUNCHER.store(true, Ordering::Relaxed);
-            }
+            Outcome::Empty(marker) => not_run(title, marker.empty_message()),
+            Outcome::ModelUnavailable(message) => not_run(title, message.clone()),
             Outcome::Protected => notify(app, PROTECTED),
             Outcome::Copied | Outcome::CopiedFocusLost | Outcome::CopiedModifiersHeld => {
                 notify(app, "Resultado copiado al portapapeles")
@@ -758,6 +778,7 @@ mod app {
             effort: resume.effort.as_deref(),
             strip_code_fence: false,
             output: resume.output,
+            registry: zapdos_core::models::current,
         };
         let delay = settings::get(app).restore_delay();
         Ok(launch.chat(

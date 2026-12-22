@@ -26,9 +26,8 @@ pub enum Warning {
     HotkeyTaken { hotkey: String, owner: String },
 }
 
-/// Lee el JSON entero o nada: cualquier error describe el objeto que falla. El esfuerzo de un
-/// comando sin `model` se valida con el modelo predeterminado de `config`.
-pub fn parse(json: &str, config: &Config) -> Result<Vec<Imported>, String> {
+/// Lee el JSON entero o nada: cualquier error describe el objeto que falla.
+pub fn parse(json: &str) -> Result<Vec<Imported>, String> {
     use serde_json::Value;
     let value: Value =
         serde_json::from_str(json).map_err(|e| format!("El archivo no es un JSON válido: {e}"))?;
@@ -73,14 +72,7 @@ pub fn parse(json: &str, config: &Config) -> Result<Vec<Imported>, String> {
             };
             let effort = text("effort")?;
             if let Some(e) = &effort {
-                let m = model.unwrap_or_else(|| config.registry_default());
-                if !m.efforts.contains(&e.as_str()) {
-                    return Err(format!(
-                        "«{title}»: {} no admite el esfuerzo `{e}`: usa {}",
-                        m.name,
-                        m.efforts.join(", ")
-                    ));
-                }
+                super::check_effort(e).map_err(|m| format!("«{title}»: {m}"))?;
             }
             // `output` (de Zapdos) manda: `outputBehavior` no distingue Copiar.
             let output = match (text("output")?, text("outputBehavior")?) {
@@ -122,7 +114,7 @@ struct Exported<'a> {
     prompt: &'a str,
     /// Sin modelo propio se omite: al importarlo sigue al predeterminado de quien importa.
     #[serde(skip_serializing_if = "Option::is_none")]
-    model: Option<&'static str>,
+    model: Option<String>,
     /// Raycast solo documenta estos dos: Pegar → `replace-selection`, Copiar →
     /// `open-in-raycast` (el resultado queda en Raycast, no en el documento).
     output_behavior: &'static str,
@@ -153,7 +145,7 @@ pub fn export(config: &Config, id: Option<&str>) -> Result<(String, String), Str
         .map(|c| Exported {
             title: &c.title,
             prompt: c.prompt.get_ref(),
-            model: (c.model.as_ref()).and_then(|_| models::to_raycast(c.registry_model().id)),
+            model: (c.model.as_ref()).map(|_| models::to_raycast(c.registry_model().id)),
             output_behavior: match c.output {
                 Output::Paste => "replace-selection",
                 Output::Copy => "open-in-raycast",
@@ -401,7 +393,7 @@ mod tests {
 
     #[test]
     fn el_ejemplo_del_usuario_pasa_al_modelo_predeterminado_con_pegar_y_aviso() {
-        let items = parse(IMPROVE_WRITING, &cfg()).unwrap();
+        let items = parse(IMPROVE_WRITING).unwrap();
         assert_eq!(items.len(), 1);
         let c = &items[0];
         assert_eq!(c.title, "Improve Writing");
@@ -425,8 +417,8 @@ mod tests {
             "model": "anthropic-claude-sonnet-5-5", "outputBehavior": "copy-to-clipboard",
             "effort": "high", "hotkey": "Ctrl+Alt+T", "icon": "star", "creativity": "low",
             "highlightEdits": false, "promptTemplateMentionFormat": "qualified-v1", "tags": ["a"]}]"#;
-        let c = &parse(json, &cfg()).unwrap()[0];
-        assert_eq!(c.model, Some("claude-sonnet-5-5"));
+        let c = &parse(json).unwrap()[0];
+        assert_eq!(c.model, Some("claude-sonnet-5-6"));
         assert_eq!(c.output, Output::Copy);
         assert_eq!(c.effort.as_deref(), Some("high"));
         assert_eq!(c.hotkey.as_deref(), Some("Ctrl+Alt+T"));
@@ -437,16 +429,14 @@ mod tests {
                 Warning::UnsupportedMarker("{browser-tab}".into())
             ]
         );
-        let paste = parse(
-            r#"[{"title": "T", "prompt": "p", "outputBehavior": "replace-selection"}]"#,
-            &cfg(),
-        );
+        let paste =
+            parse(r#"[{"title": "T", "prompt": "p", "outputBehavior": "replace-selection"}]"#);
         assert_eq!(paste.unwrap()[0].output, Output::Paste);
     }
 
     #[test]
     fn un_json_invalido_o_un_comando_sin_title_o_prompt_da_un_error_claro() {
-        let err = |json: &str| parse(json, &cfg()).unwrap_err();
+        let err = |json: &str| parse(json).unwrap_err();
         assert!(err("[{").contains("no es un JSON válido"), "{}", err("[{"));
         assert!(err("{}").contains("lista"));
         let second = r#"[{"title": "A", "prompt": "a"}, {"prompt": "b"}]"#;
@@ -456,11 +446,10 @@ mod tests {
             "El comando 1 no tiene `prompt`"
         );
         assert!(err(r#"[{"title": "A", "prompt": "{{input}}"}]"#).contains("«A»"));
-        assert!(err(r#"[{"title": "A", "prompt": "a", "effort": "max"}]"#).contains("`max`"));
-    }
-
-    fn cfg() -> Config {
-        Config::parse(SRC).unwrap()
+        assert!(
+            err(r#"[{"title": "A", "prompt": "a", "effort": "max"}]"#)
+                .contains("«A»: el esfuerzo `max`")
+        );
     }
 
     const SRC: &str = r#"# Mis comandos
@@ -481,7 +470,7 @@ prompt = "{clipboard}"
         Imported {
             title: title.into(),
             prompt: format!("{title}: {{selection}}"),
-            model: Some("claude-opus-5-5"),
+            model: Some("claude-opus-5-6"),
             effort: None,
             output: Output::Copy,
             hotkey: None,
@@ -517,7 +506,7 @@ prompt = "{clipboard}"
         assert_eq!(asked, 0);
         assert_eq!(titles(&c), ["Corregir", "Eco", "Traducir al inglés"]);
         let new = c.command("traducir-al-ingles").unwrap();
-        assert_eq!(new.registry_model().id, "claude-opus-5-5");
+        assert_eq!(new.registry_model().id, "claude-opus-5-6");
         assert_eq!(new.output, Output::Copy);
         assert_eq!(new.prompt.get_ref(), "Traducir al inglés: {selection}");
         assert_eq!((s.imported, s.replaced, s.skipped), (1, 0, 0));
@@ -564,12 +553,12 @@ prompt = "{clipboard}"
     #[test]
     fn el_resumen_cuenta_los_que_pasan_al_predeterminado_y_los_avisos() {
         let config = Config::parse(SRC).unwrap();
-        let items = parse(IMPROVE_WRITING, &cfg()).unwrap();
+        let items = parse(IMPROVE_WRITING).unwrap();
         let p = plan(&config, items, |_| unreachable!());
         let c = Config::parse(&apply(SRC, &p).unwrap()).unwrap();
         let new = c.command("improve-writing").unwrap();
         assert_eq!(new.model, None, "sin `model`: sigue al predeterminado");
-        assert_eq!(new.registry_model().id, "claude-sonnet-5-5");
+        assert_eq!(new.registry_model().id, "claude-sonnet-5-6");
         assert_eq!(new.output, Output::Paste);
         let s = p.summary();
         assert_eq!((s.imported, s.defaulted), (1, 1));
@@ -613,7 +602,7 @@ prompt = "{clipboard}"
         let config = Config::parse(FULL).unwrap();
         let (name, json) = export(&config, None).unwrap();
         assert_eq!(name, "zapdos-commands.json");
-        let back = parse(&json, &cfg()).unwrap();
+        let back = parse(&json).unwrap();
         assert_eq!(back.len(), 2);
         assert_eq!(
             back[0],
@@ -621,7 +610,7 @@ prompt = "{clipboard}"
                 title: "Corregir".into(),
                 prompt: r#"Corrige en {argument name="Idioma" default="español"}: {selection}"#
                     .into(),
-                model: Some("claude-opus-5-5"),
+                model: Some("claude-opus-5-6"),
                 effort: Some("high".into()),
                 output: Output::Copy,
                 hotkey: Some("Ctrl+Alt+F".into()),
@@ -641,17 +630,17 @@ prompt = "{clipboard}"
         let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
         let o = &value[0];
         assert_eq!(value.as_array().unwrap().len(), 1);
-        assert_eq!(o["model"], "anthropic-claude-opus-5-5");
+        assert_eq!(o["model"], "anthropic-claude-opus-5-6");
         assert_eq!(o["outputBehavior"], "open-in-raycast");
         assert_eq!(o["creativity"], "none");
         // Lo que Raycast lee: sin `output`, `effort` ni `hotkey`.
         for key in ["output", "effort", "hotkey"] {
             value[0].as_object_mut().unwrap().remove(key);
         }
-        let c = &parse(&value.to_string(), &cfg()).unwrap()[0];
+        let c = &parse(&value.to_string()).unwrap()[0];
         assert_eq!(
             (c.model, c.output),
-            (Some("claude-opus-5-5"), Output::Paste)
+            (Some("claude-opus-5-6"), Output::Paste)
         );
         assert!(c.warnings.is_empty());
         let (_, eco) = export(&config, Some("eco")).unwrap();
@@ -743,16 +732,9 @@ prompt = "{clipboard}"
     }
 
     #[test]
-    fn el_esfuerzo_sin_model_se_valida_con_el_predeterminado_del_toml() {
-        let json = r#"[{"title": "A", "prompt": "a", "effort": "max"}]"#;
-        let err = parse(json, &Config::parse(SRC).unwrap()).unwrap_err();
-        assert!(err.starts_with("«A»: Claude Sonnet 5.5 no admite"), "{err}");
-    }
-
-    #[test]
     fn un_output_de_zapdos_desconocido_rechaza_la_importacion() {
         let json = r#"[{"title": "A", "prompt": "a", "output": "tirar"}]"#;
-        assert!(parse(json, &cfg()).unwrap_err().contains("`tirar`"));
+        assert!(parse(json).unwrap_err().contains("`tirar`"));
     }
 
     #[test]
@@ -764,7 +746,7 @@ prompt = "{clipboard}"
         let bad = r#"[{"title": "A", "prompt": "a"}, {"title": "B"}]"#;
         let r = live.edit(|src| {
             let config = Config::parse(src).unwrap();
-            let p = plan(&config, parse(bad, &config)?, |_| unreachable!());
+            let p = plan(&config, parse(bad)?, |_| unreachable!());
             apply(src, &p)
         });
         assert_eq!(r.unwrap_err(), "El comando 2 no tiene `prompt`");

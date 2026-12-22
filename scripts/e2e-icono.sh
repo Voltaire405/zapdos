@@ -243,13 +243,13 @@ loads=$(count 'configuración cargada')
 sed -i '' '1s/^/default_model = "claude-haiku-5-5"  # mío\n/' "$TOML"
 click reload; wait_count 'configuración cargada' $((loads + 1)) 5 || true
 before=$(cat "$TOML")
-n=$(lines); settings default_model:claude-opus-5-5
-line=$(wait_log "$n" 'modelo predeterminado claude-opus-5-5')
-[[ -n "$line" && "$(cat "$TOML")" == "${before/claude-haiku-5-5/claude-opus-5-5}" ]] \
-  && row "Modelo: solo cambia el valor" "✅" 'default_model = "claude-opus-5-5"  # mío' || row "Modelo: solo cambia el valor" "❌" "$(diff <(printf '%s' "$before") "$TOML" | tr '\n' ' ')"
+n=$(lines); settings default_model:claude-opus-5-6
+line=$(wait_log "$n" 'modelo predeterminado claude-opus-5-6')
+[[ -n "$line" && "$(cat "$TOML")" == "${before/claude-haiku-5-5/claude-opus-5-6}" ]] \
+  && row "Modelo: solo cambia el valor" "✅" 'default_model = "claude-opus-5-6"  # mío' || row "Modelo: solo cambia el valor" "❌" "$(diff <(printf '%s' "$before") "$TOML" | tr '\n' ' ')"
 n=$(lines); settings open:ia
-pay=$(wait_log "$n" '"default_model":"claude-opus-5-5"' 50)
-row "Ajustes muestra el modelo" "$([[ -n "$pay" ]] && echo ✅ || echo ❌)" "${pay:+default_model=claude-opus-5-5}"
+pay=$(wait_log "$n" '"default_model":"claude-opus-5-6"' 50)
+row "Ajustes muestra el modelo" "$([[ -n "$pay" ]] && echo ✅ || echo ❌)" "${pay:+default_model=claude-opus-5-6}"
 sha=$(shasum "$TOML"); n=$(lines); settings default_model:gpt-4o-mini
 line=$(wait_log "$n" 'no está en el registro')
 [[ -n "$line" && "$(shasum "$TOML")" == "$sha" ]] && row "Modelo fuera del registro" "✅" "rechazado sin escribir" || row "Modelo fuera del registro" "❌" "${line:-sin error}"

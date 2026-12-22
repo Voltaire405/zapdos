@@ -435,6 +435,14 @@ fn refreshed(app: &AppHandle, query: &str, change: impl FnOnce(&mut Picker)) -> 
     rows
 }
 
+/// El launcher abierto pasa a la configuración vigente.
+pub fn config_changed(app: &AppHandle) {
+    let config = current_config(app);
+    if let (Some(p), Some(c)) = (app.state::<Picking>().0.lock().unwrap().as_mut(), config) {
+        p.config = c;
+    }
+}
+
 /// Solo en depuración (lo leen los e2e).
 fn log_rows(rows: &[Row]) {
     if cfg!(debug_assertions) {

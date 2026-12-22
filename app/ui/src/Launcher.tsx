@@ -137,6 +137,15 @@ export function Launcher({
     list.current?.querySelectorAll("li:not(.section)")[state.selected]?.scrollIntoView({ block: "nearest" });
   }, [state.selected]);
 
+  // Las filas dicen el modelo de cada comando.
+  const query = useRef(state.query);
+  query.current = state.query;
+  useEffect(() => {
+    if (!active) return;
+    const unlisten = listen("models://changed", () => invoke<Row[]>("search", { query: query.current }).then(setRows));
+    return () => void unlisten.then((f) => f());
+  }, [active]);
+
   const change = (s: State) => {
     if (s.query !== state.query) invoke<Row[]>("search", { query: s.query }).then(setRows);
     setState(s);

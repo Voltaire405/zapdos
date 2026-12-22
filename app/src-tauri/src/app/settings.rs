@@ -11,7 +11,7 @@ use tauri_plugin_opener::OpenerExt;
 use zapdos_core::config::{set_default_model, set_status_icon_visible};
 use zapdos_core::debug_env;
 use zapdos_core::llm::{KeyCheck, anthropic, check_key};
-use zapdos_core::models::{DEFAULT_MODEL, MODELS};
+use zapdos_core::models;
 use zapdos_core::ports::Permissions;
 use zapdos_core::settings::Settings;
 use zapdos_platform::keychain::{account, has_key};
@@ -51,7 +51,7 @@ pub struct View {
     account: String,
     has_key: bool,
     models: Vec<ModelRow>,
-    default_model: String,
+    default_model: &'static str,
     config_path: String,
     settings: Settings,
     trusted: bool,
@@ -68,7 +68,7 @@ struct ModelRow {
     name: &'static str,
 }
 
-const PROVIDER: &str = "anthropic";
+pub const PROVIDER: &str = "anthropic";
 
 fn trusted() -> bool {
     match debug_env(AX_FILE_ENV) {
@@ -81,21 +81,20 @@ fn trusted() -> bool {
 pub fn settings_state(app: AppHandle) -> View {
     let config = current_config(&app);
     let visible = config.as_ref().is_none_or(|c| c.status_icon.visible);
-    let default_model = config
-        .as_ref()
-        .and_then(|c| c.default_model.as_ref().map(|m| m.get_ref().clone()))
-        .unwrap_or_else(|| DEFAULT_MODEL.to_string());
+    let default_model = config.as_ref().map_or_else(
+        || models::current().default_model(),
+        |c| c.registry_default(),
+    );
     let view = View {
         account: account(PROVIDER),
         has_key: has_key(PROVIDER),
-        models: MODELS
-            .iter()
+        models: (models::current().choices(Some(default_model)).into_iter())
             .map(|m| ModelRow {
                 id: m.id,
                 name: m.name,
             })
             .collect(),
-        default_model,
+        default_model: default_model.id,
         config_path: config_path(&app).map_or_else(String::new, |p| p.display().to_string()),
         settings: get(&app),
         trusted: trusted(),
@@ -118,7 +117,7 @@ pub fn settings_state(app: AppHandle) -> View {
         let summary = Summary {
             account: &view.account,
             has_key: view.has_key,
-            default_model: &view.default_model,
+            default_model: view.default_model,
             trusted: view.trusted,
             visible: view.visible,
             autostart: view.autostart,
@@ -154,6 +153,9 @@ fn check_and_save(app: &AppHandle, key: &str) -> Result<String, String> {
         account(PROVIDER),
         r.as_ref().unwrap_or_else(|e| e)
     );
+    if r.is_ok() {
+        super::models::request(app);
+    }
     r
 }
 

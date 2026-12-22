@@ -10,10 +10,10 @@ Además, quien configura Zapdos no sabe para qué sirve la key, cuándo la neces
 
 | ID | Historia | Rol | Grupo | Implementada |
 |---|---|---|---|---|
-| HU-01 | Disponibilidad de modelos nuevos sin actualizar Zapdos | Usuario de Zapdos | Entrada | 0/7 |
+| HU-01 | Disponibilidad de modelos nuevos sin actualizar Zapdos | Usuario de Zapdos | Entrada | 5/7 |
 | HU-03 | Ayuda sobre la key del Proveedor | Usuario de Zapdos | Entrada | 0/7 |
 | HU-04 | Esfuerzo de razonamiento predeterminado | Usuario de Zapdos | Entrada | 0/8 |
-| HU-02 | Continuidad del Chat y los Comandos cuando un modelo cambia o se retira | Usuario de Zapdos | Proceso | 0/8 |
+| HU-02 | Continuidad del Chat y los Comandos cuando un modelo cambia o se retira | Usuario de Zapdos | Proceso | 5/8 |
 
 ## Entrada
 
@@ -29,11 +29,11 @@ Además, quien configura Zapdos no sabe para qué sirve la key, cuándo la neces
 
 1. [ ] Dado que el Proveedor publica un modelo al que mi key tiene acceso, cuando Zapdos lleva abierto y con conexión un máximo de 6 horas desde la publicación, entonces puedo elegirlo en el Chat, en el Editor de comandos y como Modelo predeterminado, sin reiniciar ni actualizar Zapdos.
 2. [ ] Al guardar una key válida, el Registro de modelos se actualiza sin esperar a la siguiente comprobación.
-3. [ ] De cada línea de modelos (Opus, Sonnet, Haiku, Fable y las que el Proveedor añada) se ofrece solo el más reciente que siga activo.
-4. [ ] Si una línea no tiene modelos activos pero sí alguno en desuso que aún responde, se ofrece el más reciente de ellos.
-5. [ ] Cada modelo ofrece solo los niveles de Esfuerzo de razonamiento Bajo, Medio y Alto que el Proveedor declara para él.
-6. [ ] Si la comprobación falla, no hay conexión o borro la key, se mantiene el último Registro de modelos obtenido, también después de reiniciar Zapdos.
-7. [ ] Mientras no se haya obtenido ningún Registro de modelos del Proveedor, se ofrecen los modelos que trae la versión instalada de Zapdos.
+3. [x] De cada línea de modelos (Opus, Sonnet, Haiku, Fable y las que el Proveedor añada) se ofrece solo el más reciente que siga activo.
+4. [x] Si una línea no tiene modelos activos pero sí alguno en desuso que aún responde, se ofrece el más reciente de ellos.
+5. [x] Cada modelo ofrece solo los niveles de Esfuerzo de razonamiento Bajo, Medio y Alto que el Proveedor declara para él.
+6. [x] Si la comprobación falla, no hay conexión o borro la key, se mantiene el último Registro de modelos obtenido, también después de reiniciar Zapdos.
+7. [x] Mientras no se haya obtenido ningún Registro de modelos del Proveedor, se ofrecen los modelos que trae la versión instalada de Zapdos.
 
 ### HU-03: Ayuda sobre la key del Proveedor
 
@@ -88,14 +88,14 @@ Además, quien configura Zapdos no sabe para qué sirve la key, cuándo la neces
 
 **Criterios de aceptación:**
 
-1. [ ] Dado un Comando que usa un modelo, cuando el Registro de modelos ofrece uno más reciente de la misma línea, entonces el Comando se ejecuta con el más reciente.
-2. [ ] El Modelo predeterminado pasa igual al más reciente de su línea.
-3. [ ] Un Chat abierto usa el modelo más reciente de su línea desde el siguiente turno y conserva la conversación.
+1. [x] Dado un Comando que usa un modelo, cuando el Registro de modelos ofrece uno más reciente de la misma línea, entonces el Comando se ejecuta con el más reciente.
+2. [x] El Modelo predeterminado pasa igual al más reciente de su línea.
+3. [x] Un Chat abierto usa el modelo más reciente de su línea desde el siguiente turno y conserva la conversación.
 4. [ ] El Chat, el Editor de comandos, el launcher y Ajustes muestran el modelo que se usa de verdad.
 5. [ ] Si el modelo que se usa no admite el Esfuerzo de razonamiento elegido, se usa el nivel admitido más cercano y, entre dos iguales, el menor.
 6. [ ] Dado un Comando cuyo modelo se retiró y cuya línea no tiene otro que ofrecer, cuando lo ejecuto, entonces no se envía y recibo un aviso con el nombre del modelo retirado que me pide elegir otro.
-7. [ ] Un modelo retirado no impide usar los demás Comandos ni el launcher.
-8. [ ] Un Comando con un modelo que el Proveedor nunca ha publicado se sigue señalando como error de configuración.
+7. [x] Un modelo retirado no impide usar los demás Comandos ni el launcher.
+8. [x] Un Comando con un modelo que el Proveedor nunca ha publicado se sigue señalando como error de configuración.
 
 ## Fuera de alcance
 

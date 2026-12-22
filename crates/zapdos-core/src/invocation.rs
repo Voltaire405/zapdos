@@ -1,5 +1,6 @@
 use crate::config::{Command, Inputs, Marker, Output};
 use crate::llm::{ChatRequest, Image, LlmProvider, Message, Role};
+use crate::models::{self, Registry};
 use crate::paste::{self, Pasting, Payload, RestoreGuard, protected};
 use crate::ports::*;
 use std::collections::{BTreeSet, HashMap};
@@ -66,6 +67,8 @@ pub enum Outcome {
     NoDestination,
     Protected,
     Empty(Marker),
+    /// El modelo del comando se retiró sin sucesor: el aviso. No se leyó ni se envió nada.
+    ModelUnavailable(String),
     LlmFailed(String),
     Cancelled,
     ClipboardWriteFailed,
@@ -324,10 +327,20 @@ pub fn invoke(
     restore_delay: Duration,
     ui: &mut dyn Ui,
 ) -> Report {
-    match Launch::begin(p, &command.reads(None)) {
+    match Launch::begin_command(p, command) {
         Ok(launch) => launch.run(command, HashMap::new(), llm, cancel, restore_delay, ui),
         Err(report) => *report,
     }
+}
+
+/// Antes de leer la selección o el clipboard.
+fn check_model(command: &Command, mut report: Report) -> Result<Report, Box<Report>> {
+    let model = command.registry_model();
+    if model.available {
+        return Ok(report);
+    }
+    report.outcome = Outcome::ModelUnavailable(model.unavailable_message());
+    Err(Box::new(report))
 }
 
 /// Soltarla sin `run` restaura el clipboard.
@@ -360,6 +373,11 @@ impl<'a> Launch<'a> {
         })
     }
 
+    pub fn begin_command(p: &'a Ports<'a>, command: &Command) -> Result<Launch<'a>, Box<Report>> {
+        check_model(command, Report::default())?;
+        Launch::begin(p, &command.reads(None))
+    }
+
     /// `hide` oculta la ventana y devuelve el teclado al destino antes de la copia simulada
     /// (`false` = no copiar). `pick`: la fuente elegida para los `{selection|clipboard}`.
     pub fn read(
@@ -368,6 +386,7 @@ impl<'a> Launch<'a> {
         pick: Option<&Marker>,
         hide: &mut dyn FnMut() -> bool,
     ) -> Result<Launch<'a>, Box<Report>> {
+        self.report = check_model(command, self.report)?;
         self.inputs.pick = pick.cloned();
         let wants: Vec<Marker> = (command.reads(pick).into_iter())
             .filter(|m| !self.read.contains(m))
@@ -470,6 +489,7 @@ impl<'a> Launch<'a> {
             effort: command.effort(),
             strip_code_fence: command.strip_code_fence,
             output: command.output,
+            registry: models::current,
         };
         // Leída para una fuente que el usuario no eligió, no se envía.
         let image = (inputs.image).filter(|_| report.markers.contains(&Marker::Clipboard));
@@ -522,6 +542,8 @@ pub struct Session<'a> {
     pub effort: Option<&'a str>,
     pub strip_code_fence: bool,
     pub output: Output,
+    /// Se consulta en cada turno: el Registro de modelos cambia con el chat abierto.
+    pub registry: fn() -> &'static Registry,
 }
 
 struct Conversation<'a, 'p> {
@@ -582,11 +604,19 @@ impl<'a, 'p> Conversation<'a, 'p> {
         let mut shown = self.history.clone();
         shown.push(Message::user(prompt));
         ui.messages(&shown);
+        let (mut model, mut effort) = (self.model.as_str(), self.effort.as_deref());
+        if let Some(m) = (self.session.registry)().find(model) {
+            if !m.available {
+                ui.show();
+                return Err(Outcome::LlmFailed(m.unavailable_message()));
+            }
+            (model, effort) = (m.id, m.effort(effort));
+        }
         let request = ChatRequest {
-            model: &self.model,
+            model,
             history: &self.history,
             prompt,
-            effort: self.effort.as_deref(),
+            effort,
             image: self.image.as_ref(),
         };
         let text = stream(self.session, &request, llm, cancel, ui, &mut self.report)?;
@@ -774,6 +804,7 @@ fn post_process(text: &str, strip_code_fence: bool) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::models::tests::{entry, registry};
     use std::cell::RefCell;
     use std::sync::atomic::Ordering;
 
@@ -1252,7 +1283,7 @@ pub(crate) mod tests {
             assert_eq!(e.outcome, Outcome::Pasted);
             let body: serde_json::Value =
                 serde_json::from_str(&server.join().unwrap().body).unwrap();
-            assert_eq!(body["model"], "claude-opus-5-5");
+            assert_eq!(body["model"], "claude-opus-5-6");
             assert_eq!(body["messages"][0]["content"], "Corrige: hola nandu");
             assert_eq!(body["output_config"]["effort"].as_str(), effort);
             assert!(body.get("temperature").is_none(), "{body}");
@@ -2011,13 +2042,26 @@ pub(crate) mod tests {
     }
 
     fn chat_on(f: &Fakes, llm: &dyn LlmProvider, history: Vec<Message>, ui: &mut ChatUi) -> Report {
+        let haiku = ("claude-haiku-5-5", None);
+        chat_session(f, llm, history, ui, haiku, models::current)
+    }
+
+    fn chat_session(
+        f: &Fakes,
+        llm: &dyn LlmProvider,
+        history: Vec<Message>,
+        ui: &mut ChatUi,
+        (model, effort): (&str, Option<&str>),
+        registry: fn() -> &'static Registry,
+    ) -> Report {
         let p = ports(f);
         let launch = Launch::begin(&p, &[]).unwrap();
         let session = Session {
-            model: "claude-haiku-5-5",
-            effort: None,
+            model,
+            effort,
             strip_code_fence: false,
             output: Output::Paste,
+            registry,
         };
         launch.chat(
             &session,
@@ -2230,10 +2274,104 @@ pub(crate) mod tests {
             sent,
             [
                 ("claude-haiku-5-5", None),
-                ("claude-opus-5-5", Some("high")),
-                ("claude-opus-5-5", None)
+                ("claude-opus-5-6", Some("high")),
+                ("claude-opus-5-6", None)
             ]
         );
+    }
+
+    /// `opus-1` tiene sucesor sin esfuerzos desde la segunda consulta y, desde la tercera, la
+    /// línea ya no ofrece ninguno.
+    fn changing_registry() -> &'static Registry {
+        thread_local!(static CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+        let n = CALLS.replace(CALLS.get() + 1);
+        let state = |on| if on { "active" } else { "retired" };
+        let mut next = entry("opus-2", "opus", state(n == 1), "2027-01-01");
+        next["capabilities"] = serde_json::Value::Null;
+        registry(vec![
+            entry("opus-1", "opus", state(n == 0), "2026-01-01"),
+            next,
+            entry("haiku-1", "haiku", "active", "2026-01-01"),
+        ])
+    }
+
+    #[test]
+    fn un_chat_abierto_pasa_al_modelo_nuevo_en_el_siguiente_turno_y_avisa_si_se_retira() {
+        let f = Fakes::with_selection(None);
+        let llm = FakeLlm::replying(Ok("Hola"));
+        let mut ui = ChatUi {
+            actions: vec![
+                Action::Send("uno".into()),
+                Action::Send("dos".into()),
+                Action::Send("tres".into()),
+                Action::Configure {
+                    model: "haiku-1".into(),
+                    effort: None,
+                },
+                Action::Retry,
+            ],
+            ..ChatUi::default()
+        };
+        chat_session(
+            &f,
+            &llm,
+            vec![],
+            &mut ui,
+            ("opus-1", Some("high")),
+            changing_registry,
+        );
+        assert_eq!(
+            *llm.models.borrow(),
+            [
+                ("opus-1".to_string(), Some("high".to_string())),
+                ("opus-2".to_string(), None),
+                ("haiku-1".to_string(), None),
+            ]
+        );
+        assert_eq!(
+            ui.errors,
+            ["Nombre de opus-1 ya no está disponible: elige otro modelo"]
+        );
+        // El turno sin modelo no se envió; al elegir otro, la conversación sigue entera.
+        assert_eq!(*llm.prompts.borrow(), ["uno", "dos", "tres"]);
+        assert_eq!(ui.histories.last().unwrap().len(), 6);
+    }
+
+    #[test]
+    fn un_comando_con_un_modelo_retirado_no_lee_ni_envia_nada_y_pide_elegir_otro() {
+        let r = registry(vec![
+            entry("opus-1", "opus", "retired", "2026-01-01"),
+            entry("haiku-1", "haiku", "active", "2026-01-01"),
+        ]);
+        let src = |model: &str| {
+            format!(
+                "[[command]]\nid = \"fix\"\ntitle = \"C\"\nmodel = \"{model}\"\nprompt = \"{{selection}} {{clipboard}}\"\n"
+            )
+        };
+        let config = crate::config::Config::parse_with(&src("opus-1"), r).unwrap();
+        let f = Fakes::with_selection(Some("ola"));
+        let llm = FakeLlm::replying(Ok("nunca"));
+        let expected = Outcome::ModelUnavailable(
+            "Nombre de opus-1 ya no está disponible: elige otro modelo".into(),
+        );
+        let (e, events) = invoke_ui(&f, &llm, &config, vec![Action::Primary]);
+        assert_eq!(e.outcome, expected);
+        assert!(events.is_empty(), "no se muestra la vista");
+        // Desde el launcher, que ya capturó el destino.
+        let p = ports(&f);
+        let e = Launch::begin(&p, &[])
+            .unwrap()
+            .read(&config.commands[0], None, &mut || true)
+            .err()
+            .unwrap();
+        assert_eq!(e.outcome, expected);
+        assert!(llm.prompts.borrow().is_empty());
+        assert_eq!(*f.ax_reads.borrow() + *f.clipboard_reads.borrow(), 0);
+        // Los demás se ejecutan.
+        let config = crate::config::Config::parse_with(&src("haiku-1"), r).unwrap();
+        let (e, _) = invoke_ui(&f, &llm, &config, vec![Action::Primary]);
+        assert_eq!(e.outcome, Outcome::Pasted);
+        assert_eq!(llm.models.borrow()[0].0, "haiku-1");
     }
 
     #[test]

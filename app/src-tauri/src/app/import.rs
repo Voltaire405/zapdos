@@ -52,7 +52,7 @@ fn import(
 ) -> Result<raycast::Summary, String> {
     let json = std::fs::read_to_string(path).map_err(|e| format!("No se pudo leer: {e}"))?;
     let config = current_config(app).ok_or("commands.toml no es válido: corrígelo antes")?;
-    let items = raycast::parse(&json, &config)?;
+    let items = raycast::parse(&json)?;
     // Las preguntas van antes de `edit`, que bloquea el archivo mientras escribe.
     let plan = raycast::plan(&config, items, |title| match decision {
         Some(d) => (d, true),
