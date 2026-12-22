@@ -132,6 +132,7 @@ mod app {
                 updates::update_dirty,
                 settings::open_config,
                 settings::open_accessibility,
+                settings::open_key_page,
                 settings::set_menu_bar_visible,
                 settings::set_autostart,
                 recorder::hotkeys,

@@ -83,6 +83,32 @@ function General({ view, reload }: { view: View; reload: () => void }) {
   );
 }
 
+/** `key`: guardar o borrar la key la pliega o la abre de nuevo; entre medias manda el usuario. */
+function KeyHelp({ hasKey }: { hasKey: boolean }) {
+  return (
+    <Pref label="Ayuda">
+      <details key={String(hasKey)} className="grow key-help" open={!hasKey}>
+        <summary>Para qué sirve la key y cómo obtenerla</summary>
+        <p>Hace falta para los Comandos y el Chat. El Historial del portapapeles y Zapdos Notes funcionan sin ella.</p>
+        <ol>
+          <li>Crea una key en Claude Console.</li>
+          <li>En «Scope», elige un solo espacio de trabajo: con una key de toda la organización, los Comandos y el Chat fallan.</li>
+          <li>Cópiala, pégala aquí arriba y pulsa Guardar. Zapdos la comprueba con Anthropic sin gastar tokens.</li>
+        </ol>
+        <button onClick={() => invoke("open_key_page")}>
+          <Glyph name="external" />
+          Crear una key
+        </button>
+        <p>Anthropic cobra el uso a la cuenta de Console de la key, aparte de una suscripción a Claude.</p>
+        <p>
+          Se guarda en el llavero del sistema y no se vuelve a mostrar. Reemplázala si caducó, se revocó o se filtró; si se filtró, desactívala también en
+          Claude Console. Bórrala para dejar de usar la IA en Zapdos: borrarla aquí no la revoca en Anthropic.
+        </p>
+      </details>
+    </Pref>
+  );
+}
+
 function Ai({ view, reload }: { view: View; reload: () => void }) {
   const [key, setKey] = useState("");
   const [msg, setMsg] = useState("");
@@ -123,6 +149,8 @@ function Ai({ view, reload }: { view: View; reload: () => void }) {
           Guardar
         </button>
       </Pref>
+      <KeyHelp hasKey={view.has_key} />
+      <div className="pref-divider" />
       <Pref label="Modelo predeterminado" note="Con él y su esfuerzo empiezan los chats y los comandos nuevos, y los usan los comandos que no tienen los suyos.">
         <div className="grow">
           <Dropdown

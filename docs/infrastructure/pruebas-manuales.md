@@ -45,6 +45,7 @@ Las teclas simuladas por System Events no llegan al campo de búsqueda del panel
 ## Ajustes y atajos
 
 - IA: pega la key real con ⌘V y guárdala: «Key válida».
+- IA: sin key, la ayuda está abierta, cabe o se desplaza en la ventana y «Crear una key» abre Claude Console en el navegador; al guardar la key se pliega, y se abre y se cierra con el ratón y con el teclado.
 - IA: el esfuerzo ofrece solo los niveles del modelo predeterminado. Al cambiarlo, un chat vacío y un comando nuevo empiezan con él.
 - Avanzado: un retardo de restauración editado se nota en la siguiente Invocación.
 - Atajos: clic en un atajo y pulsa la combinación: se ve con ⌃⌥⇧⌘ y funciona sin reiniciar.

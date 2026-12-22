@@ -539,6 +539,16 @@ pre {
 .settings .error {
   color: var(--error);
 }
+.key-help > * + * {
+  margin: 8px 0 0;
+}
+.key-help summary {
+  width: fit-content;
+  padding: 6px 0;
+}
+.key-help ol {
+  padding-left: 20px;
+}
 .settings .path {
   overflow-wrap: anywhere;
   user-select: text;

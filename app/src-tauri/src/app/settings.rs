@@ -22,6 +22,7 @@ const WINDOW: &str = "settings";
 const AX_POLL: Duration = Duration::from_secs(2);
 const AX_PANE: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
+const KEY_PAGE: &str = "https://platform.claude.com/keys/api-keys";
 /// Solo en depuración: archivo cuyo contenido («1»/«0») sustituye a `AXIsProcessTrusted`
 /// para que el e2e pueda conceder y revocar el permiso.
 const AX_FILE_ENV: &str = "ZAPDOS_AX_FILE";
@@ -241,6 +242,15 @@ pub fn open_accessibility(app: AppHandle) {
     eprintln!("zapdos: abriendo {AX_PANE}");
     if let Err(e) = app.opener().open_url(AX_PANE, None::<&str>) {
         eprintln!("zapdos: no se pudo abrir Ajustes del Sistema: {e}");
+    }
+}
+
+/// La página de Claude Console donde se crea la key.
+#[tauri::command]
+pub fn open_key_page(app: AppHandle) {
+    eprintln!("zapdos: abriendo {KEY_PAGE}");
+    if let Err(e) = app.opener().open_url(KEY_PAGE, None::<&str>) {
+        eprintln!("zapdos: no se pudo abrir Claude Console: {e}");
     }
 }
 

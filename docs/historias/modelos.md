@@ -11,7 +11,7 @@ Además, quien configura Zapdos no sabe para qué sirve la key, cuándo la neces
 | ID | Historia | Rol | Grupo | Implementada |
 |---|---|---|---|---|
 | HU-01 | Disponibilidad de modelos nuevos sin actualizar Zapdos | Usuario de Zapdos | Entrada | 5/7 |
-| HU-03 | Ayuda sobre la key del Proveedor | Usuario de Zapdos | Entrada | 0/7 |
+| HU-03 | Ayuda sobre la key del Proveedor | Usuario de Zapdos | Entrada | 5/7 |
 | HU-04 | Esfuerzo de razonamiento predeterminado | Usuario de Zapdos | Entrada | 5/8 |
 | HU-02 | Continuidad del Chat y los Comandos cuando un modelo cambia o se retira | Usuario de Zapdos | Proceso | 6/8 |
 
@@ -45,12 +45,12 @@ Además, quien configura Zapdos no sabe para qué sirve la key, cuándo la neces
 
 **Criterios de aceptación:**
 
-1. [ ] Dado que no hay una key guardada, cuando entro a configurar la IA, entonces veo la ayuda sin tener que pedirla.
-2. [ ] Dado que ya hay una key guardada, la ayuda queda plegada y puedo consultarla cuando quiera.
-3. [ ] La ayuda dice que la key hace falta para los Comandos y el Chat, y que el Historial del portapapeles y Zapdos Notes funcionan sin ella.
+1. [x] Dado que no hay una key guardada, cuando entro a configurar la IA, entonces veo la ayuda sin tener que pedirla.
+2. [x] Dado que ya hay una key guardada, la ayuda queda plegada y puedo consultarla cuando quiera.
+3. [x] La ayuda dice que la key hace falta para los Comandos y el Chat, y que el Historial del portapapeles y Zapdos Notes funcionan sin ella.
 4. [ ] La ayuda explica los pasos para crear la key y guardarla, y me lleva a la página del Proveedor donde se crea.
-5. [ ] La ayuda indica que la key debe estar limitada a un solo espacio de trabajo del Proveedor, porque con una de toda la organización los Comandos y el Chat fallan.
-6. [ ] La ayuda dice que el Proveedor cobra el uso a la cuenta de la key, aparte de una suscripción a Claude.
+5. [x] La ayuda indica que la key debe estar limitada a un solo espacio de trabajo del Proveedor, porque con una de toda la organización los Comandos y el Chat fallan.
+6. [x] La ayuda dice que el Proveedor cobra el uso a la cuenta de la key, aparte de una suscripción a Claude.
 7. [ ] La ayuda dice que la key se guarda en el llavero del sistema, y cuándo reemplazarla (caducó, se revocó o se filtró) o borrarla (dejar de usar la IA).
 
 ### HU-04: Esfuerzo de razonamiento predeterminado
