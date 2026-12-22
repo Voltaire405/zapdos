@@ -15,15 +15,19 @@ El servicio que sirve los modelos del registro (hoy solo Anthropic). Está dispo
 _Avoid_: backend, servicio
 
 **Registro de modelos**:
-La lista fija de modelos que Zapdos ofrece, con las opciones que admite cada uno. Viene con cada versión de la app; el usuario no la amplía.
+Los modelos que Zapdos ofrece, el más reciente de cada **Línea de modelos**, con las opciones que admite cada uno. Se actualiza solo desde el **Proveedor**; cada versión de la app trae uno de respaldo y el usuario no lo amplía.
 _Avoid_: catálogo, lista de modelos, model list
+
+**Línea de modelos**:
+La familia a la que pertenece un modelo según el Proveedor: Opus, Sonnet, Haiku, Fable… Lo configurado con un modelo pasa solo al más reciente de su línea.
+_Avoid_: familia, gama, tier
 
 **Modelo predeterminado**:
 El modelo que usa un comando que no elige uno propio, fijado en Ajustes.
 _Avoid_: modelo por defecto, default model
 
 **Esfuerzo de razonamiento**:
-Cuánto razona el modelo antes de responder, elegido por comando entre los niveles que el registro admite para su modelo.
+Cuánto razona el modelo antes de responder: Bajo, Medio o Alto, entre los que el registro admite para su modelo. Siempre es un nivel concreto; el **Esfuerzo predeterminado**, fijado en Ajustes (Medio si no se elige), es con el que empiezan el chat y los comandos nuevos, y el que usa un comando sin esfuerzo propio.
 _Avoid_: reasoning effort, creatividad, temperatura
 
 **Marcador**:
